@@ -28,9 +28,11 @@ FTP). The board has not been attached since 2026-10-11; the 2026-10-22 merge and
       which on this board is in the error band: MR2 9B/9F for 93; plan §6). DP on the 60K: Sceptre
       colorbars + audio closed-loop after the `SCHED_HEX` bench fix; Fangor AUX decodes with
       PULL_MODE=NONE but with a stuck header bit (offset-marginal, no picture; EDID give-up on
-      NACK/timeout added and verified). Next: the 138K SOM's
-      psram_test at CK 90, `a2mega_dp_test_1_0a5` colorbars, then the `a2mega_138B_1_0a5.gprj`
-      full core (clean). The 60K `a2mega_1_0a5.gprj` waits on the item below
+      NACK/timeout added and verified). 138K SOM: PSRAM PASSED at CK 90 (tap D8, eye narrower),
+      colorbars through the Anker hub; flash it the plain way (`OFL_GW5A_SRAM_FIRST=1` wedges
+      this die; `flash_rescue_138b.gprj` erases it from inside when stuck). Next: the
+      `a2mega_138B_1_0a5.gprj` full core (clean, untested), the direct USB-C→DP Sceptre cable
+      retest, `hyperram_ctrl` post-cal ID re-read. The 60K `a2mega_1_0a5.gprj` waits on the item below
 - [ ] **60K full core does not close on current main** (found 2026-11-27 building the 1.0a5
       variant; the 1.0a3 `a2mega.gprj` misses on the same source): `osd_text_overlay` computes the
       character-ROM address straight off the OSD VRAM block-RAM output in one clk_pix (−1.1 ns), and
