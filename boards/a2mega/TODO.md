@@ -1,6 +1,8 @@
 # A2Mega TODO
 
-> Status (2026-10-25): board 1.0a3, unreleased and under development, Tang Mega 60K or 138K
+> Status (2026-11-27): board 1.0a3 on the bench, 1.0a5 boards (PSRAM, AUX network, interlock,
+> relocated GS nets) arriving; their bring-up plan and the PSRAM test bitstreams are
+> [docs/BRINGUP_1_0A5_PLAN.md](docs/BRINGUP_1_0A5_PLAN.md). Tang Mega 60K or 138K
 > SOM. The live state lives in the board plans: the 1.0a4 rev gate
 > [docs/board_1_0a4_requirements.md](docs/board_1_0a4_requirements.md) with
 > [docs/a2p25_carryover_2026-10-11.md](docs/a2p25_carryover_2026-10-11.md), the timing policy
@@ -18,6 +20,10 @@ FTP). The board has not been attached since 2026-10-11; the 2026-10-22 merge and
 
 ## Open
 
+- [ ] 1.0a5 bring-up ([docs/BRINGUP_1_0A5_PLAN.md](docs/BRINGUP_1_0A5_PLAN.md)): ESP32 rev-105
+      pins first (IO38 is now FPGA RECONFIG_N, the JTAG bridge's TRST dummy must move), then
+      `a2mega_psram_test(_138b).gprj` on the APS6408L — the Xccela controller path has never
+      run on hardware — then the full core on the `_1_0a5.cst` files
 - [ ] Flash and re-verify the merged core on the IIgs: SHR, 2-lane DP audio, disk boot, the
       ESP32 menu (the SHR scanout fix and the 4-lane audio fix came from the a2p25 and have not
       been seen on this board)

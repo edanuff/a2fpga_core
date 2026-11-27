@@ -1,0 +1,221 @@
+# a2mega 1.0a5 — bring-up plan
+
+> Status (2026-11-27): boards not yet in hand. Gateware prepared: the standalone
+> PSRAM test for both SOMs (built, timing below, simulated against the APS6408L
+> model), the 1.0a5 pin map and `.cst` variants. Nothing has been flashed; the
+> ESP32 firmware has no 1.0a5 board revision yet (section 5 is a blocker for
+> the first flash through the ESP32 JTAG bridge).
+
+The 1.0a5 is the board revision gated by
+[board_1_0a4_requirements.md](board_1_0a4_requirements.md) and reviewed in the
+a2-mega repo (`review_1_0a5.md`). Against 1.0a3 it adds the PSRAM, the AUX
+front-end network, the Apple-off interlock, a WS2812B status LED, RECONFIG to
+the ESP32, and relocates the GS socket nets. Pin map:
+[a2mega_pinmap_1_0a5.csv](a2mega_pinmap_1_0a5.csv) (regenerated with
+`tools/btb_pinmap.py /Users/edanuff/GitHub/a2-mega 1_0a5`).
+
+## 1. First thing to test: the PSRAM and its controller
+
+**The boards carry an AP Memory APS6408L-3OBMX-BA** (Xccela / OPI DDR PSRAM,
+3.0 V, 64 Mbit) on the U10 HyperRAM footprint. The a2-mega schematic and the
+PCBWay BOM still name the Infineon S27KL0642 at that position; the two parts
+are footprint- and voltage-compatible but **not** protocol-compatible (the
+a2-mega repo's `xccela_vs_hyperbus.md`, 2026-11-03). The shared controller
+`hdl/hyperram/hyperram_ctrl.sv` speaks both: `PROTOCOL 1` = Xccela, `PROTOCOL
+2` = probe the device at boot and report what answered. The Xccela path is
+simulation-verified against `boards/a2p25/tests/sim_models/aps6408l_model.sv`
+(`make -C boards/a2p25/tests xccela xccela_auto xccela_cold`, all PASS
+2026-11-27) and has **never run on hardware**. That is what the first bitstream
+proves, in isolation, before any full-core build is attempted on the new
+board.
+
+### 1.1 The test bitstreams
+
+Port of the a2p25 HyperRAM bring-up (`boards/a2p25/docs/PSRAM_TEST.md` has the
+full register map, console commands, eye scan and bench matrix; everything
+there applies).
+
+| | 60K SOM (GW5AT-60B) | 138K SOM (GW5AST-138B) |
+|---|---|---|
+| Project | `a2mega_psram_test.gprj` | `a2mega_psram_test_138b.gprj` |
+| Top | `hdl/psram_test/a2mega_psram_test_top.sv` | same, `PSRAM_TEST_138B` defined |
+| Clocks | 50 MHz → board PLLA (`clk_pll`, 54 MHz) → `hr_clk_pll` (PLLA): **CK 108**, logic 54 — the a2p25-proven cascade and the full core's clk_logic rate | 50 MHz → `hr_clk_pll_138b` (PLL + PLL_INIT): **CK 90**, logic 45. No PLLA on this die and no integer path to 108 from 50 MHz; the full core's 54 MHz there is a fractional /12.5 and not a usable PLL reference. CK 100 was built first and missed timing (section 4) |
+| Controller | `hyperram_ctrl` PROTOCOL 2, XC_RLC 5 / XC_WLC 5 (in spec to 133 MHz on the 3 V part), drive 50 Ω | same |
+| Constraints | `hdl/psram_test/a2mega_psram_test.cst` (shared: all balls are 3.3 V I/O on both dies) + `a2mega_psram_test.sdc` | same `.cst` + `a2mega_psram_test_138b.sdc` |
+| Console | FPGA G13 ← ESP32_TX (IO43), FPGA H13 → ESP32_RX (IO44), 115200 8N1 = the ESP32's UART0; the firmware's **serial forwarding mode** (default; `+++` enters the CLI, `exit` returns) makes the USB console the FPGA console | same |
+| LEDs (active low) | led[0] D2 heartbeat 1.5 Hz (6 Hz = errors / cal failed / nothing detected); led[1] D3 lit = init done, calibrated, device identified | same |
+| Simulation | `make -C boards/a2mega/tests psram_test_top` (60K configuration over its UART against the APS6408L model: PASS, 0x27 = 0001930D, 0 error words) | not simulated (PLL + PLL_INIT has no sim stand-in; the RTL is identical) |
+
+PSRAM balls (U10 → J3 → SOM): CK AB15, CS# AA15, RWDS/DQS Y16, DQ0..7 = V14
+V15 W15 V13 T14 AA14 U15 W14. CK# (B1) is grounded and RESET# (A4)
+unconnected on the board: fine for both parts (the Xccela part has no CK# and
+is reset with the Global Reset frame, which the boot probe sends).
+
+Build (one at a time; both write `boards/a2mega/impl/`):
+```bash
+GPRJ=a2mega_psram_test.gprj tools/build.sh a2mega
+```
+```bash
+GPRJ=a2mega_psram_test_138b.gprj tools/build.sh a2mega
+```
+Flash (`/flash` skill; `tools/flash.sh` applies the GW5A rules — SecurityBit
+off, bulk erase, 500 kHz flash phase — see `docs/gotchas.md`):
+```bash
+GPRJ=a2mega_psram_test.gprj tools/flash.sh a2mega
+```
+The only JTAG path to the SOM is the ESP32's USB-JTAG bridge, so the ESP32
+must run a firmware with the 1.0a5 pin fix of section 5 **before** this.
+
+### 1.2 What to expect on the console
+
+Within a second of configuration (tPU 150 µs + probe + calibration), with
+the ESP32 in forwarding mode:
+```
+S 02=0000020D 12=00000000 13=00000000 1B=00000001 21=00xx68yy
+```
+- `02` bit 0 busy, bit 2 init_done, bit 3 cal_ok; `0000020D` = running the
+  first pass, errors clear. Bit 4 set = errors.
+- `12`/`13` error words / bits must stay 0; `1B` pass count climbs about
+  once a second (one pass = the whole 8 MB written twice and read once).
+- `21` = `[7:0]` live tap, `[15:8]` calibrated tap, `[20:16]` read arrival,
+  `[21]` cal_ok, `[22]` init_done.
+
+Then:
+```
+W F2 0          quiet the status line
+R 27            device: 0001930D = APS6408L (vendor 0D, MR2 93) <- the expected answer
+                        00000C81 = a HyperRAM S27KL0642 answered instead
+                        0002xxxx = bit 17: nothing answered (probe failed)
+R F0            5053006C = CK 108 build (60K); 5053005A = CK 90 (138K)
+R 20 / R 21     calibration pass map and tap (see PSRAM_TEST.md for the eye scan)
+R 19            reads that arrived later than the 1x window (refresh push-out
+                on the Xccela part; nonzero is normal, see hyperram_ctrl.sv)
+R 1A            read timeouts: must be 0
+```
+Then the a2p25 bench matrix: a 100-pass error-rate run, the eye scan, and the
+scope checks (CK vs DQ phase, CK duty, ringing at the U10 end of PSRAM_CK).
+
+Failure signatures:
+
+| Symptom | Points at |
+|---|---|
+| LED dark or solid | bitstream / PLL not running (both PLLs must lock for the heartbeat) |
+| `27` bit 17 set, LED 6 Hz | no device answered the three probes: wrong balls, part unpowered, CE#/CK not reaching U10. First check with the ESP32 off the UART that the status line is really coming from this bitstream (`R F0`) |
+| `27` = 0001930D but cal_ok = 0 | the Xccela command layer works, the read capture window does not: run the eye scan (`PSRAM_TEST.md`), try `W 0A 1xx` tap overrides; the 138K build at CK 90 is the slower cross-check |
+| errors concentrated at page ends | the BIST's 1 KB clamp (below) is being bypassed by a manual START_ADDR/LENGTH combination; use 16-word-aligned ranges |
+| random errors, cal_map narrow | signal integrity on the new routing (scope CK/DQ at U10); the 138K CK 90 build and the drive-strength sweep (MR0[1:0] via `W 09`) separate board from gateware |
+
+### 1.3 Xccela specifics that the test already accounts for
+
+- **1 KB page wrap.** A linear burst on the APS part wraps inside its 256-word
+  column page. The BIST's random-length bursts used to cross page ends; the
+  2026-11-27 clamp in `hyperram_bist.sv` (burst ≤ words left in the page)
+  fixed 0x27F error words / 150 wraps per 3 passes in simulation to 0. The
+  clamp is harmless on a HyperRAM (the a2p25 `hyperram_bist` and
+  `psram_test_top_xc` simulations still pass). `hyperram_ports` never crosses
+  a page (size-aligned bursts), so the full core needs nothing.
+- **Strobe idle.** DQS is Hi-Z through the command phase on the Xccela part;
+  the pad pull-down on RWDS (in the `.cst`) gives the controller a defined
+  level there. No board part.
+- **Latency.** LC 5 is in spec to 133 MHz; LC 4 is legal only to 109 MHz and
+  is the stretch experiment, not the baseline. `W 09 {MR4,MR0}` + `W 01 10`
+  reprograms both at run time (PSRAM_TEST.md's CR0 sweep, Xccela encoding in
+  the `hyperram_ctrl.sv` header).
+- **Speed ceiling.** The 3 V APS part is a 133 MHz part. 108 (60K) and 90
+  (138K) are inside it; the HyperRAM's 166 MHz headroom is not available.
+
+## 2. Every other point of difference, 1.0a3 → 1.0a5
+
+From the BTB pin-map diff (`a2mega_pinmap_1_0a3.csv` vs `_1_0a5.csv`) and the
+a2-mega 1.0a5 netlist. Ball names are identical on both SOMs.
+
+| Signal | 1.0a3 | 1.0a5 | Gateware impact |
+|---|---|---|---|
+| PSRAM U10 (11 signals) | — | J3.38–90: CS# AA15, CK AB15, RWDS Y16, DQ0..7 V14 V15 W15 V13 T14 AA14 U15 W14 | new; section 1. Five of these balls carried GS nets on 1.0a3 (RESET AA15, DATA_~OE AB15, ADDR_~OE Y16, ~OE W15, RDY_OUT V15, VP W14) |
+| GS socket control + data (20 signals) | | **all moved** (data D0..D7 shifted one connector pin; controls re-spread). Address A0..A15, RW (U18), D_DIR (W21) unchanged | `hdl/a2mega_138b_1_0a5.cst` + `hdl/twgs/gs_socket_pins_138b_1_0a5.cst` carry the new balls. The `accel_only` / `accel_probe_138b` `.cst` files still hold the 1.0a3 GS balls — regenerate them from the reference copy before an accelerator build targets a 1.0a5 board |
+| LEDs D3/D4 | R14 / P14 (J3.55/57) | D5/D6 via R39/R40 on J3.49/51 = **R16 / P15**; J3.55/57 unconnected | led[2]/led[3] move; D1/D2 → D2/D3 (D15/D14) unchanged |
+| WS2812B status LED D4 | — | J2.60 = **J14** (FPGA-driven, VDD +3V3) | new output; port a status driver (the a2n20v2-Enhanced `ws2812` block is the model). Not in top.sv yet |
+| BUS_PWR_ACTIVE | — | J1.4 = **V19** (TLV803 on BUS_5V + divider; also Q2's gate) | new input: "Apple II is powered". Not in top.sv yet; the hardware interlock works without it |
+| FPGA_BUS_~OE | U21 direct | U21 → Q2 source; Q2 passes it to the transceivers only while BUS_PWR_ACTIVE | same ball, same polarity; transceivers are off whenever the Apple is off regardless of the FPGA |
+| FPGA_~RECONFIG | — | J1.61 = N12 (dedicated RECONFIG_N) ← ESP32 **IO38**, 10 k pull-up | dedicated pin, no `.cst` entry. Firmware: section 5 |
+| DP AUX pair | G15/G16, on-die pull-downs as bias | same balls behind R35/R36 100 Ω; receiver bias dividers on the board | `IO_PORT dp_aux_p ... PULL_MODE=NONE` (requirement 1(d)); retest AUX idle levels on this board before attributing any oddity elsewhere (the 1.0a3 SBU bleeds were 100 k, not 2 M) |
+| DIP switch SW1..4 | J16 F13 F14 F15 | **switch not fitted**; nets reach the BTB as stubs | reads all-off on the pull-ups; GS detection runs in autodetect |
+| Clock module / oscillators | Y1, Y2 | removed (the 135 MHz DSC1103 DP refclk stays) | none |
+| ESP32_GPIO5 | J2.4 = C20 (SRST dummy) | gone (IO38 is now RECONFIG) | section 5 |
+| UART, OSPI, PPO, ESP32_GPIO0..4, HPD, Apple bus, DDR3, DP lanes, refclk, FPGA_DONE, 50 MHz, button | | unchanged | — |
+| SBU bleeds R48/R49 | 100 k (BOM erratum) | 2 M | board-only; AUX crossbar now in spec |
+| LM66100 CE, VBUS bleed R43 | CE at GND | CE on VOUT (reverse blocking), 10 k bleed | firmware: the vSafe0V check can come back |
+
+### 2.1 Constraint files
+
+The 1.0a3 boards stay in use, so the 1.0a5 constraints are **new files, not
+edits**; the `.gprj` files still point at the 1.0a3 ones:
+
+| Board rev | 60K core | 138K core | GS reference block |
+|---|---|---|---|
+| 1.0a3 | `hdl/a2mega.cst` | `hdl/a2mega_138b.cst` | `hdl/twgs/gs_socket_pins_138b.cst` |
+| 1.0a5 | `hdl/a2mega_1_0a5.cst` | `hdl/a2mega_138b_1_0a5.cst` | `hdl/twgs/gs_socket_pins_138b_1_0a5.cst` |
+
+The 1.0a5 files are byte-identical to their 1.0a3 parents except for the LED
+balls, the AUX pull mode, the DIP-switch and bus-OE comments, the commented
+new-signal entries (BUS_PWR_ACTIVE, WS2812B_DIN, PSRAM) and, on the 138K, the
+GS block. To build the full core for a 1.0a5 board change the `file.cst` line
+of `a2mega.gprj` / `a2mega_138B.gprj` (or add a `_1_0a5` project), then
+rebuild under the timing policy (`docs/timing_round2.md`); neither full core
+has been rebuilt with these files.
+
+## 3. Order of work when the boards arrive
+
+1. ESP32: flash a firmware with the 1.0a5 pin fix (section 5) over USB; WiFi
+   credentials; confirm the USB console and the `+++` CLI.
+2. FPGA: `a2mega_psram_test` (60K) or `_138b` through the bridge; section 1.2.
+   Record the bench matrix row in `PSRAM_TEST.md`'s format (this doc, section
+   6).
+3. `a2mega_dp_test` / `_138b` (unchanged balls, `.cst` AUX pull → NONE is the
+   one 1.0a5 delta worth folding in) to confirm DP/AUX on the new front end.
+4. Full core on the 1.0a5 `.cst`; the open bench items of `TODO.md`.
+5. Then the integration work this board exists for: the PSRAM as a core
+   client (slot-side arbiter ADR 0002 / the S7 accelerator memory), BUS_PWR_
+   ACTIVE in the reset contract, the WS2812B status LED.
+
+## 4. Build provenance (psram_test)
+
+Toolchain: Gowin V1.9.12.03 (`/Applications/GowinIDE.app`), `tools/build.sh`,
+both SDCs carry the a2mega 0.5 ns setup uncertainty on clk / clk_mem /
+clk_mem_90.
+
+| Project | Result (2026-11-27) |
+|---|---|
+| `a2mega_psram_test` (60K, CK 108) | **clean**: 0 setup / 0 hold violations, TNS 0.000 on every clock; Fmax clk 59.9 MHz (constraint 54.0), clk_mem 112.4 (108.0), clk_mem_90 156.8 (108.0). Logic 8836/59904 (14 %), registers 3738, CLS 19 %, BSRAM 2/118. `impl/pnr/a2mega_psram_test.fs` sha256 `1fe74f0d46d07d78754efcd603820358c4726832dedbc86e224b1334442da208` |
+| `a2mega_psram_test_138b` at **CK 100** (first attempt, not kept) | 2 setup violations, both the controller's clk_mem → clk done handshake `i_ctrl/rq_wp_m_1 → i_ctrl/fstate_2 / fstate_1`: slack −0.917 and −0.319 ns against the one-clk_mem-period (10.0 ns) relation, data delay 10.33 / 9.72 ns, under the 0.5 ns margin. Fmax clk 53.9 (50), clk_mem 100.9 (100), clk_mem_90 178.3. This is the cone the `hyperram_ctrl.sv` header describes as already restructured for the a2p25 at 108 MHz; the GW5AST fabric needs ~1 ns more on it than the GW5AT-60B. Decision: run the 138K *test* at CK 90 and leave the controller alone; a 138K integration at ≥100 MHz CK would have to fix this cone structurally (and solve the fractional-54 MHz reference problem first) |
+| `a2mega_psram_test_138b` (138K, CK 90) | **clean**: 0 setup / 0 hold violations, TNS 0.000 on every clock, worst setup slack +0.892 ns after the margin; Fmax clk 56.4 MHz (constraint 45.0), clk_mem 97.9 (90.0), clk_mem_90 202.3 (90.0). Logic 8998/138240 (6 %), registers 3778, CLS 8 %, BSRAM 2/340. `impl/pnr/a2mega_psram_test_138b.fs` sha256 `2f852880504ad66301745538b651d1fb7b7645db065bace748d3d99178c4096a` |
+
+Both logs carry one `PR1014` warning (the 50 MHz oscillator on V22 reaches the
+PLL over generic routing — V22 is the EMCCLK ball, not a GCLK input; the
+full core's `clk_pll` has the same input) and, on the 138K, two `EX3791`
+truncation warnings inside Gowin's own `pll_init.v`.
+
+## 5. ESP32 firmware: what 1.0a5 changed on the module
+
+From the 1.0a5 netlist (U6 pads), against `board_pins.h` revision 103:
+
+| ESP32 pin | 1.0a3 (rev 103) | 1.0a5 | Action |
+|---|---|---|---|
+| IO38 | `PIN_ESP_GPIO5`, consumed as `PIN_SRST` — the USB-JTAG bridge's TRST dummy (`a2fpga_jtag.cpp` sets it OUTPUT and routes `USB_JTAG_TRST_IDX` to it) | **FPGA_~RECONFIG** (10 k pull-up) | **Blocker.** Driving TRST onto RECONFIG_N reconfigures or holds the FPGA every time the bridge starts. Add `A2MEGA_BOARD_REV 105`: move the TRST dummy to a spare FPGA-side line the gateware ignores (IO37 = ESP32_GPIO4, J2.5), define `PIN_FPGA_RECONFIG_N 38` as an input (open-drain low pulse = reload from flash — a feature after a self-update, `fpgaupdate.c`), never drive it high |
+| IO0 | — | S2 (boot button to GND) | none (strapping; already pulled up) |
+| EN (CHIP_PU) | — | S1 reset button, R26 pull-up | none |
+| IO45 | unconnected | unconnected | keep refusing it (VDD_SPI strap) |
+| IO26 | unconnected | unconnected | internal flash on the MINI-1, unusable |
+| everything else | | **identical** to rev 103: I2C 1/2, FUSB INT 3, INT_N 4, PPO 5–10, OPI 11–18/21/47, GPIO0–4 = 33–37, JTAG 39–42, UART 43/44, VBUS_SRC_EN 46, FPGA_DONE 48 | the Makefile's rev-103 flash settings carry over |
+
+Also on the firmware side: the WS2812B is FPGA-driven (no ESP32 pin), the
+DIP switch is gone (if the firmware ever read it through the OSPI, it reads
+all-off), and the LM66100 rewiring means VBUS now reads 0 V with the port
+empty, so the vSafe0V check removed during the 1.0a3 phantom-VBUS saga can be
+restored.
+
+## 6. Bench record
+
+| Date | Board / SOM | Bitstream | `27` | cal_map / tap | passes | words | err words | err bits | `19` | notes |
+|---|---|---|---|---|---|---|---|---|---|---|
+| | | | | | | | | | | |

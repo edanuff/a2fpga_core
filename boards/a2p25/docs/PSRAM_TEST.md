@@ -13,6 +13,7 @@ context: [MODERNIZATION_PLAN.md](MODERNIZATION_PLAN.md) §2 (track B) and §4–
 | Console (UART ↔ registers) | `boards/a2p25/hdl/psram_test/hr_uart_cmd.sv` |
 | Top | `boards/a2p25/hdl/psram_test/a2p25_psram_test_top.sv` |
 | Projects | `a2p25_psram_test_ck108.gprj`, `_ck81`, `_ck54` (HyperBus CK in MHz; logic = CK/2); `a2p25_psram_test_ck108_xc.gprj` = CK 108 with controller `PROTOCOL 2` (detects a HyperRAM or an Xccela APS6408L at boot; the second-source bring-up image, register 0x27 says which part answered) |
+| a2mega port | `boards/a2mega/a2mega_psram_test.gprj` (60K) / `_138b.gprj` (138K) on the 1.0a5 board's APS6408L, console on the ESP32 UART; `boards/a2mega/docs/BRINGUP_1_0A5_PLAN.md` |
 | Simulation | `make -C boards/a2p25/tests psram_test_top` (whole bitstream over the UART against the Infineon model), `psram_test_top_xc` (the `_xc` configuration on the same model: must report 0x27 = 0C81), plus `hyperram` / `hyperram_bist` / `xccela*` |
 
 The console runs over the two ESP32 link lines the bitstream borrows. The
