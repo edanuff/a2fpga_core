@@ -200,9 +200,16 @@ module a2mega_psram_test_top #(
     logic [15:0]     m_dev_id;
 
     hyperram_ctrl #(
-        .CLK_HZ     (CLK_HZ),
-        .ADDR_WIDTH (AW),
-        .PROTOCOL   (PROTOCOL)
+        .CLK_HZ      (CLK_HZ),
+        .ADDR_WIDTH  (AW),
+        .PROTOCOL    (PROTOCOL),
+        // First detect-read capture tap. The boot probe reads the device ID
+        // BEFORE calibration; with the default (tap 0) the 1.0a5 board's eye
+        // scan puts that read inside the error band (taps 0-72 fail at CK 108)
+        // and MR2 bits 2-3 came back flipped (9B/9F for 93) while the vendor
+        // and density checks still passed (2026-11-27). Mid-range is inside
+        // the clean window on this board; the calibration overrides it after.
+        .DLY_DEFAULT (8'd128)
     ) i_ctrl (
         .clk              (clk),
         .clk_mem          (clk_mem),

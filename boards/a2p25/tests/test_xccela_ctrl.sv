@@ -465,7 +465,7 @@ module test_xccela_ctrl;
         if (!cal_ok) fail("calibration failed");
         if (proto_xccela !== 1'b1) fail("proto_xccela != 1");
         if (det_fail !== 1'b0)     fail("det_fail set");
-        if (dev_id !== 16'h9B0D)   fail($sformatf("dev_id %h != {MR2,MR1} 9B0D", dev_id));
+        if (dev_id !== 16'h930D)   fail($sformatf("dev_id %h != {MR2,MR1} 930D", dev_id));
         if (cold) begin
             if (u_h.u_xram.reset_count != 1) fail("cold: expected exactly one Global Reset");
             if (u_h.u_xram.ignored_cmds != 4) fail($sformatf("cold: %0d ignored commands (expected 4: the first probe round)", u_h.u_xram.ignored_cmds));

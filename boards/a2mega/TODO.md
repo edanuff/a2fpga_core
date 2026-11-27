@@ -23,7 +23,9 @@ FTP). The board has not been attached since 2026-10-11; the 2026-10-22 merge and
 - [ ] 1.0a5 bring-up ([docs/BRINGUP_1_0A5_PLAN.md](docs/BRINGUP_1_0A5_PLAN.md)): board #1 with a
       60K SOM on the bench 2026-11-27: firmware rev 105 on, **PSRAM controller PASSED on the
       APS6408L** (00019B0D, 932 M words / 0 errors at CK 108, eye clean taps 80–248; plan §6),
-      psram_test in flash via `OFL_GW5A_SRAM_FIRST=1`. Next: cold-start check, the 138K SOM's
+      psram_test in flash via `OFL_GW5A_SRAM_FIRST=1`, boots from flash. Owed in `hyperram_ctrl`:
+      re-read the device ID after calibration (the boot probe reads it at the first detect tap,
+      which on this board is in the error band: MR2 9B/9F for 93; plan §6). Next: the 138K SOM's
       psram_test at CK 90, `a2mega_dp_test_1_0a5` colorbars, then the `a2mega_138B_1_0a5.gprj`
       full core (clean). The 60K `a2mega_1_0a5.gprj` waits on the item below
 - [ ] **60K full core does not close on current main** (found 2026-11-27 building the 1.0a5
