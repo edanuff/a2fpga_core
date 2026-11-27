@@ -20,11 +20,11 @@ FTP). The board has not been attached since 2026-10-11; the 2026-10-22 merge and
 
 ## Open
 
-- [ ] 1.0a5 bring-up ([docs/BRINGUP_1_0A5_PLAN.md](docs/BRINGUP_1_0A5_PLAN.md)): everything is
-      built, nothing has run on hardware. Order: ESP32 `make BOARD_REV=105 upload` first (IO38 is
-      FPGA RECONFIG_N on this board; a rev-103 image's JTAG bridge would drive it), then
-      `a2mega_psram_test(_138b).gprj` on the APS6408L — the Xccela controller path has never
-      run on hardware — then `a2mega_dp_test_1_0a5` colorbars, then the `a2mega_138B_1_0a5.gprj`
+- [ ] 1.0a5 bring-up ([docs/BRINGUP_1_0A5_PLAN.md](docs/BRINGUP_1_0A5_PLAN.md)): board #1 with a
+      60K SOM on the bench 2026-11-27: firmware rev 105 on, **PSRAM controller PASSED on the
+      APS6408L** (00019B0D, 932 M words / 0 errors at CK 108, eye clean taps 80–248; plan §6),
+      psram_test in flash via `OFL_GW5A_SRAM_FIRST=1`. Next: cold-start check, the 138K SOM's
+      psram_test at CK 90, `a2mega_dp_test_1_0a5` colorbars, then the `a2mega_138B_1_0a5.gprj`
       full core (clean). The 60K `a2mega_1_0a5.gprj` waits on the item below
 - [ ] **60K full core does not close on current main** (found 2026-11-27 building the 1.0a5
       variant; the 1.0a3 `a2mega.gprj` misses on the same source): `osd_text_overlay` computes the

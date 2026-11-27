@@ -90,7 +90,9 @@ R 11 / R 12 / R 13    words compared / error words / error bits
 R 14 / R 15 / R 16    first error: address (bit31 = valid), expected, actual
 R 19 / R 1A           2x-latency transactions / read timeouts
 R 27                  DEVICE (PROTOCOL 2 builds): bit17 det_fail, bit16 proto_xccela,
-                      [15:0] ID. HyperRAM S27KL0642: 00000C81. APS6408L: 0001930D
+                      [15:0] ID. HyperRAM S27KL0642: 00000C81. APS6408L: 00019B0D
+                      (MR2 0x9B on the a2mega 1.0a5's -3OBMx silicon; the
+                      datasheet's example 0x93 differs in the device-ID bits [4:3])
 ```
 At CK 108 one full pass over 8 MB takes well under a second. Leave
 continuous mode running for a soak and read `11/12/13`; the

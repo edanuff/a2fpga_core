@@ -139,6 +139,15 @@ working in these areas. **When you discover a new one, add it here** — that's 
 - [architecture.md](architecture.md) — the pipeline these traps live in
 - `boards/<board>/TODO.md` — current, board-specific open issues
 
+## a2mega: a wedged JTAG chain after a flash-phase operation clears with `reconfig`
+
+After a failed flash write (or any flash-phase op) the GW5A's TAP reads "Chain empty" /
+"TDO is stuck at 0" until the configuration logic is reset. On boards whose ESP32 owns
+RECONFIG_N (a2p25, a2mega 1.0a5 with firmware rev 105) the CLI command `reconfig` (`+++`,
+then `reconfig`, 1 ms low pulse) does that without a USB replug: the chain answered with the
+idcode on the next scan (1.0a5 bench, 2026-11-27). Only a power cycle verifies the flash
+contents, though — the heartbeat LED after a cold start is still the write verifier.
+
 ## a2mega: recovering from a corrupt/interrupted config-flash write (GW5A)
 
 An interrupted `openFPGALoader` flash write leaves a half-written image. The

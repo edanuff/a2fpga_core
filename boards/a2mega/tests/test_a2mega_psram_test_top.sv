@@ -173,7 +173,7 @@ module test_a2mega_psram_test_top;
         if (hexval32(r, 3) != 0) begin $display("FAIL: error words %s", r); errors++; end
         cmd("R 27", r);            // DEVICE: {det_fail, proto_xccela, dev_id}
         $display("device: %s", r);
-        if (r != "27=0001930D") begin
+        if (r != "27=00019B0D") begin
             $display("FAIL: PROTOCOL 2 did not identify the APS6408L (%s)", r); errors++;
         end
         cmd("R 19", r);

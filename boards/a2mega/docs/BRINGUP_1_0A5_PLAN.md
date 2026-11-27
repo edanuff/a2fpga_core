@@ -6,7 +6,15 @@
 > APS6408L model), the `_1_0a5` variants of the dp_test colorbars benches
 > (both clean) and of both full cores — the 138K clean, the **60K not closed
 > on current main** (section 4.3; a source-drift finding, the 1.0a3 project
-> misses on the same cones). Nothing has run on hardware.
+> misses on the same cones).
+>
+> **Bench 2026-11-27 (board #1, 60K SOM): the PSRAM controller works on the
+> APS6408L** — section 6: 00019B0D, 446 passes / 932 M words / 0 errors at
+> CK 108, eye clean taps 80–248. Firmware rev 105 on the ESP32. First flash
+> attempt through the bridge failed verify twice (auto-boot race), the test
+> ran from SRAM; the `reconfig` CLI command clears the wedged TAP without a
+> replug. The flash write then succeeded with `OFL_GW5A_SRAM_FIRST=1` (verify
+> clean, exit 0); cold-start check of the flashed image pending.
 
 The 1.0a5 is the board revision gated by
 [board_1_0a4_requirements.md](board_1_0a4_requirements.md) and reviewed in the
@@ -46,7 +54,7 @@ there applies).
 | Constraints | `hdl/psram_test/a2mega_psram_test.cst` (shared: all balls are 3.3 V I/O on both dies) + `a2mega_psram_test.sdc` | same `.cst` + `a2mega_psram_test_138b.sdc` |
 | Console | FPGA G13 ← ESP32_TX (IO43), FPGA H13 → ESP32_RX (IO44), 115200 8N1 = the ESP32's UART0; the firmware's **serial forwarding mode** (default; `+++` enters the CLI, `exit` returns) makes the USB console the FPGA console | same |
 | LEDs (active low) | led[0] D2 heartbeat 1.5 Hz (6 Hz = errors / cal failed / nothing detected); led[1] D3 lit = init done, calibrated, device identified | same |
-| Simulation | `make -C boards/a2mega/tests psram_test_top` (60K configuration over its UART against the APS6408L model: PASS, 0x27 = 0001930D, 0 error words) | not simulated (PLL + PLL_INIT has no sim stand-in; the RTL is identical) |
+| Simulation | `make -C boards/a2mega/tests psram_test_top` (60K configuration over its UART against the APS6408L model: PASS, 0x27 = 00019B0D, 0 error words; the model's MR2 was set to the silicon's 0x9B on 2026-11-27) | not simulated (PLL + PLL_INIT has no sim stand-in; the RTL is identical) |
 
 PSRAM balls (U10 → J3 → SOM): CK AB15, CS# AA15, RWDS/DQS Y16, DQ0..7 = V14
 V15 W15 V13 T14 AA14 U15 W14. CK# (B1) is grounded and RESET# (A4)
@@ -85,7 +93,8 @@ S 02=0000020D 12=00000000 13=00000000 1B=00000001 21=00xx68yy
 Then:
 ```
 W F2 0          quiet the status line
-R 27            device: 0001930D = APS6408L (vendor 0D, MR2 93) <- the expected answer
+R 27            device: 00019B0D = APS6408L (vendor 0D, MR2 9B) <- the answer on silicon (2026-11-27;
+                        the datasheet example 0x93 differs only in the device-ID bits [4:3])
                         00000C81 = a HyperRAM S27KL0642 answered instead
                         0002xxxx = bit 17: nothing answered (probe failed)
 R F0            5053006C = CK 108 build (60K); 5053005A = CK 90 (138K)
@@ -103,7 +112,7 @@ Failure signatures:
 |---|---|
 | LED dark or solid | bitstream / PLL not running (both PLLs must lock for the heartbeat) |
 | `27` bit 17 set, LED 6 Hz | no device answered the three probes: wrong balls, part unpowered, CE#/CK not reaching U10. First check with the ESP32 off the UART that the status line is really coming from this bitstream (`R F0`) |
-| `27` = 0001930D but cal_ok = 0 | the Xccela command layer works, the read capture window does not: run the eye scan (`PSRAM_TEST.md`), try `W 0A 1xx` tap overrides; the 138K build at CK 90 is the slower cross-check |
+| `27` = 00019B0D but cal_ok = 0 | the Xccela command layer works, the read capture window does not: run the eye scan (`PSRAM_TEST.md`), try `W 0A 1xx` tap overrides; the 138K build at CK 90 is the slower cross-check |
 | errors concentrated at page ends | the BIST's 1 KB clamp (below) is being bypassed by a manual START_ADDR/LENGTH combination; use 16-word-aligned ranges |
 | random errors, cal_map narrow | signal integrity on the new routing (scope CK/DQ at U10); the 138K CK 90 build and the drive-strength sweep (MR0[1:0] via `W 09`) separate board from gateware |
 
@@ -278,4 +287,4 @@ restored.
 
 | Date | Board / SOM | Bitstream | `27` | cal_map / tap | passes | words | err words | err bits | `19` | notes |
 |---|---|---|---|---|---|---|---|---|---|---|
-| | | | | | | | | | | |
+| 2026-11-27 | 1.0a5 #1 (ESP32 MAC 90:da:72:49:cd:88), GW5AT-60 SOM (idcode 0x1481b) | `a2mega_psram_test` CK 108, `F0` = 5053006C, sha256 `1fe74f0d…`, loaded to SRAM | **00019B0D** (Xccela detected, det_fail 0, AP Memory, MR2 0x9B) | `20` = FFFFFC00, `21` = 0071A4A4: tap A4 calibrated and live, arrival 17, cal_ok, init_done | 446 (`1B` = 0x1BE) before the eye scan, then 0 errors again after it | 0x377FE440 (932 M) | 0 | 0 | 0 (`1A` timeouts 0) | **PASS — first run of the Xccela controller on hardware.** USB power only, Apple II off. Eye scan (`W 08 400008`, 64 reads/tap): errors at taps 0–72 (0x3ED…0x400 of 0x400 words to tap 64, 0x51 at 72), **clean 80–248** = the boot pass map exactly; the window runs to the end of the tap range (note per PSRAM_TEST.md: capture phase near the high edge, ~1.05 ns from the error edge at tap A4). LED 1.5 Hz throughout except the 6 Hz during the scan. `22` = 00004008, `23` = 143F9BCF |

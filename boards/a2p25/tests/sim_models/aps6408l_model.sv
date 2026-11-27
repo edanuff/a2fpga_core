@@ -105,7 +105,7 @@ module aps6408l_model #(
         begin
             mr0 = 8'h09;   // LT variable, RLC 5, drive 1/4 (100 ohm)
             mr1 = 8'h0D;   // vendor APM
-            mr2 = 8'h93;   // good die, generation 3, 64 Mb
+            mr2 = 8'h9B;   // good die, 64 Mb; [4:3] device ID = 11 as the APS6408L-3OBMx on the a2mega 1.0a5 answers (0x9B read on silicon 2026-11-27; datasheet example tables show 0x93)
             mr3 = 8'hC0;   // RBX supported, 3 V
             mr4 = 8'h40;   // WLC 5, fast refresh, full array
             mr8 = 8'h05;   // 32 B hybrid wrap
