@@ -20,10 +20,18 @@ FTP). The board has not been attached since 2026-10-11; the 2026-10-22 merge and
 
 ## Open
 
-- [ ] 1.0a5 bring-up ([docs/BRINGUP_1_0A5_PLAN.md](docs/BRINGUP_1_0A5_PLAN.md)): ESP32 rev-105
-      pins first (IO38 is now FPGA RECONFIG_N, the JTAG bridge's TRST dummy must move), then
+- [ ] 1.0a5 bring-up ([docs/BRINGUP_1_0A5_PLAN.md](docs/BRINGUP_1_0A5_PLAN.md)): everything is
+      built, nothing has run on hardware. Order: ESP32 `make BOARD_REV=105 upload` first (IO38 is
+      FPGA RECONFIG_N on this board; a rev-103 image's JTAG bridge would drive it), then
       `a2mega_psram_test(_138b).gprj` on the APS6408L — the Xccela controller path has never
-      run on hardware — then the full core on the `_1_0a5.cst` files
+      run on hardware — then `a2mega_dp_test_1_0a5` colorbars, then the `a2mega_138B_1_0a5.gprj`
+      full core (clean). The 60K `a2mega_1_0a5.gprj` waits on the item below
+- [ ] **60K full core does not close on current main** (found 2026-11-27 building the 1.0a5
+      variant; the 1.0a3 `a2mega.gprj` misses on the same source): `osd_text_overlay` computes the
+      character-ROM address straight off the OSD VRAM block-RAM output in one clk_pix (−1.1 ns), and
+      the `framebuffer_1080p` issue compare is at 14 levels in clk_logic (−0.4). Structural fixes
+      under the `docs/timing_round2.md` bar; the last clean 60K bitstream on record is `c34f7765`
+      (2026-11-15), before the audio CDC mailbox and the S7 merges
 - [ ] Flash and re-verify the merged core on the IIgs: SHR, 2-lane DP audio, disk boot, the
       ESP32 menu (the SHR scanout fix and the 4-lane audio fix came from the a2p25 and have not
       been seen on this board)

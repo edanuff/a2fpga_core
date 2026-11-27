@@ -722,6 +722,10 @@ static void cmd_process(String cmd) {
         Serial.println("Other:");
         Serial.printf("  FPGA_DONE: %d\n", PIN_FPGA_DONE);
         Serial.printf("  Board: %s rev %d\n", A2_BOARD_NAME, A2MEGA_BOARD_REV);
+#if A2MEGA_BOARD_REV == 105
+        Serial.printf("  RECONFIG_N=%d (input; `reconfig` pulses it) SRST dummy=%d BOOT=%d\n",
+                      PIN_FPGA_RECONFIG_N, PIN_SRST, PIN_BOOT_BTN);
+#endif
 #if A2MEGA_BOARD_REV == 225
         Serial.printf("  dp_test mode: %s\n", A2P25_DP_TEST ? "ON (IO10=HPD out, IO11=UART RX, no OSPI)" : "off");
         Serial.printf("  RECONFIG_N=%d A2_RESET_OUT=%d (high=assert) LED0=%d LED1=%d BOOT=%d\n",
@@ -817,20 +821,10 @@ static void cmd_process(String cmd) {
         osd_log("APPLE II RESET PULSED");
 #endif
 
-#if A2MEGA_BOARD_REV == 225
-    } else if (cmd.startsWith("fwupdate")) {
-        // fwupdate <file>   check a .bin on the volume (relative to /sdcard)
-        // fwupdate go       install the checked file and restart
-        // fwupdate cancel
-        String arg = cmd.length() > 9 ? cmd.substring(9) : String("");
-        arg.trim();
-        if (arg == "go") { fwupdate_commit(); Serial.println("fwupdate: installing"); }
-        else if (arg == "cancel") { fwupdate_cancel(); Serial.println("fwupdate: cancelled"); }
-        else if (arg.length()) { Serial.printf("fwupdate: %s\n", fwupdate_request(arg.c_str()) ? "checking" : "busy"); }
-        else Serial.printf("fwupdate: state %d: %s (slot %s)\n", (int)fwupdate_state(), fwupdate_message(), fwupdate_running_slot());
+#ifdef PIN_FPGA_RECONFIG_N
     } else if (cmd == "reconfig") {
         // Pulse the FPGA's RECONFIG_N (open-drain style: drive low, then
-        // release to the R32 pull-up) — reload the bitstream from flash.
+        // release to the board pull-up) — reload the bitstream from flash.
         Serial.println("reconfig: pulsing RECONFIG_N low 1 ms");
         disk_quiesce();                   // no serving off a dead fabric
         pinMode(PIN_FPGA_RECONFIG_N, OUTPUT);
@@ -842,6 +836,18 @@ static void cmd_process(String cmd) {
         Serial.printf("reconfig: DONE=%d after %lu ms\n", digitalRead(PIN_FPGA_DONE),
                       (unsigned long)(millis() - t0));
         disk_request_remount();           // re-register the disks in the new fabric
+#endif
+#if A2MEGA_BOARD_REV == 225
+    } else if (cmd.startsWith("fwupdate")) {
+        // fwupdate <file>   check a .bin on the volume (relative to /sdcard)
+        // fwupdate go       install the checked file and restart
+        // fwupdate cancel
+        String arg = cmd.length() > 9 ? cmd.substring(9) : String("");
+        arg.trim();
+        if (arg == "go") { fwupdate_commit(); Serial.println("fwupdate: installing"); }
+        else if (arg == "cancel") { fwupdate_cancel(); Serial.println("fwupdate: cancelled"); }
+        else if (arg.length()) { Serial.printf("fwupdate: %s\n", fwupdate_request(arg.c_str()) ? "checking" : "busy"); }
+        else Serial.printf("fwupdate: state %d: %s (slot %s)\n", (int)fwupdate_state(), fwupdate_message(), fwupdate_running_slot());
 #endif
 
     } else if (cmd == "restart") {
@@ -881,8 +887,10 @@ static void cmd_process(String cmd) {
 #if PIN_A2_RESET_OUT >= 0
         Serial.println("  a2reset   - Pulse the Apple II /RES line (200 ms)");
 #endif
-#if A2MEGA_BOARD_REV == 225
+#ifdef PIN_FPGA_RECONFIG_N
         Serial.println("  reconfig  - Pulse FPGA RECONFIG_N (reload from flash)");
+#endif
+#if A2MEGA_BOARD_REV == 225
         Serial.println("  fwupdate [<file>|go|cancel] - MCU self-update from a .bin on the volume");
 #endif
         Serial.println("  restart   - Reboot the ESP32");
@@ -1318,9 +1326,9 @@ void setup() {
     pinMode(PIN_LED1, OUTPUT);
     digitalWrite(PIN_LED1, LOW);
 #endif
-#if A2MEGA_BOARD_REV == 225
-    pinMode(PIN_FPGA_RECONFIG_N, INPUT);   // R32 pull-up; never driven here
-    // (IO10 is PIN_DP_HPD_OUT in both variants — set up as an output below)
+#ifdef PIN_FPGA_RECONFIG_N
+    pinMode(PIN_FPGA_RECONFIG_N, INPUT);   // board pull-up; never driven here
+    // (a2p25: IO10 is PIN_DP_HPD_OUT in both variants — set up as an output below)
 #endif
     Serial.begin(115200);
 #if A2MEGA_HAS_FPGA_UART

@@ -1,10 +1,12 @@
 # a2mega 1.0a5 — bring-up plan
 
-> Status (2026-11-27): boards not yet in hand. Gateware prepared: the standalone
-> PSRAM test for both SOMs (built, timing below, simulated against the APS6408L
-> model), the 1.0a5 pin map and `.cst` variants. Nothing has been flashed; the
-> ESP32 firmware has no 1.0a5 board revision yet (section 5 is a blocker for
-> the first flash through the ESP32 JTAG bridge).
+> Status (2026-11-27, evening): boards not yet in hand. Ready to flash: the
+> ESP32 firmware at `BOARD_REV=105` (section 5, compiled), the standalone PSRAM
+> test for both SOMs (built, timing in section 4, simulated against the
+> APS6408L model), the `_1_0a5` variants of the dp_test colorbars benches
+> (both clean) and of both full cores — the 138K clean, the **60K not closed
+> on current main** (section 4.3; a source-drift finding, the 1.0a3 project
+> misses on the same cones). Nothing has run on hardware.
 
 The 1.0a5 is the board revision gated by
 [board_1_0a4_requirements.md](board_1_0a4_requirements.md) and reviewed in the
@@ -149,36 +151,70 @@ a2-mega 1.0a5 netlist. Ball names are identical on both SOMs.
 ### 2.1 Constraint files
 
 The 1.0a3 boards stay in use, so the 1.0a5 constraints are **new files, not
-edits**; the `.gprj` files still point at the 1.0a3 ones:
+edits**, and each has its own `_1_0a5` project (same source list, only the
+`file.cst` line and the output name differ; the `impl/<proj>_process_config.json`
+is a copy with its `OUTPUT_BASE_NAME`). The original `.gprj` files still build
+for 1.0a3:
 
-| Board rev | 60K core | 138K core | GS reference block |
-|---|---|---|---|
-| 1.0a3 | `hdl/a2mega.cst` | `hdl/a2mega_138b.cst` | `hdl/twgs/gs_socket_pins_138b.cst` |
-| 1.0a5 | `hdl/a2mega_1_0a5.cst` | `hdl/a2mega_138b_1_0a5.cst` | `hdl/twgs/gs_socket_pins_138b_1_0a5.cst` |
+| Board rev | 60K core | 138K core | GS reference block | dp_test 60K | dp_test 138K |
+|---|---|---|---|---|---|
+| 1.0a3 | `hdl/a2mega.cst` (`a2mega.gprj`) | `hdl/a2mega_138b.cst` (`a2mega_138B.gprj`) | `hdl/twgs/gs_socket_pins_138b.cst` | `hdl/dp_test/a2mega_dp_test.cst` (`a2mega_dp_test.gprj`) | `hdl/dp_test_138b/a2mega_dp_test_138b.cst` (`a2mega_dp_test_138b.gprj`) |
+| 1.0a5 | `hdl/a2mega_1_0a5.cst` (`a2mega_1_0a5.gprj` → `impl/pnr/a2mega_1_0a5.fs`) | `hdl/a2mega_138b_1_0a5.cst` (`a2mega_138B_1_0a5.gprj`) | `hdl/twgs/gs_socket_pins_138b_1_0a5.cst` | `hdl/dp_test/a2mega_dp_test_1_0a5.cst` (`a2mega_dp_test_1_0a5.gprj`) | `hdl/dp_test_138b/a2mega_dp_test_138b_1_0a5.cst` (`a2mega_dp_test_138b_1_0a5.gprj`) |
 
 The 1.0a5 files are byte-identical to their 1.0a3 parents except for the LED
 balls, the AUX pull mode, the DIP-switch and bus-OE comments, the commented
 new-signal entries (BUS_PWR_ACTIVE, WS2812B_DIN, PSRAM) and, on the 138K, the
-GS block. To build the full core for a 1.0a5 board change the `file.cst` line
-of `a2mega.gprj` / `a2mega_138B.gprj` (or add a `_1_0a5` project), then
-rebuild under the timing policy (`docs/timing_round2.md`); neither full core
-has been rebuilt with these files.
+GS block. The dp_test variants carry only the LED balls and the AUX pull mode
+(the colorbars bench has no GS port). `psram_test` has no variant: its pins
+only exist on 1.0a5. Build results for the `_1_0a5` projects are in section 4.
+The `accel_only` / `accel_probe` / `cpu_probe` constraint files still carry
+the 1.0a3 GS balls — regenerate them from `gs_socket_pins_138b_1_0a5.cst`
+before running an accelerator image on a 1.0a5 board.
 
 ## 3. Order of work when the boards arrive
 
-1. ESP32: flash a firmware with the 1.0a5 pin fix (section 5) over USB; WiFi
-   credentials; confirm the USB console and the `+++` CLI.
-2. FPGA: `a2mega_psram_test` (60K) or `_138b` through the bridge; section 1.2.
-   Record the bench matrix row in `PSRAM_TEST.md`'s format (this doc, section
-   6).
-3. `a2mega_dp_test` / `_138b` (unchanged balls, `.cst` AUX pull → NONE is the
-   one 1.0a5 delta worth folding in) to confirm DP/AUX on the new front end.
-4. Full core on the 1.0a5 `.cst`; the open bench items of `TODO.md`.
+1. ESP32 first, Apple II off, card on the Mac's USB only:
+   ```bash
+   make -C boards/a2mega/src/a2fpga_esp32 BOARD_REV=105 upload
+   ```
+   (a clean `build/` if the last compile was another rev — all revs share
+   it). The boot banner must say `board rev 105`; `pins` in the CLI (`+++`)
+   lists `RECONFIG_N=38 ... SRST dummy=37`. Then WiFi credentials, confirm
+   the USB console and the `+++` CLI. **Never start the JTAG bridge from a
+   rev-103 image on this board** (section 5).
+2. FPGA: `GPRJ=a2mega_psram_test.gprj tools/flash.sh a2mega` (60K) or the
+   `_138b` project through the bridge; section 1.2. Record the bench matrix
+   row in `PSRAM_TEST.md`'s format (this doc, section 6). `reconfig` in the
+   ESP32 CLI reloads the fabric from flash without a power cycle.
+3. `GPRJ=a2mega_dp_test_1_0a5.gprj` / `_138b_1_0a5` colorbars to confirm
+   DP/AUX on the new front end (AUX pads un-pulled; the 1.0a3 "offset-blind"
+   sink class in `adapter_census_results.md` is the thing to retest).
+4. Full core: `GPRJ=a2mega_138B_1_0a5.gprj` (138K, clean, section 4.3). The
+   60K `a2mega_1_0a5.gprj` does **not** close on current main (section 4.3:
+   the OSD VRAM → character-ROM address cone in clk_pix and the framebuffer
+   issue cone in clk_logic; the 1.0a3 project misses on the same source), so
+   a 60K full-core test waits for that structural fix — register
+   `vram_data_i` in `osd_text_overlay.sv` and shift the glyph pipeline one
+   cycle, then the `framebuffer_1080p.sv` issue compare — under the
+   `timing_round2.md` bar (dp_test gate + three rolls of the final source).
+   Then the open bench items of `TODO.md`.
 5. Then the integration work this board exists for: the PSRAM as a core
    client (slot-side arbiter ADR 0002 / the S7 accelerator memory), BUS_PWR_
    ACTIVE in the reset contract, the WS2812B status LED.
 
-## 4. Build provenance (psram_test)
+## 4. Build provenance
+
+### 4.1 ESP32 firmware, `BOARD_REV=105`
+
+| | |
+|---|---|
+| Source | this branch at the commit that adds section 5's fix (`board_pins.h`, `a2fpga_esp32.ino`, `Makefile` on top of `a0fcabeb`) |
+| Toolchain | arduino-cli 1.2.2, esp32:esp32 core 3.3.5, FQBN `esp32s3:USBMode=hwcdc,CDCOnBoot=cdc,CPUFreq=240,FlashSize=4M,PSRAM=enabled,PartitionScheme=min_spiffs`, `-DA2MEGA_BOARD_REV=105` |
+| Result | compiles clean (0 errors); 1,354,371 bytes = 68 % of the 1,966,080-byte OTA slot; 76,440 bytes static RAM |
+| Image | `build/a2fpga_esp32.ino.bin` sha256 `cb27085e4ef4e74066a5b44f916acf971eddf627b50f08c9d506c2fd8e5c2c02`; copies at `~/a2fpga_fw/a2fpga_esp32_a2mega_rev105_cb27085e{,.merged}.bin` |
+| Regression | `BOARD_REV=103` and `BOARD_REV=225 DP_TEST=0` recompiled from the same source (the `reconfig` command moved to a pin-keyed `#ifdef` shared by both); `tests/host/run.sh` all pass |
+
+### 4.2 Gateware (psram_test)
 
 Toolchain: Gowin V1.9.12.03 (`/Applications/GowinIDE.app`), `tools/build.sh`,
 both SDCs carry the a2mega 0.5 ns setup uncertainty on clk / clk_mem /
@@ -190,19 +226,43 @@ clk_mem_90.
 | `a2mega_psram_test_138b` at **CK 100** (first attempt, not kept) | 2 setup violations, both the controller's clk_mem → clk done handshake `i_ctrl/rq_wp_m_1 → i_ctrl/fstate_2 / fstate_1`: slack −0.917 and −0.319 ns against the one-clk_mem-period (10.0 ns) relation, data delay 10.33 / 9.72 ns, under the 0.5 ns margin. Fmax clk 53.9 (50), clk_mem 100.9 (100), clk_mem_90 178.3. This is the cone the `hyperram_ctrl.sv` header describes as already restructured for the a2p25 at 108 MHz; the GW5AST fabric needs ~1 ns more on it than the GW5AT-60B. Decision: run the 138K *test* at CK 90 and leave the controller alone; a 138K integration at ≥100 MHz CK would have to fix this cone structurally (and solve the fractional-54 MHz reference problem first) |
 | `a2mega_psram_test_138b` (138K, CK 90) | **clean**: 0 setup / 0 hold violations, TNS 0.000 on every clock, worst setup slack +0.892 ns after the margin; Fmax clk 56.4 MHz (constraint 45.0), clk_mem 97.9 (90.0), clk_mem_90 202.3 (90.0). Logic 8998/138240 (6 %), registers 3778, CLS 8 %, BSRAM 2/340. `impl/pnr/a2mega_psram_test_138b.fs` sha256 `2f852880504ad66301745538b651d1fb7b7645db065bace748d3d99178c4096a` |
 
-Both logs carry one `PR1014` warning (the 50 MHz oscillator on V22 reaches the
+### 4.3 Gateware (`_1_0a5` colorbars benches and full cores)
+
+Same toolchain as 4.2 (gw_sh 1.9.12, `tools/build.sh`), source = this commit.
+
+| Project | Result (2026-11-27) |
+|---|---|
+| `a2mega_dp_test_1_0a5` (60K) | **clean**: 0 setup / 0 hold, TNS 0 on all 5 clocks; Fmax clk50 60.0 (50), clk100 112.1 (100), clk_sym 137.9 (135.0), clk_pix 176.6 (148.5), cm_life 126.2 (66.7). Logic 5800/59904, BSRAM 17. `impl/pnr/a2mega_dp_test_1_0a5.fs` sha256 `eb3742c2eb09bcfc3a5b72cb64f490d67e80570dff0f91e81d7d1e62193a9999` |
+| `a2mega_dp_test_138b_1_0a5` (138K) | **clean**: 0 / 0, TNS 0; Fmax clk50 89.1 (50), clk100 100.8 (100), clk_sym 136.1 (135.0), clk_pix 161.1 (148.5), cm_life 84.4 (66.7). Logic 6163/138240, BSRAM 17. `impl/pnr/a2mega_dp_test_138b_1_0a5.fs` sha256 `91687c899f43fd51d4e8733f2e7d80a6f5f7262b484f03f4fcb438b1e4d51dec` |
+| `a2mega_1_0a5` (60K full core) | **NOT clean — 18 setup violations**, two cones: (a) clk_pix, 8 endpoints, TNS −8.3: `esp32_ospi/osd_vram` BSRAM `DO[7:0]` → `osd_overlay/viderom_a_r` (the OSD text overlay computes `charRomAddr(vram_data_i, …)` straight off the VRAM block-RAM output inside one 6.73 ns period; data delay 7.7 ns, slack −1.1 to −0.98); (b) clk_logic, 10 endpoints, TNS −2.8: `u_framebuffer/packed_width_r → issue_word_r/CE` (`framebuffer_1080p.sv` issue-side compare/subtract, 14 logic levels, −0.19 to −0.38). Fmax clk_pix 127.5 (148.5), clk_logic 52.9 (54.0). Logic 21179/59904, CLS 71 %, BSRAM 104/118. `impl/pnr/a2mega_1_0a5.fs` built but **not committed and not to be flashed** |
+| `a2mega` (60K, **1.0a3 constraints, same source — control**) | **also NOT clean — 13 setup violations**: the same `osd_vram DO → viderom_a_r` cone (8 endpoints, −0.61 to −0.89, clk_pix) plus `i_dp/i_pixel_cdc_fifo mem DO → CEB` (3 endpoints, clk_sym, −0.36/−0.38). Fmax clk_pix 131.1, clk_sym 128.5. So the miss is **source drift, not the 1.0a5 pins**: the committed clean 60K build (`c34f7765`, 2026-11-15) predates the audio CDC mailbox (+170 LUT / +387 REG), the slotmaker and OSPI growth (+83 / +66 LUT) and the S7 merges; the core is now at 71 % CLS and the OSD VRAM read cone, always within the roll spread, no longer fits. The control's outputs were discarded (`git checkout` of `impl/pnr/a2mega.*`, its report and the resource snapshot) so the last clean 60K bitstream stays on record |
+| `a2mega_138B_1_0a5` (138K full core) | **clean**: 0 setup / 0 hold, TNS 0 on all 10 clocks; Fmax clk 118.8 (50), clk_logic 58.6 (56.25), clk1x 81.3 (81.0), clk100 101.4 (100), clk_sym 135.8 (135.0), clk_pix 152.3 (148.5), cm_life 121.7 (66.7), clk_gs 134.5 (110.0); worst reported slack +0.039 (DDR3 IP wr_fifo, clk1x), +0.042 clk_sym — the usual 138B knife-edge, one placement only (the durability bar is three rolls of the final source). Logic 29447/138240 (21 %), CLS 38 %, BSRAM 131/340. `impl/pnr/a2mega_138B_1_0a5.fs` sha256 `7a3f95515ddc12a8950caa1c05edd94f00e93a91ef611999b6590af4f2dba30e` |
+
+The first attempt at all four failed in PnR with `CM2031 csr file should be
+specified`: a cloned `.gprj` has no `.gprj.user`, and that file is where the
+SERDES `.csr` sidecar is registered (now in `docs/gotchas.md`; the four
+`_1_0a5.gprj.user` files are force-tracked like their parents).
+
+Both psram_test logs carry one `PR1014` warning (the 50 MHz oscillator on V22 reaches the
 PLL over generic routing — V22 is the EMCCLK ball, not a GCLK input; the
 full core's `clk_pll` has the same input) and, on the 138K, two `EX3791`
 truncation warnings inside Gowin's own `pll_init.v`.
 
 ## 5. ESP32 firmware: what 1.0a5 changed on the module
 
+**Done 2026-11-27:** `board_pins.h` has `A2MEGA_BOARD_REV 105` (the 1.0a3
+block shared, `PIN_SRST` → IO37, `PIN_FPGA_RECONFIG_N 38`, `PIN_BOOT_BTN 0`),
+the `reconfig` CLI command is keyed on `PIN_FPGA_RECONFIG_N` instead of the
+a2p25 revision, and the Makefile has a `BOARD_REV=105` branch (1.0a3 module
+and `min_spiffs` partitions, rev flag only). The default stays 103 for the
+1.0a3 cards on the bench. The build record is in section 4.
+
 From the 1.0a5 netlist (U6 pads), against `board_pins.h` revision 103:
 
 | ESP32 pin | 1.0a3 (rev 103) | 1.0a5 | Action |
 |---|---|---|---|
-| IO38 | `PIN_ESP_GPIO5`, consumed as `PIN_SRST` — the USB-JTAG bridge's TRST dummy (`a2fpga_jtag.cpp` sets it OUTPUT and routes `USB_JTAG_TRST_IDX` to it) | **FPGA_~RECONFIG** (10 k pull-up) | **Blocker.** Driving TRST onto RECONFIG_N reconfigures or holds the FPGA every time the bridge starts. Add `A2MEGA_BOARD_REV 105`: move the TRST dummy to a spare FPGA-side line the gateware ignores (IO37 = ESP32_GPIO4, J2.5), define `PIN_FPGA_RECONFIG_N 38` as an input (open-drain low pulse = reload from flash — a feature after a self-update, `fpgaupdate.c`), never drive it high |
-| IO0 | — | S2 (boot button to GND) | none (strapping; already pulled up) |
+| IO38 | `PIN_ESP_GPIO5`, consumed as `PIN_SRST` — the USB-JTAG bridge's TRST dummy (`a2fpga_jtag.cpp` sets it OUTPUT and routes `USB_JTAG_TRST_IDX` to it) | **FPGA_~RECONFIG** (10 k pull-up) | **Was the blocker; fixed in rev 105.** Driving TRST onto RECONFIG_N reconfigures or holds the FPGA every time the bridge starts. Rev 105 moves the TRST dummy to IO37 (ESP32_GPIO4, J2.5 = ball A21, unused by every `.cst`) and defines `PIN_FPGA_RECONFIG_N 38` as an input; the `reconfig` CLI command pulses it low open-drain style (reload from flash, useful after an FPGA self-update) and nothing ever drives it high |
+| IO0 | — | S2 (boot button to GND) | `PIN_BOOT_BTN 0` in rev 105 (read only): held after boot = USB device mode, as on the a2p25 |
 | EN (CHIP_PU) | — | S1 reset button, R26 pull-up | none |
 | IO45 | unconnected | unconnected | keep refusing it (VDD_SPI strap) |
 | IO26 | unconnected | unconnected | internal flash on the MINI-1, unusable |
