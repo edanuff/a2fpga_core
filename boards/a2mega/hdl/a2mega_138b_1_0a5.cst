@@ -63,7 +63,7 @@ IO_PORT "uart_rx" IO_TYPE=LVCMOS33 PULL_MODE=UP;
 // requirement 1(d) of docs/board_1_0a4_requirements.md), so the on-die
 // pull-downs that stood in for that bias on 1.0a3 come off.
 IO_LOC  "dp_aux_p" G15,G16;
-IO_PORT "dp_aux_p" IO_TYPE=LVDS25 PULL_MODE=NONE;
+IO_PORT "dp_aux_p" IO_TYPE=LVDS25 PULL_MODE=NONE;   // 1.0a5: the carrier biases the AUX pads (R35/R36 network). Bench 2026-11-27: with PULL_MODE=DOWN (the a2p25 setting) the Fangor monitor's replies vanished again (E:00, 1.0a3 signature); with NONE they decode. The Sceptre trains either way.
 
 IO_LOC  "dp_hpd" A19;
 IO_PORT "dp_hpd" IO_TYPE=LVCMOS33 PULL_MODE=DOWN;

@@ -124,6 +124,7 @@ module dp_transmitter #(
     parameter bit    LATE_REPLY_DRAIN = 0,
     parameter bit    POLITE_ATTACH = 0,
     parameter [5:0]  EDID_DEFER_CAP = 6'd40,
+    parameter        EDID_NACK_GIVEUP = 0,   // NACK in the EDID states skips EDID (aux_channel.v)
     parameter [28:0] RETRY_WATCHDOG_CLKS = 29'd49999999,
     parameter [5:0]  EQ_WAIT_MULT = 6'd1,
     parameter        TRAIN_ERRCNT = 0,
@@ -739,6 +740,7 @@ module dp_transmitter #(
                          .LATE_REPLY_DRAIN(LATE_REPLY_DRAIN),
                          .POLITE_ATTACH(POLITE_ATTACH),
                          .EDID_DEFER_CAP(EDID_DEFER_CAP),
+                         .EDID_NACK_GIVEUP(EDID_NACK_GIVEUP),
                          .RETRY_WATCHDOG_CLKS(RETRY_WATCHDOG_CLKS),
                          .EQ_WAIT_MULT(EQ_WAIT_MULT),
                          .TRAIN_ERRCNT(TRAIN_ERRCNT),

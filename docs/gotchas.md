@@ -68,6 +68,14 @@ working in these areas. **When you discover a new one, add it here** — that's 
 
 ## Video pipeline
 
+- **DP packer `SCHED_ROM=1` needs `SCHED_HEX` for the resolution; the module default is the
+  720p schedule.** A 1080p stream walked with the 720p ROM trains the link perfectly (CR/EQ
+  done, symbol-error counters 0, `D:2E`) and the sink reports **no valid stream** (DPCD 0x205
+  bit 0 clear, telemetry `K:02`): black screen with every link indicator green. The a2mega
+  `dp_test` benches carried this from 2026-09-03 (switched to the ROM "like the core" without
+  the hex) to 2026-11-27; the shipping cores always named it. The `.hex` must also be listed in
+  the `.gprj` (`file.other`). Symptom key: link up + `K:02` = stream content, not the link.
+
 - **`vgc_gen` `active` must be COMBINATIONAL.** A registered `active` creates a phase mismatch
   with `framebuffer_writer`'s pixel-tick sampling.
 - **`apple_video_gen` `active` may be REGISTERED** (fetch runs concurrently) — but it must not
