@@ -186,6 +186,8 @@
 #define A2PWR_A2_ALIVE      0x04   // PHI1 running AND powered
 #define A2PWR_A2_RESET_N    0x08   // slot RESET line (1 = running)
 #define A2PWR_PRESENT       0x80   // 1 = the gateware has this register
+#define A2PWR_RSVD        0x70  // reserved, read 0; set (or 0xFF) = link junk, ignore
+#define A2PWR_VALID(v)    ((((v) & (A2PWR_PRESENT | A2PWR_RSVD)) == A2PWR_PRESENT) && (v) != 0xFF)
 // A2_RST_RELEASE (0x2E) bits: read back {hold, assert, release}
 #define A2RST_RELEASE       0x01   // storage-ready release (sticky in the FPGA)
 #define A2RST_ASSERT        0x02   // hold the Apple II in reset while set

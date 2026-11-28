@@ -245,8 +245,45 @@ int main(void)
           mock_fusb.requalify_calls == 0,
           "T12 busy bus suppresses the CC re-qual entirely");
 
+    /* T13-T15: toggle Ra/Rd check (2026-11-27, 1.0a5 bench: the toggle
+     * settles on a cable's Ra and BMC on that pin is never answered). */
+    fresh_port(USBC_STATE_UNATTACHED);
+    port.power_sink = false;
+    mock_fusb.cc_status[0] = FUSB302_CC_RD;  mock_fusb.cc_status[1] = FUSB302_CC_OPEN;
+    mock_fusb.toggle_result = FUSB302_TOGGLE_ATTACHED_SOURCE_CC1;
+    mock_fusb.next_events = FUSB302_EVENT_TOGGLE_DONE;
+    usbc_port_task(&port);
+    CHECK(port.state == USBC_STATE_SOURCE_WAIT_VBUS &&
+          mock_fusb.configure_source_calls == 1 &&
+          mock_fusb.configured_polarity == FUSB302_POLARITY_CC1 &&
+          port.polarity == FUSB302_POLARITY_CC1,
+          "T13 toggle SRC CC1 with Rd on CC1: sources on CC1 as before");
+
+    fresh_port(USBC_STATE_UNATTACHED);
+    port.power_sink = false;
+    mock_fusb.cc_status[0] = FUSB302_CC_RA;  mock_fusb.cc_status[1] = FUSB302_CC_RD;
+    mock_fusb.toggle_result = FUSB302_TOGGLE_ATTACHED_SOURCE_CC1;
+    mock_fusb.next_events = FUSB302_EVENT_TOGGLE_DONE;
+    usbc_port_task(&port);
+    CHECK(port.state == USBC_STATE_SOURCE_WAIT_VBUS &&
+          mock_fusb.configure_source_calls == 1 &&
+          mock_fusb.configured_polarity == FUSB302_POLARITY_CC2 &&
+          port.polarity == FUSB302_POLARITY_CC2,
+          "T14 toggle settled on Ra (CC1), Rd on CC2: sources on CC2");
+
+    fresh_port(USBC_STATE_UNATTACHED);
+    port.power_sink = false;
+    mock_fusb.cc_status[0] = FUSB302_CC_RA;  mock_fusb.cc_status[1] = FUSB302_CC_OPEN;
+    mock_fusb.toggle_result = FUSB302_TOGGLE_ATTACHED_SOURCE_CC1;
+    mock_fusb.next_events = FUSB302_EVENT_TOGGLE_DONE;
+    usbc_port_task(&port);
+    CHECK(port.state == USBC_STATE_UNATTACHED &&
+          mock_fusb.configure_source_calls == 0 &&
+          mock_fusb.toggle_calls == 1,
+          "T15 Ra only (powered cable, no sink): no VBUS, back to the toggle");
+
     if (failures == 0)
-        printf("PASS: stale-session guard — all %d scenarios\n", 14);
+        printf("PASS: stale-session guard + toggle Ra/Rd — all %d scenarios\n", 17);
     else
         printf("FAIL: %d scenario(s)\n", failures);
     return failures != 0;

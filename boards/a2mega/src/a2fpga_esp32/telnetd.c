@@ -333,7 +333,25 @@ static void tn_exec_line(int fd, char *line)
     if (nt == 0)
         return;
     if (!strcmp(tok[0], "help") || !strcmp(tok[0], "?")) {
-        tn_puts(fd, "spireg <reg> [val] | gs | gs set <idx> <val> | gs arm|listen|off|auto|mode <0-3>|hold <ms>|autotrig on|off|clear|freeze|run|trig|untrig | gs trace | gs events|evclear | ble [pair|cancel|list|connect <n>|forget|radio on|off] | usb [retry on|off | probe <lba> [read]] | meminfo\r\n");
+        tn_puts(fd, "spireg <reg> [val] | gs | gs set <idx> <val> | gs arm|listen|off|auto|mode <0-3>|hold <ms>|autotrig on|off|clear|freeze|run|trig|untrig | gs trace | gs events|evclear | ble [pair|cancel|list|connect <n>|forget|radio on|off] | usb [retry on|off | probe <lba> [read]] | meminfo | fusb [reg [val]]\r\n");
+        return;
+    }
+    if (!strcmp(tok[0], "fusb")) {     /* raw FUSB302B register access (bench) */
+#if A2MEGA_HAS_USBC_PD
+        unsigned reg = 0, val = 0;
+        if (nt == 1) { usbc_fusb_dump_log(); return; }
+        if (!parse_num(tok[1], &reg) || reg > 0xFF) { tn_puts(fd, "fusb [reg [val]]\r\n"); return; }
+        if (nt >= 3) {
+            if (!parse_num(tok[2], &val) || val > 0xFF) { tn_puts(fd, "fusb [reg [val]]\r\n"); return; }
+            uint8_t b = (uint8_t)val;
+            if (usbc_i2c_write(0x22, (uint8_t)reg, &b, 1) != 0) { tn_puts(fd, "fusb: write failed\r\n"); return; }
+        }
+        uint8_t v = 0;
+        if (usbc_i2c_read(0x22, (uint8_t)reg, &v, 1) != 0) { tn_puts(fd, "fusb: read failed\r\n"); return; }
+        tn_printf(fd, "fusb[0x%02X] = 0x%02X\r\n", reg, v);
+#else
+        tn_puts(fd, "fusb: not built for this board rev\r\n");
+#endif
         return;
     }
     if (!strcmp(tok[0], "ble")) {      /* no FPGA link needed */

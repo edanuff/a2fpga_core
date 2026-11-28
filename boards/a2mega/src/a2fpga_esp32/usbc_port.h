@@ -155,7 +155,8 @@ typedef struct {
     /* stale-session guard (see stale_session_guard in usbc_port.c) */
     uint32_t guard_verify_deadline_ms;
     uint32_t guard_last_rx_ms;   /* idle-bus gate for the CC re-qual */
-    uint8_t  guard_fires;    /* ceremonies fired this boot (budgeted) */
+    uint8_t  guard_fires;       /* ceremonies fired this boot (budgeted) */
+    uint32_t no_rd_log_ms;      /* rate limit for the Ra-only re-toggle log */
     uint8_t  guard_cc_moved;     /* consecutive re-quals: Rp on other CC */
     uint8_t  guard_cc_absent;    /* consecutive re-quals: no Rp anywhere */
 } usbc_port_t;

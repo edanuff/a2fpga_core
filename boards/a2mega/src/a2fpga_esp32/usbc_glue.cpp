@@ -408,16 +408,23 @@ extern "C" void usbc_trace_dump_log(void)
 /* Telnet 'u': raw FUSB302B status snapshot for in-slot attach debugging. */
 extern "C" void usbc_fusb_dump_log(void)
 {
-    static const uint8_t regs[] = {0x08, 0x3C, 0x3D, 0x3E, 0x3F, 0x40, 0x41, 0x42};
-    char line[80];
-    char *w = line;
-    w += snprintf(w, sizeof line, "FUSB");
-    for (size_t i = 0; i < sizeof regs; i++) {
-        uint8_t v = 0xEE;
-        (void)i2c_read(NULL, 0x22, regs[i], &v, 1);
-        w += snprintf(w, sizeof line - (w - line), " %02X:%02X", regs[i], v);
+    /* Two lines: the OSD tee is 39 columns wide, so the old single line
+     * lost STATUS0/STATUS1/INTERRUPT (2026-11-27). */
+    static const uint8_t regs[2][5] = {
+        {0x02, 0x03, 0x06, 0x08, 0x0B},   /* switches0/1, control0/2, power */
+        {0x04, 0x3C, 0x3D, 0x40, 0x41},   /* measure, status0a/1a, status0/1 (no read-to-clear regs) */
+    };
+    for (size_t r = 0; r < 2; r++) {
+        char line[48];
+        char *w = line;
+        w += snprintf(w, sizeof line, "FUSB");
+        for (size_t i = 0; i < 5; i++) {
+            uint8_t v = 0xEE;
+            (void)i2c_read(NULL, 0x22, regs[r][i], &v, 1);
+            w += snprintf(w, sizeof line - (w - line), " %02X:%02X", regs[r][i], v);
+        }
+        osd_log(line);
     }
-    osd_log(line);
 }
 
 static void hal_pulse_fpga_hpd_irq(void *ctx)

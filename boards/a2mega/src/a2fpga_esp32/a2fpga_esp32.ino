@@ -243,7 +243,7 @@ static void cmd_process(String cmd) {
             // Slot power / machine state (window reg 0x2F; a2mega 1.0a5
             // BUS_PWR_ACTIVE — on 1.0a3 the power bits read 1 by pull-up)
             uint8_t pw = 0;
-            if (a2spi_reg_read_status(A2REG_DBG_POWER, &pw, &st) == ESP_OK && (pw & A2PWR_PRESENT)) {
+            if (a2spi_reg_read_status(A2REG_DBG_POWER, &pw, &st) == ESP_OK && A2PWR_VALID(pw)) {
                 Serial.printf("SLOT POWER: %s (raw %d)  A2 CLOCK: %s  A2 /RESET: %s\n",
                               (pw & A2PWR_BUS_PWR) ? "ON" : "OFF", !!(pw & A2PWR_BUS_PWR_RAW),
                               (pw & A2PWR_A2_ALIVE) ? "RUNNING" : "STOPPED",
@@ -1481,7 +1481,9 @@ void loop() {
                 rr = a2spi_reg_read_status(A2REG_DBG_POWER, &pw, &st);
                 fpga_link_unlock();
             }
-            if (rr == ESP_OK && (pw & A2PWR_PRESENT)) {
+            // A2PWR_VALID: during a flash/stream the link reads junk (0xFF or
+            // reserved bits set) — the tee once logged a spurious CLOCK RUNNING.
+            if (rr == ESP_OK && A2PWR_VALID(pw)) {
                 uint8_t cur = pw & (A2PWR_BUS_PWR | A2PWR_A2_ALIVE);
                 if (cur != pw_prev) {
                     osd_log("A2: SLOT POWER %s, CLOCK %s",
