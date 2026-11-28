@@ -307,6 +307,27 @@ restored.
 
 ## 6. Bench record
 
+### 6.1 Power-path interlock (BUS_PWR_ACTIVE → Q2 → FPGA_BUS_~OE): VERIFIED 2026-11-27
+
+New on 1.0a5 and in series with every bus transceiver, so a fault here would
+have made the board unusable in a slot: U18 TLV803 watches the slot's 5 V
+rail and drives BUS_PWR_ACTIVE (J1-4 / ball V19, R76/R77 divider); Q2
+(BSS138, gate = BUS_PWR_ACTIVE, source = the FPGA's `a2_bus_oe` on U21, drain
+= FPGA_BUS_~OE with R22 4.7 k pull-up) passes the FPGA's enable to the
+74ALVC164245 transceivers only while the Apple II is powered. The transceivers'
+B side, the level-shifter bias and U16 now sit on BUS_5V (the Apple-off
+back-feed rework, review items 4c/13).
+
+| What | Evidence | Status |
+|---|---|---|
+| Supervisor asserts, Q2 conducts, enable reaches the transceivers with the Apple on | The 138K full core (which drives `a2_bus_oe` low unconditionally, as on 1.0a3) boots the IIgs, serves Disk II and HDD, decodes the $C029 writes and plays Total Replay — every one of those is bus traffic through the transceivers, so the whole chain U18 → Q2 → ~OE is working | **PASS** |
+| USB-first power-up ordering | The card was powered and configured (USB from the Mac / the hub) before the IIgs was switched on, then the machine booted normally: the card coming up ahead of the machine did not break the reset contract on this board | **PASS** (one run) |
+| Apple-off isolation (transceivers disabled while the card is USB-powered and the machine is off) | Not measured: no probe on the bus pins today. Inferred only from the machine booting cleanly afterwards | **owed** — DMM/scope on a bus pin with the card on USB and the Apple off |
+| BUS_PWR_ACTIVE as a gateware input (V19) | No port, no constraint (commented in the `.cst`); the `bus_alive` contract of `apple_off_backfeed_level_shifters.md` §5a is not implemented | **owed** — add with the PSRAM core: gate the bus state machines and the socket auto-arm on it, expose it to the ESP32 |
+
+### 6.2 Bench table
+
+
 | Date | Board / SOM | Bitstream | `27` | cal_map / tap | passes | words | err words | err bits | `19` | notes |
 |---|---|---|---|---|---|---|---|---|---|---|
 | 2026-11-27 | 1.0a5 #1 (ESP32 MAC 90:da:72:49:cd:88), GW5AT-60 SOM (idcode 0x1481b) | `a2mega_psram_test` CK 108, `F0` = 5053006C, sha256 `1fe74f0d…`, loaded to SRAM | **0001930D** on the cold start; **9B0D** (6 of 8) / **9F0D** (2 of 8) after `reconfig` reloads and on the SRAM-loaded run — Xccela detected, det_fail 0, AP Memory; MR2 bits 2-3 mis-captured by the pre-calibration detect read at tap 0 (in this board's error band, see the eye scan); datasheet MR2 = 0x93 | `20` = FFFFFC00, `21` = 0071A4A4: tap A4 calibrated and live, arrival 17, cal_ok, init_done | 446 (`1B` = 0x1BE) before the eye scan, then 0 errors again after it | 0x377FE440 (932 M) | 0 | 0 | 0 (`1A` timeouts 0) | **PASS — first run of the Xccela controller on hardware.** USB power only, Apple II off. Eye scan (`W 08 400008`, 64 reads/tap): errors at taps 0–72 (0x3ED…0x400 of 0x400 words to tap 64, 0x51 at 72), **clean 80–248** = the boot pass map exactly; the window runs to the end of the tap range (note per PSRAM_TEST.md: capture phase near the high edge, ~1.05 ns from the error edge at tap A4). LED 1.5 Hz throughout except the 6 Hz during the scan. `22` = 00004008, `23` = 143F9BCF |
