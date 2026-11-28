@@ -53,7 +53,9 @@
 ///////////////////////////////////////////////////////////////////////////////
 `timescale 1ns / 1ps
 
-`ifdef PSRAM_TEST_138B
+`ifdef PT_CK_MHZ
+ // rates set by the defines file (psram_test_defines_138b_casc.v)
+`elsif PSRAM_TEST_138B
  // GW5AST-138B: PLL (not PLLA) straight from the 50 MHz oscillator.
  // VCO = 50 x 18 = 900 MHz; /20 = 45 (logic), /10 = 90 (CK), /10 + 90 deg.
  `define PT_CK_MHZ 90
@@ -80,6 +82,9 @@
 // detection itself is ever in question.
 `ifndef PT_PROTOCOL
  `define PT_PROTOCOL 2
+`endif
+`ifndef PT_HS_RETIME
+ `define PT_HS_RETIME 0      // hyperram_ctrl HS_RETIME (1 for CK >= 100 on the 138B)
 `endif
 
 module a2mega_psram_test_top #(
@@ -115,7 +120,178 @@ module a2mega_psram_test_top #(
     // ------------------------------------------------------------------
     logic clk, clk_mem, clk_mem_90, pll_lock;
 
-`ifdef PSRAM_TEST_138B
+`ifdef PSRAM_TEST_138B_REFCLK
+    // SERDES-reference experiment (psram_test_defines_138b_refclk.v): the
+    // board's 135 MHz DSC1103 LVDS oscillator is the DP quad's reference
+    // (Q0 REFCLK1, balls E10/F10) and the GTR12_QUAD exports it to the fabric
+    // on FABRIC_CMU_CK_REF_O (IP wrapper port dp_phy_q0_ln2_refclk_o). It
+    // references the HyperRAM PLL with INTEGER dividers: 135/2 x 16 = VCO
+    // 1080, /10 = CK 108, /20 = logic 54. The quad is instantiated with both
+    // lanes idle (no DP link, DRP idle); its CMU is powered (FABRIC_CMU0_PD_I
+    // is tied low in the emission) and only needs the fabric POR released.
+    // The 50 MHz crystal clocks PLL_INIT and the frequency counters.
+
+    // Quad power-on reset: released once, ~5 ms after fabric start (the DP
+    // transceiver bank's qualified-release rule).
+    logic        por_n      = 1'b0;
+    logic [18:0] por_settle = 19'd0;
+    always_ff @(posedge clk50_in) begin
+        if (!por_n) begin
+            por_settle <= por_settle + 19'd1;
+            if (por_settle[18])
+                por_n <= 1'b1;
+        end
+    end
+
+    logic refclk135, ln2_tx_clk, ln3_tx_clk;
+    logic ln2_pll_lock, ln2_ready, ln3_ready;
+    dp_serdes i_serdes (
+        .por_n_i                          (por_n),
+        // "ln2" face (die lane 2, the DP clock master) — idle
+        .dp_phy_q0_ln2_rx_pcs_clkout_o    (),
+        .dp_phy_q0_ln2_rx_data_o          (),
+        .dp_phy_q0_ln2_rx_fifo_rdusewd_o  (),
+        .dp_phy_q0_ln2_rx_fifo_aempty_o   (),
+        .dp_phy_q0_ln2_rx_fifo_empty_o    (),
+        .dp_phy_q0_ln2_rx_valid_o         (),
+        .dp_phy_q0_ln2_tx_pcs_clkout_o    (ln2_tx_clk),
+        .dp_phy_q0_ln2_tx_fifo_wrusewd_o  (),
+        .dp_phy_q0_ln2_tx_fifo_afull_o    (),
+        .dp_phy_q0_ln2_tx_fifo_full_o     (),
+        .dp_phy_q0_ln2_refclk_o           (refclk135),
+        .dp_phy_q0_ln2_signal_detect_o    (),
+        .dp_phy_q0_ln2_rx_cdr_lock_o      (),
+        .dp_phy_q0_ln2_pll_lock_o         (ln2_pll_lock),
+        .dp_phy_q0_ln2_ready_o            (ln2_ready),
+        .dp_phy_q0_ln2_rx_clk_i           (1'b0),
+        .dp_phy_q0_ln2_rx_fifo_rden_i     (1'b0),
+        .dp_phy_q0_ln2_tx_clk_i           (ln2_tx_clk),
+        .dp_phy_q0_ln2_tx_data_i          (80'd0),
+        .dp_phy_q0_ln2_tx_fifo_wren_i     (1'b0),
+        .dp_phy_q0_ln2_pma_rstn_i         (por_n),
+        .dp_phy_q0_ln2_pcs_rx_rst_i       (1'b1),
+        .dp_phy_q0_ln2_pcs_tx_rst_i       (~por_n),
+        // "ln3" face (die lane 1) — idle
+        .dp_phy_q0_ln3_rx_pcs_clkout_o    (),
+        .dp_phy_q0_ln3_rx_data_o          (),
+        .dp_phy_q0_ln3_rx_fifo_rdusewd_o  (),
+        .dp_phy_q0_ln3_rx_fifo_aempty_o   (),
+        .dp_phy_q0_ln3_rx_fifo_empty_o    (),
+        .dp_phy_q0_ln3_rx_valid_o         (),
+        .dp_phy_q0_ln3_tx_pcs_clkout_o    (ln3_tx_clk),
+        .dp_phy_q0_ln3_tx_fifo_wrusewd_o  (),
+        .dp_phy_q0_ln3_tx_fifo_afull_o    (),
+        .dp_phy_q0_ln3_tx_fifo_full_o     (),
+        .dp_phy_q0_ln3_refclk_o           (),
+        .dp_phy_q0_ln3_signal_detect_o    (),
+        .dp_phy_q0_ln3_rx_cdr_lock_o      (),
+        .dp_phy_q0_ln3_pll_lock_o         (),
+        .dp_phy_q0_ln3_ready_o            (ln3_ready),
+        .dp_phy_q0_ln3_rx_clk_i           (1'b0),
+        .dp_phy_q0_ln3_rx_fifo_rden_i     (1'b0),
+        .dp_phy_q0_ln3_tx_clk_i           (ln3_tx_clk),
+        .dp_phy_q0_ln3_tx_data_i          (80'd0),
+        .dp_phy_q0_ln3_tx_fifo_wren_i     (1'b0),
+        .dp_phy_q0_ln3_pma_rstn_i         (por_n),
+        .dp_phy_q0_ln3_pcs_rx_rst_i       (1'b1),
+        .dp_phy_q0_ln3_pcs_tx_rst_i       (~por_n),
+        // DRP idle
+        .dp_phy_drp_clk_o                 (),
+        .dp_phy_drp_ready_o               (),
+        .dp_phy_drp_rdvld_o               (),
+        .dp_phy_drp_rddata_o              (),
+        .dp_phy_drp_resp_o                (),
+        .dp_phy_drp_addr_i                (24'd0),
+        .dp_phy_drp_wren_i                (1'b0),
+        .dp_phy_drp_wrdata_i              (32'd0),
+        .dp_phy_drp_strb_i                (8'd0),
+        .dp_phy_drp_rden_i                (1'b0)
+    );
+
+    hr_clk_pll_138b #(
+        .IDIV        (`PT_IDIV),
+        .MDIV        (`PT_MDIV),
+        .ODIV_LOGIC  (`PT_OD_LOG),
+        .ODIV_MEM    (`PT_OD_MEM),
+        .PE90_COARSE (`PT_PE_C),
+        .PE90_FINE   (`PT_PE_F),
+        .FCLKIN      ("135")
+    ) i_pll (
+        .lock       (pll_lock),
+        .clk        (clk),
+        .clk_mem    (clk_mem),
+        .clk_mem_90 (clk_mem_90),
+        .clkin      (refclk135),
+        .init_clk   (clk50_in)
+    );
+
+    // Frequency counters, 1 ms window from the 50 MHz crystal: refclk135
+    // (expect 135000 = 0x20F58) and the master lane's TX word clock
+    // (2.7 Gbps / 20 = 135 MHz once the QPLL is up; 0 while the PCS is held).
+    logic        win_tgl = 1'b0;
+    logic [15:0] win_cnt = 16'd0;
+    always_ff @(posedge clk50_in) begin
+        if (win_cnt == 16'd49_999) begin
+            win_cnt <= 16'd0;
+            win_tgl <= ~win_tgl;
+        end else begin
+            win_cnt <= win_cnt + 16'd1;
+        end
+    end
+    logic [31:0] rc_cnt = 32'd0, rc_meas = 32'd0;
+    logic [2:0]  rc_ws = 3'd0;
+    always_ff @(posedge refclk135) begin
+        rc_ws <= {rc_ws[1:0], win_tgl};
+        if (rc_ws[2] != rc_ws[1]) begin
+            rc_meas <= rc_cnt + 32'd1;
+            rc_cnt  <= 32'd0;
+        end else begin
+            rc_cnt  <= rc_cnt + 32'd1;
+        end
+    end
+    logic [31:0] sc_cnt = 32'd0, sc_meas = 32'd0;
+    logic [2:0]  sc_ws = 3'd0;
+    always_ff @(posedge ln2_tx_clk) begin
+        sc_ws <= {sc_ws[1:0], win_tgl};
+        if (sc_ws[2] != sc_ws[1]) begin
+            sc_meas <= sc_cnt + 32'd1;
+            sc_cnt  <= 32'd0;
+        end else begin
+            sc_cnt  <= sc_cnt + 32'd1;
+        end
+    end
+`elsif PSRAM_TEST_138B_CASC
+    // Cascade experiment (psram_test_defines_138b_casc.v): the full core's
+    // 138B board PLL (clk_pll: 675 MHz VCO, FRACTIONAL /12.5 = 54 MHz on
+    // clkout2) as the reference of the HyperRAM PLL. Measures whether the
+    // fractional reference's wobble reaches the PSRAM capture as jitter.
+    logic clk54, pll0_lock, pll1_lock;
+    clk_pll i_pll0 (
+        .lock     (pll0_lock),
+        .clkout0  (),
+        .clkout1  (),
+        .clkout2  (clk54),
+        .clkin    (clk50_in),
+        .init_clk (clk50_in)
+    );
+    assign pll_lock = pll0_lock & pll1_lock;
+    hr_clk_pll_138b #(
+        .IDIV        (`PT_IDIV),
+        .MDIV        (`PT_MDIV),
+        .ODIV_LOGIC  (`PT_OD_LOG),
+        .ODIV_MEM    (`PT_OD_MEM),
+        .PE90_COARSE (`PT_PE_C),
+        .PE90_FINE   (`PT_PE_F),
+        .FCLKIN      ("54")
+    ) i_pll (
+        .lock       (pll1_lock),
+        .clk        (clk),
+        .clk_mem    (clk_mem),
+        .clk_mem_90 (clk_mem_90),
+        .clkin      (clk54),
+        .init_clk   (clk50_in)
+    );
+`elsif PSRAM_TEST_138B
     hr_clk_pll_138b #(
         .IDIV        (`PT_IDIV),
         .MDIV        (`PT_MDIV),
@@ -209,7 +385,8 @@ module a2mega_psram_test_top #(
         // and MR2 bits 2-3 came back flipped (9B/9F for 93) while the vendor
         // and density checks still passed (2026-11-27). Mid-range is inside
         // the clean window on this board; the calibration overrides it after.
-        .DLY_DEFAULT (8'd128)
+        .DLY_DEFAULT (8'd128),
+        .HS_RETIME   (`PT_HS_RETIME)
     ) i_ctrl (
         .clk              (clk),
         .clk_mem          (clk_mem),
@@ -258,9 +435,14 @@ module a2mega_psram_test_top #(
     );
 
     logic [7:0]  reg_addr, c_addr, a_addr;
-    logic [31:0] reg_wdata, c_wdata, a_wdata, reg_rdata;
+    logic [31:0] reg_wdata, c_wdata, a_wdata, reg_rdata, bist_rdata;
     logic        reg_we, c_we, a_we;
     logic        auto_active;
+    // Top-level debug registers (0x28-0x2A, SERDES-reference build only)
+    // overlay the BIST's unused addresses; one-clock read latency like the BIST.
+    logic        dbg_hit;
+    logic [31:0] dbg_rdata;
+    assign reg_rdata = dbg_hit ? dbg_rdata : bist_rdata;
 
     assign reg_addr  = auto_active ? a_addr  : c_addr;
     assign reg_wdata = auto_active ? a_wdata : c_wdata;
@@ -272,7 +454,7 @@ module a2mega_psram_test_top #(
         .reg_addr            (reg_addr),
         .reg_wdata           (reg_wdata),
         .reg_we              (reg_we),
-        .reg_rdata           (reg_rdata),
+        .reg_rdata           (bist_rdata),
         .active              (),
         // no other client in this bitstream
         .u_ready             (),
@@ -403,5 +585,17 @@ module a2mega_psram_test_top #(
         else if (addr_d == 8'h02 && reg_addr == 8'h02)
             errs_seen <= reg_rdata[4];
     end
+
+`ifdef PSRAM_TEST_138B_REFCLK
+    // 0x28 refclk135 counts per ms, 0x29 lane-2 TX word clock counts per ms,
+    // 0x2A {por_n[4], pll_lock[3], ln2_pll_lock[2], ln2_ready[1], ln3_ready[0]}
+    assign dbg_hit   = (addr_d == 8'h28) || (addr_d == 8'h29) || (addr_d == 8'h2A);
+    assign dbg_rdata = (addr_d == 8'h28) ? rc_meas :
+                       (addr_d == 8'h29) ? sc_meas :
+                                           {27'd0, por_n, pll_lock, ln2_pll_lock, ln2_ready, ln3_ready};
+`else
+    assign dbg_hit   = 1'b0;
+    assign dbg_rdata = 32'd0;
+`endif
 
 endmodule

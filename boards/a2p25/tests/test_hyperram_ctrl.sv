@@ -35,6 +35,7 @@ module test_hyperram_ctrl;
     localparam [ADDR_WIDTH-1:0] CAL_ADDR = {ADDR_WIDTH{1'b1}} - 15;
     parameter  LAT2X_ADJ  = 0;
     parameter  PROTOCOL   = 0;     // 2: boot-time device detection (must find HyperBus)
+    parameter  HS_RETIME = 0;      // 1: retimed done handshake (hyperram_ctrl HS_RETIME)
 
     // ---------------------------------------------------------------------
     // Harness + DUT
@@ -106,7 +107,8 @@ module test_hyperram_ctrl;
         .ADDR_WIDTH (ADDR_WIDTH),
         .LATENCY    (6),
         .LAT2X_ADJ  (LAT2X_ADJ),
-        .PROTOCOL   (PROTOCOL)
+        .PROTOCOL   (PROTOCOL),
+        .HS_RETIME  (HS_RETIME)
     ) u_dut (
         .clk               (clk),
         .clk_mem           (clk_mem),

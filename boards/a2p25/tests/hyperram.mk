@@ -26,6 +26,7 @@ HR_BUILD     ?= temp/hyperram
 HR_DLYS      ?= 0 1000 2000 3000 4000
 HR_SEED      ?= 1
 HR_NTRANS    ?= 450
+HR_RETIME    ?= 0        # 1: hyperram_ctrl HS_RETIME in the ctrl testbenches
 
 HR_RTL       = ../../../hdl/hyperram/hyperram_ctrl.sv ../../../hdl/hyperram/hyperram_phy_gw5a.sv
 HR_BIST_RTL  = ../../../hdl/hyperram/hyperram_bist.sv
@@ -52,7 +53,7 @@ $(HR_PMODEL): $(HR_MODEL) | $(HR_BUILD)
 # the RTL that follows), then RTL, model, harness, testbench.
 $(HR_BUILD)/hyperram_ctrl.vvp: $(HR_RTL) $(HR_TB_COMMON) test_hyperram_ctrl.sv $(HR_PMODEL)
 	@rm -f $@
-	iverilog $(HR_IVFLAGS) -s test_hyperram_ctrl -o $@ \
+	iverilog $(HR_IVFLAGS) -Ptest_hyperram_ctrl.HS_RETIME=$(HR_RETIME) -s test_hyperram_ctrl -o $@ \
 	  "$(GOWIN_SIMLIB)" $(HR_RTL) $(HR_PMODEL) $(HR_TB_COMMON) test_hyperram_ctrl.sv $(HR_IVFILTER)
 	@test -f $@
 
@@ -117,19 +118,19 @@ XC_DLYS ?= 0 2000 4000
 
 $(HR_BUILD)/xccela_ctrl.vvp: $(HR_RTL) $(HR_TB_COMMON) $(XC_MODEL) test_xccela_ctrl.sv | $(HR_BUILD)
 	@rm -f $@
-	iverilog $(HR_IVFLAGS) -DXCCELA_DEVICE -s test_xccela_ctrl -o $@ \
+	iverilog $(HR_IVFLAGS) -DXCCELA_DEVICE -Ptest_xccela_ctrl.HS_RETIME=$(HR_RETIME) -s test_xccela_ctrl -o $@ \
 	  "$(GOWIN_SIMLIB)" $(HR_RTL) $(XC_MODEL) $(HR_TB_COMMON) test_xccela_ctrl.sv $(HR_IVFILTER)
 	@test -f $@
 
 $(HR_BUILD)/xccela_ctrl_auto.vvp: $(HR_RTL) $(HR_TB_COMMON) $(XC_MODEL) test_xccela_ctrl.sv | $(HR_BUILD)
 	@rm -f $@
-	iverilog $(HR_IVFLAGS) -DXCCELA_DEVICE -Ptest_xccela_ctrl.PROTOCOL=2 -s test_xccela_ctrl -o $@ \
+	iverilog $(HR_IVFLAGS) -DXCCELA_DEVICE -Ptest_xccela_ctrl.PROTOCOL=2 -Ptest_xccela_ctrl.HS_RETIME=$(HR_RETIME) -s test_xccela_ctrl -o $@ \
 	  "$(GOWIN_SIMLIB)" $(HR_RTL) $(XC_MODEL) $(HR_TB_COMMON) test_xccela_ctrl.sv $(HR_IVFILTER)
 	@test -f $@
 
 $(HR_BUILD)/hyperram_ctrl_auto.vvp: $(HR_RTL) $(HR_TB_COMMON) test_hyperram_ctrl.sv $(HR_PMODEL)
 	@rm -f $@
-	iverilog $(HR_IVFLAGS) -Ptest_hyperram_ctrl.PROTOCOL=2 -s test_hyperram_ctrl -o $@ \
+	iverilog $(HR_IVFLAGS) -Ptest_hyperram_ctrl.PROTOCOL=2 -Ptest_hyperram_ctrl.HS_RETIME=$(HR_RETIME) -s test_hyperram_ctrl -o $@ \
 	  "$(GOWIN_SIMLIB)" $(HR_RTL) $(HR_PMODEL) $(HR_TB_COMMON) test_hyperram_ctrl.sv $(HR_IVFILTER)
 	@test -f $@
 

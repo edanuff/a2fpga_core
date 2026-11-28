@@ -273,7 +273,15 @@ module hyperram_ctrl #(
     parameter XC_RLC          = 5,          // Xccela read latency code 3..7 (MR0[4:2])
     parameter XC_WLC          = 5,          // Xccela write latency code 3..7 (MR4[7:5])
     parameter [1:0] XC_DRIVE  = 2'b00,      // MR0[1:0]: 00 = 50, 01 = 100, 10 = 200, 11 = 400 ohm
-    parameter XC_FIXED        = 0           // MR0[5]: 1 = fixed (2x) read latency
+    parameter XC_FIXED        = 0,          // MR0[5]: 1 = fixed (2x) read latency
+    // 1: the done handshake (done_tgl_m / rq_wp_m / err_m / lat2x_m / mism_m
+    // / por_done_m, clk_mem -> clk) is sampled into clk-domain registers
+    // before the FSM looks at it, so the crossing is a plain flop-to-flop
+    // path instead of the fstate decision cone. Costs one clk per
+    // transaction (done and the first rvalid come one clk later). For dies
+    // where the cone misses the one-clk_mem-period budget: the GW5AST-138B
+    // missed it by 0.9 ns at CK 100 (2026-11-27). 0 = the a2p25 behaviour.
+    parameter HS_RETIME       = 0
 ) (
     input  wire                      clk,
     input  wire                      clk_mem,
@@ -1044,8 +1052,29 @@ module hyperram_ctrl #(
     logic [6:0]  sc_best;
     logic [7:0]  sc_tap;
 
-    wire         done_evt = (done_tgl_m != done_seen) && (rq_rp == rq_wp_m);
-    wire         rq_avail = (rq_rp != rq_wp_m);
+    // clk-domain view of the core's handshake signals (see HS_RETIME)
+    logic        done_tgl_s, err_s, lat2x_s, mism_s, por_done_s;
+    logic [1:0]  rq_wp_s;
+    generate if (HS_RETIME) begin : g_hs_retime
+        always_ff @(posedge clk) begin
+            done_tgl_s <= done_tgl_m;
+            err_s      <= err_m;
+            lat2x_s    <= lat2x_m;
+            mism_s     <= mism_m;
+            rq_wp_s    <= rq_wp_m;
+            por_done_s <= por_done_m;
+        end
+    end else begin : g_hs_direct
+        assign done_tgl_s = done_tgl_m;
+        assign err_s      = err_m;
+        assign lat2x_s    = lat2x_m;
+        assign mism_s     = mism_m;
+        assign rq_wp_s    = rq_wp_m;
+        assign por_done_s = por_done_m;
+    end endgenerate
+
+    wire         done_evt = (done_tgl_s != done_seen) && (rq_rp == rq_wp_s);
+    wire         rq_avail = (rq_rp != rq_wp_s);
     wire         cal_cmp  = (fstate == F_CAL_RDW);
     wire         det_cmp  = XC_EN && ((fstate == F_DET_XCW) || (fstate == F_DET_HBW));
 
@@ -1216,7 +1245,7 @@ module hyperram_ctrl #(
         // clk_mem register and the 32-bit compare did not fit the
         // one-clk_mem-period crossing in the a2p25 full core. cal_fail is
         // still set before F_CAL_RDD looks at it: done_evt needs rq_rp to
-        // have caught up with rq_wp_m, which is the clk after the last drain.
+        // have caught up with rq_wp_s, which is the clk after the last drain.
         cmp_v <= 1'b0;
         if (rq_avail) begin
             rq_rp    <= rq_rp + 2'd1;
@@ -1241,7 +1270,7 @@ module hyperram_ctrl #(
 
         case (fstate)
         F_POR:
-            if (por_done_m) begin
+            if (por_done_s) begin
                 det_phase <= 2'd0;
                 det_tap   <= 2'd0;
                 fstate    <= (PROTOCOL == 0) ? F_CR0 : F_DET_SET;
@@ -1275,12 +1304,12 @@ module hyperram_ctrl #(
         end
 
         // The probe's outcome is decided one clk after the done handshake
-        // (done_tgl_m / rq_wp_m / err_m are one-clk_mem-period crossings; the
+        // (done_tgl_s / rq_wp_s / err_s are one-clk_mem-period crossings; the
         // decision cone stays off them)
         F_DET_XCW: if (XC_EN) begin
             if (done_evt) begin
-                done_seen <= done_tgl_m;
-                det_err   <= err_m;
+                done_seen <= done_tgl_s;
+                det_err   <= err_s;
                 fstate    <= F_DET_XCD;
             end
         end
@@ -1316,7 +1345,7 @@ module hyperram_ctrl #(
 
         F_DET_GBRW: if (XC_EN) begin
             if (done_evt) begin
-                done_seen <= done_tgl_m;
+                done_seen <= done_tgl_s;
                 trst_cnt  <= 16'(TRST_CYCLES);
                 fstate    <= F_DET_TRST;
             end
@@ -1334,8 +1363,8 @@ module hyperram_ctrl #(
 
         F_DET_HBW: if (XC_EN) begin
             if (done_evt) begin
-                done_seen <= done_tgl_m;
-                det_err   <= err_m;
+                done_seen <= done_tgl_s;
+                det_err   <= err_s;
                 fstate    <= F_DET_HBD;
             end
         end
@@ -1367,7 +1396,7 @@ module hyperram_ctrl #(
 
         F_XC_MR0W: if (XC_EN) begin
             if (done_evt) begin
-                done_seen <= done_tgl_m;
+                done_seen <= done_tgl_s;
                 fstate    <= F_XC_MR4;
             end
         end
@@ -1379,7 +1408,7 @@ module hyperram_ctrl #(
 
         F_XC_MR4W: if (XC_EN) begin
             if (done_evt) begin
-                done_seen <= done_tgl_m;
+                done_seen <= done_tgl_s;
                 fstate    <= F_CR0_DONE;
             end
         end
@@ -1391,7 +1420,7 @@ module hyperram_ctrl #(
 
         F_CR0_WAIT:
             if (done_evt) begin
-                done_seen <= done_tgl_m;
+                done_seen <= done_tgl_s;
                 fstate    <= F_CR0_DONE;
             end
 
@@ -1417,7 +1446,7 @@ module hyperram_ctrl #(
 
         F_CAL_WRW:
             if (done_evt) begin
-                done_seen <= done_tgl_m;
+                done_seen <= done_tgl_s;
                 fstate    <= F_CAL_WRD;
             end
 
@@ -1454,11 +1483,11 @@ module hyperram_ctrl #(
             end
 
         F_CAL_RDW:
-            // Only the handshake here (done_tgl_m is a one-clk_mem-period
+            // Only the handshake here (done_tgl_s is a one-clk_mem-period
             // crossing); the bookkeeping happens in F_CAL_RDD.
             if (done_evt) begin
-                done_seen <= done_tgl_m;
-                cal_err   <= err_m;
+                done_seen <= done_tgl_s;
+                cal_err   <= err_s;
                 fstate    <= F_CAL_RDD;
             end
 
@@ -1564,17 +1593,17 @@ module hyperram_ctrl #(
 
         F_BUSY:
             if (done_evt) begin
-                done_seen  <= done_tgl_m;
+                done_seen  <= done_tgl_s;
                 done       <= 1'b1;
-                rd_err     <= err_m;
-                xfer_lat2x <= lat2x_m;
-                xfer_mism  <= mism_m;
+                rd_err     <= err_s;
+                xfer_lat2x <= lat2x_s;
+                xfer_mism  <= mism_s;
                 fstate     <= F_READY;
             end
 
         F_CFG_WAIT:
             if (done_evt) begin
-                done_seen <= done_tgl_m;
+                done_seen <= done_tgl_s;
                 fstate    <= proto_q ? F_CFG_MR4 : F_READY;
             end
 
@@ -1588,7 +1617,7 @@ module hyperram_ctrl #(
 
         F_CFG_WAIT2: if (XC_EN) begin
             if (done_evt) begin
-                done_seen <= done_tgl_m;
+                done_seen <= done_tgl_s;
                 fstate    <= F_READY;
             end
         end
@@ -1613,7 +1642,7 @@ module hyperram_ctrl #(
             det_phase         <= 2'd0;
             det_tap           <= 2'd0;
             req_tgl           <= 1'b0;
-            done_seen         <= done_tgl_m;
+            done_seen         <= done_tgl_s;
             rq_rp             <= 2'd0;
             init_done_r       <= 1'b0;
             cal_ok            <= 1'b0;
