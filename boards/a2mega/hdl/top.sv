@@ -1581,6 +1581,9 @@ module top #(
     wire [7:0]  ddr3_retry_cnt_r = hr_rd_timeouts_w[7:0];   // read timeouts (sticky count)
     wire        ddr3_rst_n_r = hr_rst_n_w;
     wire [1:0]  ddr3_seq_state_r = {hr_cal_ok_w, hr_rd_err_w};
+`elsif A2MEGA_GS_ACCEL
+    // DDR3 IP present: the accelerator's expansion memory is its client
+    // (u_acc_ports, GS_SOCKET section below).
 `else
     // DDR3 IP present without a fabric client yet: command side idle.
     assign ddr3_cmd_en_w      = 1'b0;
@@ -2398,6 +2401,134 @@ module top #(
     // lands on a long-wire net; that is acceptable at 2.86 MHz - the routing
     // thrash first blamed on it was the core's inferred latch (see
     // hdl/twgs/65C816/README.md).  The core itself runs on PHI2.
+`ifdef A2MEGA_GS_ACCEL
+    // =================================================================
+    // S7: the in-socket 65C816 accelerator (hdl/twgs/gs_accel.sv), as the
+    // accelerator-only build (hdl/accel_only/accel_only_top.sv) wires it,
+    // with the DDR3 as ITS memory: the expansion banks 02-7F and the copy
+    // of the Mega II's RAM behind the near memory, through a two-port
+    // ddr3_ports of its own on the DDR3 IP (port 1 idle). The slot-side
+    // spine (framebuffer, shadow, DOC) is on the PSRAM. Clock 105 MHz
+    // (gowin_acc_pll): 110 did not hold with the DDR3 (scoping 10.7).
+    // =================================================================
+    wire clk_gs_w, gs_pll_lock_w;
+    gowin_acc_pll i_gs_pll (.lock(gs_pll_lock_w), .clkout(clk_gs_w), .clkin(clk));   // 105 MHz
+
+    // control: connector (clk_logic) -> accelerator domain, quasi-static, two flops
+    reg [7:0]  gs_ctrl_s0, gs_ctrl_s1;
+    reg [3:0]  gs_oe_s0, gs_oe_s1;
+    reg [23:0] gs_rq_s0, gs_rq_s1;
+    reg [5:0]  gs_ti_s0, gs_ti_s1;
+    reg [4:0]  gs_ht_s0, gs_ht_s1;
+    always @(posedge clk_gs_w) begin
+        gs_ht_s0   <= gs_hold_tap_w;  gs_ht_s1   <= gs_ht_s0;
+        gs_ctrl_s0 <= gs_ctrl_w;      gs_ctrl_s1 <= gs_ctrl_s0;
+        gs_oe_s0   <= gs_out_extra_w; gs_oe_s1   <= gs_oe_s0;
+        gs_rq_s0   <= gs_trig_addr_w; gs_rq_s1   <= gs_rq_s0;
+        gs_ti_s0   <= gs_trace_idx_w; gs_ti_s1   <= gs_ti_s0;
+    end
+    // (a request counts only under the key: `gs trig` writes FF FF FF there)
+    wire rq_key_w = (gs_rq_s1[23:16] == 8'hA5);
+
+    // the DDR3, alone on its arbiter: the full build's controller and clock
+    // crossing (ddr3_port_cdc), two ports with port 1 unused
+    mem_port_if #(.PORT_ADDR_WIDTH(22), .DATA_WIDTH(32), .DQM_WIDTH(4), .PORT_OUTPUT_WIDTH(32)) acc_mem_ports[0:1]();   // 16 MB: the IIgs physical map
+    ddr3_ports #(.NUM_PORTS(2), .PORT_ADDR_WIDTH(22), .DDR_ADDR_WIDTH(29), .PORT_BASE_ADDR('{22'h000000, 22'h000000})) u_acc_ports (
+        .clk_client(clk_gs_w), .clk_ddr(clk_x1_w), .rst(ddr3_ip_rst_w), .init_complete(ddr3_ip_calib_w),
+        .ports(acc_mem_ports), .wide_wr_data_hi(96'd0),
+        .cmd_ready(ddr3_cmd_ready_w), .cmd(ddr3_cmd_w), .cmd_en(ddr3_cmd_en_w), .addr(ddr3_addr_w),
+        .wr_data_rdy(ddr3_wr_data_rdy_w), .wr_data(ddr3_wr_data_w), .wr_data_en(ddr3_wr_data_en_w),
+        .wr_data_end(ddr3_wr_data_end_w), .wr_data_mask(ddr3_wr_data_mask_w),
+        .rd_data_valid(ddr3_rd_data_valid_w), .rd_data(ddr3_rd_data_w), .rd_data_end(ddr3_rd_data_end_w),
+        .dbg_req_pending(), .dbg_arb_state(), .dbg_resp_overflow(), .dbg_test_result(), .dbg_test_done()
+    );
+    assign acc_mem_ports[1].rd = 1'b0; assign acc_mem_ports[1].wr = 1'b0; assign acc_mem_ports[1].addr = '0;
+    assign acc_mem_ports[1].data = '0; assign acc_mem_ports[1].byte_en = '0; assign acc_mem_ports[1].burst = 1'b0;
+
+    wire [7:0]  gs_d_o_w;
+    wire        gs_d_oe_w;
+    assign gs_d = gs_d_oe_w ? gs_d_o_w : 8'bz;
+    wire [7:0]  acc_status_w, acc_mode_w;
+    wire [31:0] acc_cycle_w, acc_word_w;
+    wire [15:0] acc_stall_w, acc_be_w, acc_per_w, acc_high_w, acc_verify_w;
+    wire [23:0] acc_last_w;
+    wire [4:0]  acc_flags_w;
+    wire [1:0]  acc_tstat_w;
+
+    // gs_accel's port on the arbiter's 32-bit words (accel_only_top.sv): a
+    // write is one byte of a word; a read is of the address's 16-byte line,
+    // the arbiter's burst read, handed over with its fourth word.
+    localparam bit ACC_LINE = 1'b1;
+    wire        xm_req_w, xm_we_w;
+    wire [23:0] xm_addr_w;
+    wire [7:0]  xm_wdata_w;
+    wire        xm_take_w = xm_req_w & acc_mem_ports[0].available;
+    wire        xm_line_w = ACC_LINE & ~xm_we_w;
+    assign acc_mem_ports[0].rd      = xm_take_w & ~xm_we_w;
+    assign acc_mem_ports[0].wr      = xm_take_w &  xm_we_w;
+    assign acc_mem_ports[0].addr    = xm_line_w ? {xm_addr_w[23:4], 2'b00} : xm_addr_w[23:2];
+    assign acc_mem_ports[0].data    = {4{xm_wdata_w}};
+    assign acc_mem_ports[0].byte_en = 4'b0001 << xm_addr_w[1:0];
+    assign acc_mem_ports[0].burst   = xm_line_w;
+    reg [1:0]   xm_beat_r = '0;
+    reg [95:0]  xm_acc_r;
+    reg [127:0] xm_line_r;
+    reg         xm_rv_r = 1'b0;
+    always @(posedge clk_gs_w) begin
+        xm_rv_r <= 1'b0;
+        if (acc_mem_ports[0].ready) begin
+            xm_beat_r <= xm_beat_r + 1'b1;
+            if (xm_beat_r == 2'd3) begin xm_line_r <= {acc_mem_ports[0].q, xm_acc_r}; xm_rv_r <= 1'b1; end
+            else                   xm_acc_r[32 * xm_beat_r +: 32] <= acc_mem_ports[0].q;
+        end
+    end
+    // (the memory is ready: two flops into the accelerator's clock, quasi-static)
+    reg calib_g0 = 1'b0, calib_g1 = 1'b0;
+    always @(posedge clk_gs_w) begin calib_g0 <= ddr3_ip_calib_w; calib_g1 <= calib_g0; end
+
+    // FAR_DDR: banks 00/01 and the ROM image are on the DDR3 too (no block-RAM far
+    // memories): the accelerator's 157 blocks become ~30 and it can be placed as one
+    // cluster beside its memory (docs/a2mega_psram_accel_placement.md, proposal 1).
+    gs_accel #(.EXP_DDR(1'b1), .EXP_BANKS(126), .NEAR_KW(9), .NEAR_LINE(ACC_LINE), .SLOW_COPY(ACC_LINE), .FAR_DDR(1'b1), .TRACE(1'b0)) u_acc (
+        .exp_ready_i(calib_g1), .m_req_o(xm_req_w), .m_ready_i(acc_mem_ports[0].available), .m_we_o(xm_we_w),
+        .m_addr_o(xm_addr_w), .m_wdata_o(xm_wdata_w), .m_rvalid_i(xm_rv_r), .m_rdata_i(xm_line_r),
+        .clk(clk_gs_w), .rst_n(device_reset_n_w & gs_pll_lock_w),
+        .arm_i(gs_ctrl_s1[0]), .listen_i(gs_ctrl_s1[2]), .out_extra_i(gs_oe_s1),
+        .cfg_fast_i(rq_key_w & gs_rq_s1[0]), .cfg_cardmem_i(rq_key_w & gs_rq_s1[1]),
+        .cfg_cxrom_i(rq_key_w & gs_rq_s1[2]), .cfg_copy_i(rq_key_w & gs_rq_s1[3]),
+        .cfg_slow_i(rq_key_w & gs_rq_s1[4]), .cfg_rules_i(rq_key_w & gs_rq_s1[5]),
+        .clear_i(gs_ctrl_s1[7]), .trace_freeze_i(gs_ctrl_s1[3]), .trace_rq_i(gs_rq_s1), .sweep_tap_i(gs_ht_s1),
+        .gs_ph2_i(gs_ph2), .gs_rdy_i(gs_rdy), .gs_irq_n_i(gs_irq_n), .gs_nmi_n_i(gs_nmi_n),
+        .gs_res_n_i(gs_res_n), .gs_abort_n_i(gs_abort_n), .gs_be_i(gs_be),
+        .gs_d_i(gs_d), .gs_d_o(gs_d_o_w), .gs_d_oe_o(gs_d_oe_w),
+        .gs_a_o(gs_a), .gs_rw_o(gs_rw), .gs_vp_o(gs_vp), .gs_rdy_out_o(gs_rdy_out),
+        .gs_d_dir_o(gs_d_dir), .gs_data_oe_n_o(gs_data_oe_n), .gs_addr_oe_n_o(gs_addr_oe_n),
+        .gs_ctl_oe_n_o(gs_oe_n),
+        .status_o(acc_status_w), .mode_o(acc_mode_w),
+        .cycle_count_o(acc_cycle_w), .stall_count_o(acc_stall_w), .be_count_o(acc_be_w),
+        .ph2_period_o(acc_per_w), .ph2_high_o(acc_high_w), .last_addr_o(acc_last_w),
+        .verify_count_o(acc_verify_w),
+        .tele_idx_i(gs_ti_s1), .tele_flags_o(acc_flags_w), .trace_stat_o(acc_tstat_w), .tele_word_o(acc_word_w)
+    );
+
+    // telemetry: accelerator domain -> connector domain (two flops per bit; a
+    // wide counter may tear between bytes, as the other debug counters do)
+    reg [159:0] gs_tele_s0, gs_tele_s1;
+    reg [31:0]  gs_word_s0, gs_word_s1;
+    reg [4:0]   gs_flags_s0, gs_flags_s1;
+    reg [1:0]   gs_tstat_s0, gs_tstat_s1;
+    always @(posedge clk_logic_w) begin
+        // STATUS bits 1:0 carry the SLOT-side /DMA and /RDY levels, as the S6 block
+        gs_tele_s0 <= {acc_last_w, acc_high_w, acc_per_w, {acc_mode_w, 8'h5A}, acc_verify_w, acc_be_w, acc_stall_w,
+                       acc_cycle_w, acc_status_w[7:2], a2_dma_n, a2_rdy_n};
+        gs_tele_s1 <= gs_tele_s0;
+        gs_word_s0 <= acc_word_w;     gs_word_s1 <= gs_word_s0;
+        gs_flags_s0 <= acc_flags_w;   gs_flags_s1 <= gs_flags_s0;
+        gs_tstat_s0 <= acc_tstat_w;   gs_tstat_s1 <= gs_tstat_s0;
+    end
+    assign gs_tele_w  = gs_tele_s1;
+    assign gs_trace_w = {gs_tstat_s1, 6'd0, 3'b000, gs_flags_s1, gs_word_s1};
+`else
     wire clk_gs_w, gs_pll_lock_w;
     gowin_gs_pll i_gs_pll (.lock(gs_pll_lock_w), .clkout(clk_gs_w), .clkin(clk));
 
@@ -2472,6 +2603,7 @@ module top #(
         gs_twp_s1 <= gs_twp_s0;
     end
     assign gs_trace_w = {gs_twp_s1, gs_trace_data_w};
+`endif  // A2MEGA_GS_ACCEL
 `else
     assign gs_tele_w = 160'd0;
     assign gs_trace_w = 48'd0;

@@ -96,6 +96,11 @@ build b105_2s +define+CLK105 -GNEAR_KW=9 -GACC_EXP=8 -GEXP_DDR=1 "${NEARX[@]}" &
 # reads of that RAM come from it in the runs with +slow (the k_ runs, below)
 build b105_2t +define+CLK105 -GNEAR_KW=9 -GACC_EXP=126 -GEXP_DDR=1 -GNEAR_LINE=1 -GSLOW_COPY=1 "${NEARX[@]}" & p16=$!
 build b105_2k +define+CLK105 -GNEAR_KW=9 -GACC_EXP=126 -GEXP_DDR=1 -GNEAR_LINE=1 -GSLOW_COPY=1 -GROM_PRESET=0 "${NEARX[@]}" & p17=$!
+# ... and (b105_2f / b105_2g) with the far memories on the expansion memory too (FAR_DDR: banks
+# 00/01 and the ROM image at their physical addresses in a 16 MB map, no block RAM holding
+# them; the ROM copy writes the image there) - the u_ and k_ runs again as f_ and g_
+build b105_2f +define+CLK105 -GNEAR_KW=9 -GACC_EXP=126 -GEXP_DDR=1 -GNEAR_LINE=1 -GSLOW_COPY=1 -GFAR_DDR=1 "${NEARX[@]}" & p21=$!
+build b105_2g +define+CLK105 -GNEAR_KW=9 -GACC_EXP=126 -GEXP_DDR=1 -GNEAR_LINE=1 -GSLOW_COPY=1 -GFAR_DDR=1 -GROM_PRESET=0 "${NEARX[@]}" & p22=$!
 # ... and (b105_2a) with gs_accel's trace of the socket's cycles in it (gs_accel_trace, the trace
 # build): the pins must still be the design's in every clk, and every entry the cycle the machine saw
 build b105_2a +define+CLK105 -GNEAR_KW=9 -GACC_EXP=126 -GEXP_DDR=1 -GNEAR_LINE=1 -GSLOW_COPY=1 -GACC_TRACE=1 +define+ACC_TRACE_TB "${NEARX[@]}" & p20=$!
@@ -122,6 +127,8 @@ wait $p17 || { echo "verilator FAILED (b105_2k) - see $OUT/verilate_b105_2k.log"
 wait $p18 || { echo "verilator FAILED (b110_2l) - see $OUT/verilate_b110_2l.log"; grep -E "%Error|error:" "$OUT/verilate_b110_2l.log" | head -20; bfail=1; }
 wait $p19 || { echo "verilator FAILED (b110_2m) - see $OUT/verilate_b110_2m.log"; grep -E "%Error|error:" "$OUT/verilate_b110_2m.log" | head -20; bfail=1; }
 wait $p20 || { echo "verilator FAILED (b105_2a) - see $OUT/verilate_b105_2a.log"; grep -E "%Error|error:" "$OUT/verilate_b105_2a.log" | head -20; bfail=1; }
+wait $p21 || { echo "verilator FAILED (b105_2f) - see $OUT/verilate_b105_2f.log"; grep -E "%Error|error:" "$OUT/verilate_b105_2f.log" | head -20; bfail=1; }
+wait $p22 || { echo "verilator FAILED (b105_2g) - see $OUT/verilate_b105_2g.log"; grep -E "%Error|error:" "$OUT/verilate_b105_2g.log" | head -20; bfail=1; }
 [[ $bfail -ne 0 ]] && exit 1
 
 # ---------------------------------------------------------------- runs
@@ -300,6 +307,48 @@ if [[ "$SUITE" == "program" || "$SUITE" == "all" ]]; then
     run k_copy      b105_2k $T +mode=copy   +expect +irq +exp=126 +mbexp=126 +slow=1
     run k_copy_rst  b105_2k $T +mode=copy   +expect +irq +exp=126 +mbexp=126 +slow=2 +reset
     run k_recopy    b105_2k $T +mode=copy   +expect +irq +exp=126 +mbexp=126 +slow=1 +recopy
+    # (FAR_DDR) the same runs with banks 00/01 and the ROM image on the expansion memory
+    run fd_native    b105_2f $T +mode=native +expect +irq +exp=126 +mbexp=126
+    run fd_paced     b105_2f $T +mode=paced  +expect +irq +exp=126 +mbexp=126
+    run fd_fast      b105_2f $T +mode=fast   +expect +irq +exp=126 +mbexp=126
+    run fd_toggle    b105_2f $T +mode=toggle +expect +irq +exp=126 +mbexp=126 +steps=120000
+    run fd_rstw      b105_2f $T +mode=fast   +expect +irq +exp=126 +mbexp=126 +resetw
+    run fd_copy      b105_2g $T +mode=copy   +expect +irq +exp=126 +mbexp=126
+    run fd_copy_rst  b105_2g $T +mode=copy   +expect +irq +exp=126 +mbexp=126 +reset
+    run fd_recopy    b105_2g $T +mode=copy   +expect +irq +exp=126 +mbexp=126 +recopy
+    run fd_recopy_b  b105_2g $T +mode=copy   +expect +irq +exp=126 +mbexp=126 +recopy +recopyat=20014
+    run fd_recopy_c  b105_2g $T +mode=copy   +expect +irq +exp=126 +mbexp=126 +recopy +recopyat=20021
+    run fd_recopy_d  b105_2g $T +mode=copy   +expect +irq +exp=126 +mbexp=126 +recopy +recopyat=20105
+    run fd_wb        b105_2f $T +mode=fast   +expect +irq +exp=126 +mbexp=126 +wbforce
+    run fd_wb_tog    b105_2f $T +mode=toggle +expect +irq +exp=126 +mbexp=126 +wbforce +steps=120000
+    run fd_slow      b105_2f $T +mode=toggle +expect +irq +exp=126 +mbexp=126 +xgap=40 +xlat=90 +steps=120000
+    run fd_rstx      b105_2f $T +mode=toggle +expect +irq +exp=126 +mbexp=126 +resetx +xlat=300 +steps=120000
+    run fd_st3       b105_2f $T +mode=fast   +expect +irq +exp=126 +mbexp=126 +stallp=3 +steps=120000
+    run fd_tst5      b105_2f $T +mode=toggle +expect +irq +exp=126 +mbexp=126 +stallp=5 +steps=120000
+    run gd_fast      b105_2f $T +mode=fast   +expect +irq +exp=126 +mbexp=126 +slow=1
+    run gd_fast_sw   b105_2f $T +mode=fast   +expect +irq +exp=126 +mbexp=126 +slow=2
+    run gd_paced     b105_2f $T +mode=paced  +expect +irq +exp=126 +mbexp=126 +slow=1
+    run gd_paced_sw  b105_2f $T +mode=paced  +expect +irq +exp=126 +mbexp=126 +slow=2
+    run gd_native    b105_2f $T +mode=native +expect +irq +exp=126 +mbexp=126 +slow=1
+    run gd_toggle    b105_2f $T +mode=toggle +expect +irq +exp=126 +mbexp=126 +slow=1 +steps=120000
+    run gd_tog_sw    b105_2f $T +mode=toggle +expect +irq +exp=126 +mbexp=126 +slow=2 +steps=120000
+    run gd_tog_cx    b105_2f $T +mode=toggle +expect +irq +exp=126 +mbexp=126 +slow=2 +cxrom=1 +steps=120000
+    run gd_rst       b105_2f $T +mode=fast   +expect +irq +exp=126 +mbexp=126 +slow=1 +reset
+    run gd_rst_tog   b105_2f $T +mode=toggle +expect +irq +exp=126 +mbexp=126 +slow=2 +reset +steps=120000
+    run gd_rstw      b105_2f $T +mode=fast   +expect +irq +exp=126 +mbexp=126 +slow=1 +resetw
+    run gd_rstw_tog  b105_2f $T +mode=toggle +expect +irq +exp=126 +mbexp=126 +slow=2 +resetw +steps=120000
+    run gd_rstx      b105_2f $T +mode=toggle +expect +irq +exp=126 +mbexp=126 +slow=1 +resetx +xlat=300 +steps=120000
+    run gd_st2       b105_2f $T +mode=fast   +expect +irq +exp=126 +mbexp=126 +slow=2 +stallp=2 +steps=120000
+    run gd_tst5      b105_2f $T +mode=toggle +expect +irq +exp=126 +mbexp=126 +slow=1 +stallp=5 +steps=120000
+    run gd_wb        b105_2f $T +mode=fast   +expect +irq +exp=126 +mbexp=126 +slow=2 +wbforce
+    run gd_xslow     b105_2f $T +mode=toggle +expect +irq +exp=126 +mbexp=126 +slow=1 +xgap=40 +xlat=90 +steps=120000
+    run gd_1mhz      b105_2f $T +mode=fast   +expect +irq +exp=126 +mbexp=126 +slow=1 +noturbo
+    run gd_exp0      b105_2f $T +mode=fast   +expect +irq +exp=0 +slow=1
+    run gd_exp0_mb   b105_2f $T +mode=toggle +expect +irq +exp=0 +mbexp=4 +slow=2 +steps=120000
+    run gd_exp2      b105_2f $T +mode=fast   +expect +irq +exp=2 +slow=2
+    run gd_copy      b105_2g $T +mode=copy   +expect +irq +exp=126 +mbexp=126 +slow=1
+    run gd_copy_rst  b105_2g $T +mode=copy   +expect +irq +exp=126 +mbexp=126 +slow=2 +reset
+    run gd_recopy    b105_2g $T +mode=copy   +expect +irq +exp=126 +mbexp=126 +slow=1 +recopy
     # ... and with the trace of the socket's cycles in gs_accel (the trace build)
     run a_native    b105_2a $T +mode=native +expect +irq +exp=126 +mbexp=126
     run a_paced     b105_2a $T +mode=paced  +expect +irq +exp=126 +mbexp=126 +slow=1

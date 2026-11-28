@@ -224,8 +224,8 @@ module top (
         .IO_ddr_dq(ddr_dq), .IO_ddr_dqs(ddr_dqs), .IO_ddr_dqs_n(ddr_dqs_n)
     );
 
-    mem_port_if #(.PORT_ADDR_WIDTH(21), .DATA_WIDTH(32), .DQM_WIDTH(4), .PORT_OUTPUT_WIDTH(32)) ddr3_mem_ports[0:1]();
-    ddr3_ports #(.NUM_PORTS(2), .DDR_ADDR_WIDTH(29), .PORT_BASE_ADDR('{21'h000000, 21'h000000})) u_ddr3_ports (
+    mem_port_if #(.PORT_ADDR_WIDTH(22), .DATA_WIDTH(32), .DQM_WIDTH(4), .PORT_OUTPUT_WIDTH(32)) ddr3_mem_ports[0:1]();   // 16 MB: gs_accel's physical-address window
+    ddr3_ports #(.NUM_PORTS(2), .PORT_ADDR_WIDTH(22), .DDR_ADDR_WIDTH(29), .PORT_BASE_ADDR('{22'h000000, 22'h000000})) u_ddr3_ports (
         .clk_client(clk_gs_w), .clk_ddr(clk_x1_w), .rst(ddr_rst_w), .init_complete(init_calib_complete_w),
         .ports(ddr3_mem_ports), .wide_wr_data_hi(96'd0),
         .cmd_ready(ddr3_cmd_ready_w), .cmd(ddr3_cmd_w), .cmd_en(ddr3_cmd_en_w), .addr(ddr3_addr_w),
@@ -419,13 +419,13 @@ module top (
     localparam bit ACC_LINE = 1'b1;
 `endif
     wire        xm_req_w, xm_we_w;
-    wire [22:0] xm_addr_w;
+    wire [23:0] xm_addr_w;
     wire [7:0]  xm_wdata_w;
     wire        xm_take_w = xm_req_w & ddr3_mem_ports[0].available;
     wire        xm_line_w = ACC_LINE & ~xm_we_w;
     assign ddr3_mem_ports[0].rd      = xm_take_w & ~xm_we_w;
     assign ddr3_mem_ports[0].wr      = xm_take_w &  xm_we_w;
-    assign ddr3_mem_ports[0].addr    = xm_line_w ? {xm_addr_w[22:4], 2'b00} : xm_addr_w[22:2];
+    assign ddr3_mem_ports[0].addr    = xm_line_w ? {xm_addr_w[23:4], 2'b00} : xm_addr_w[23:2];
     assign ddr3_mem_ports[0].data    = {4{xm_wdata_w}};
     assign ddr3_mem_ports[0].byte_en = 4'b0001 << xm_addr_w[1:0];
     assign ddr3_mem_ports[0].burst   = xm_line_w;
