@@ -139,6 +139,16 @@ module top #(
 	inout  [1:0] ddr_dqs, //DQS_WIDTH=4
 	inout  [1:0] ddr_dqs_n, //DQS_WIDTH=4
 
+`ifdef A2MEGA_PSRAM_SPINE
+    // PSRAM U10 (1.0a5: APS6408L Xccela on the HyperRAM footprint) — the
+    // memory spine of this build. The DDR3 pins above stay in the port list
+    // (same .cst) and are tied idle with the DDR3 held in reset.
+    output        hr_ck,
+    output        hr_cs_n,
+    inout         hr_rwds,
+    inout  [7:0]  hr_dq,
+`endif
+
     // ESP32 Octal SPI interface
     input         esp_sclk,
     inout  [7:0]  esp_data
@@ -192,18 +202,88 @@ module top #(
     wire pll_lock_w;                // DDR3 PLL lock
     wire pll_stop_w;                // DDR3 IP clock-stop request
 
+    // The DP SERDES quad's reference clock, exported to the fabric by the
+    // vendor IP (GTR12 FABRIC_CMU_CK_REF_O): the board's 135 MHz DSC1103
+    // oscillator, continuous once the quad's POR is released by the DP
+    // transceiver bank (~2.6 ms after configuration, independent of the DP
+    // link). Driven by i_dp below; the PSRAM-spine build clocks the core
+    // from it.
+    wire dp_refclk_w;
+
+    // The board PLL (fractional 54 MHz on the 138B, 27 MHz tap for the DDR3
+    // PLL), the USB PLL and the DDR3 PLL. Omitted only by A2MEGA_NO_DDR3 (the
+    // first PSRAM-spine build); the accelerator build keeps them for the
+    // 65816's DDR3.
+    wire clk_logic_board_w;
+`ifndef A2MEGA_NO_DDR3
     board_plls u_board_plls (
         .clk           (clk),
         .pll_stop      (pll_stop_w),
         .clk_pixel     (clk_pixel_pll_w),
         .clk_hdmi      (clk_hdmi_w),
-        .clk_logic     (clk_logic_pll_w),
+        .clk_logic     (clk_logic_board_w),
         .clk_lock      (clk_lock_w),
         .clk_usb       (clk_usb_w),
         .usb_pll_lock  (usb_pll_lock_w),
         .memory_clk    (memory_clk_w),
         .ddr3_pll_lock (pll_lock_w)
     );
+`else
+    assign clk_pixel_pll_w = 1'b0;
+    assign clk_hdmi_w      = 1'b0;
+    assign clk_usb_w       = 1'b0;
+    assign usb_pll_lock_w  = 1'b0;
+    assign memory_clk_w    = 1'b0;
+    assign pll_stop_w      = 1'b1;
+    // DDR3 idle: held in reset, command lines inactive, DQ/DQS undriven.
+    assign ddr_addr    = '0;
+    assign ddr_bank    = '0;
+    assign ddr_cs      = 1'b1;
+    assign ddr_ras     = 1'b1;
+    assign ddr_cas     = 1'b1;
+    assign ddr_we      = 1'b1;
+    assign ddr_ck      = 1'b0;
+    assign ddr_ck_n    = 1'b1;
+    assign ddr_cke     = 1'b0;
+    assign ddr_odt     = 1'b0;
+    assign ddr_reset_n = 1'b0;
+    assign ddr_dm      = '0;
+`endif
+
+`ifdef A2MEGA_PSRAM_SPINE
+    // PSRAM spine (GW5AST-138B, 1.0a5): every core clock comes from the
+    // HyperRAM PLL, referenced by dp_refclk_w: 135 / 2 = 67.5 MHz PFD,
+    // x16 = VCO 1080 MHz, /20 = 54 MHz clk_logic (INTEGER - this die
+    // cannot make 54 or 108 from the 50 MHz crystal without a fractional
+    // divider), /10 = 108 MHz CK, + its 90-degree copy. clk_logic is the
+    // controller's clock (2:1 synchronous with CK, no CDC in the memory
+    // path, the a2p25 arrangement). Proven: a2mega_psram_test_138b_refclk,
+    // docs/BRINGUP_1_0A5_PLAN.md 4.2 / 6. The board PLL's clk_logic is
+    // left unused.
+    wire clk_mem_w, clk_mem_90_w, hr_pll_lock_w;
+    hr_clk_pll_138b #(
+        .IDIV        (2),
+        .MDIV        (16),
+        .ODIV_LOGIC  (20),
+        .ODIV_MEM    (10),
+        .PE90_COARSE (2),
+        .PE90_FINE   (4),
+        .FCLKIN      ("135")
+    ) i_hr_pll (
+        .lock       (hr_pll_lock_w),
+        .clk        (clk_logic_pll_w),
+        .clk_mem    (clk_mem_w),
+        .clk_mem_90 (clk_mem_90_w),
+        .clkin      (dp_refclk_w),
+        .init_clk   (clk)                 // 50 MHz crystal: PLL_INIT calibration
+    );
+`ifdef A2MEGA_NO_DDR3
+    assign clk_lock_w = hr_pll_lock_w;
+    assign pll_lock_w = hr_pll_lock_w;    // "memory PLL lock" telemetry
+`endif
+`else
+    assign clk_logic_pll_w = clk_logic_board_w;
+`endif
 
     /*
     CLKDIV clkdiv_inst (
@@ -436,10 +516,22 @@ module top #(
     // the wavetable. Its traffic is rare and short (single word) outside
     // upload bursts. A dropped write is unrecoverable; a delayed FB line
     // is not.
+`ifdef A2MEGA_PSRAM_SPINE
+    // HyperRAM order (a2p25, RESOURCE_AUDIT 7.5/7.14 and the 2026-10-15
+    // pops root cause): the DOC fetch at port 0, above the VGC shadow read.
+    // A late DOC fetch is a held sample (audible when it is not rare); the
+    // word cache has cut DOC traffic 10-16x so the VGC loses at most one
+    // single-word read per DOC miss.
+    localparam DOC_MEM_PORT      = 0;
+    localparam SHADOW_READ_PORT  = 1;
+    localparam SHADOW_WRITE_PORT = 2;
+    localparam GLU_MEM_PORT      = 3;
+`else
     localparam SHADOW_READ_PORT  = 0;
     localparam SHADOW_WRITE_PORT = 1;
     localparam DOC_MEM_PORT      = 2;
     localparam GLU_MEM_PORT      = 3;
+`endif
     localparam FB_WRITE_PORT   = 4;
     localparam FB_READ_PORT    = 5;
     localparam DBG_MEM_PORT      = 6;
@@ -706,7 +798,14 @@ module top #(
         // DDR3 build with the GLU write-starvation fix (port priority above
         // FB + 32-deep queue) and the write-drop counter finally visible.
         .USE_BSRAM(0),
+`ifdef A2MEGA_PSRAM_SPINE
+        // a2p25 configuration on the HyperRAM spine: baseline DOC through
+        // doc_fetch_cache (the pipelined variant was dropped there; its
+        // deadline model is the DDR3 CDC's, not the 2:1 controller's).
+        .USE_DDR3_PIPELINED(0),
+`else
         .USE_DDR3_PIPELINED(1),
+`endif
         // FF register banks: 0 BSRAM vs ~2k FF. The DPB/packed-record banks
         // (BANKS_IN_BSRAM=1) spend 6 blocks at low fill for state the fabric
         // holds comfortably (regs at 44%); GW5A has no distributed RAM, so
@@ -1159,8 +1258,11 @@ module top #(
                                         vdp_border_b_w, 2'b00};
     wire [17:0] border_rgb666_w = vdp_border_active_w ? vdp_border_rgb666_w : apple_border_rgb666_w;
 
-    wire init_calib_complete_w;
-    wire ddr_rst_w;
+    wire init_calib_complete_w;   // the memory spine is initialised (DDR3 IP calibrated / HyperRAM controller up)
+    wire ddr_rst_w;               // the memory spine's reset (from the DDR3 IP / the HyperRAM reset sync)
+    wire ddr3_ip_calib_w;         // the DDR3 IP's own init_calib_complete
+    wire ddr3_ip_rst_w;           // the DDR3 IP's own ddr_rst
+    wire ddr3_reinit_tgl_w;       // ESP32 "re-init memory" request (toggle, clk_logic)
     wire clk_x1_w;              // 81 MHz from DDR3 controller (324/4)
     wire [11:0] hdmi_cx_w;      // raster X (0–2199, 1080p)
     wire [10:0] hdmi_cy_w;      // raster Y (0–1124, 1080p)
@@ -1171,6 +1273,7 @@ module top #(
     wire        overlay_en_w;   // DebugOverlay enable
 
     // -----------------------------------------------------------------
+`ifndef A2MEGA_NO_DDR3
     // DDR3 PLL — 324 MHz memory clock, generated inside board_plls (see
     // clocks_60b.sv / clocks_138b.sv for the per-SOM pll_stop mechanism:
     // mDRP glue on the 60B PLLA, direct enclk2 gating on the 138B PLL).
@@ -1201,7 +1304,6 @@ module top #(
     // Forced re-init test hook: ESP32 write to reg 0x25 toggles a line in
     // clk_logic; edge here fires the watchdog path on demand so the retry
     // mechanism is testable without waiting for a marginal boot.
-    wire ddr3_reinit_tgl_w;
     reg  ddr3_reinit_sync0, ddr3_reinit_sync1, ddr3_reinit_sync2;
     always @(posedge clk) begin
         ddr3_reinit_sync0 <= ddr3_reinit_tgl_w;
@@ -1231,13 +1333,13 @@ module top #(
                 end
                 2'd2: begin  // released — watch calibration
                     if (ddr3_force_reinit_w ||
-                        (!init_calib_complete_w && ddr3_seq_timer_r >= DDR3_CALIB_CYC)) begin
+                        (!ddr3_ip_calib_w && ddr3_seq_timer_r >= DDR3_CALIB_CYC)) begin
                         ddr3_rst_n_r     <= 1'b0;
                         ddr3_seq_timer_r <= '0;
                         if (!(&ddr3_retry_cnt_r))
                             ddr3_retry_cnt_r <= ddr3_retry_cnt_r + 1'b1;
                         ddr3_seq_state_r <= 2'd3;
-                    end else if (init_calib_complete_w)
+                    end else if (ddr3_ip_calib_w)
                         ddr3_seq_timer_r <= '0;  // calibrated; park here
                     else
                         ddr3_seq_timer_r <= ddr3_seq_timer_r + 1'b1;
@@ -1292,11 +1394,11 @@ module top #(
         .ref_req         (1'b0),
         .sr_ack          (),
         .ref_ack         (),
-        .init_calib_complete(init_calib_complete_w),
+        .init_calib_complete(ddr3_ip_calib_w),
         .clk_out         (clk_x1_w),            // 81 MHz DDR3 app clock (324/4)
         .pll_lock        (pll_lock_w),
         .burst           (1'b1),
-        .ddr_rst         (ddr_rst_w),
+        .ddr_rst         (ddr3_ip_rst_w),
         .O_ddr_addr      (ddr_addr),
         .O_ddr_ba        (ddr_bank),
         .O_ddr_cs_n      (ddr_cs),
@@ -1314,9 +1416,14 @@ module top #(
         .IO_ddr_dqs_n    (ddr_dqs_n)
     );
 
+`endif  // !A2MEGA_NO_DDR3
+
+`ifndef A2MEGA_PSRAM_SPINE
     // -----------------------------------------------------------------
-    // DDR3 Multi-Port Arbiter
+    // DDR3 Multi-Port Arbiter — the DDR3 build's memory spine
     // -----------------------------------------------------------------
+    assign init_calib_complete_w = ddr3_ip_calib_w;
+    assign ddr_rst_w             = ddr3_ip_rst_w;
 
     wire [95:0] fb_wide_data_hi_w;
 
@@ -1375,6 +1482,121 @@ module top #(
     wire [7:0] ddr3_dbg_arb_state_w;
     wire [31:0] ddr3_dbg_test_result_w;
     wire ddr3_dbg_test_done_w;
+`else
+    // -----------------------------------------------------------------
+    // HyperRAM / PSRAM spine (a2p25 arrangement): hyperram_ctrl at CK 108,
+    // 2:1 synchronous with clk_logic, behind hyperram_ports_if, the
+    // mem_port_if arbiter with the same seven clients the DDR3 build has.
+    // Reset = PLL lock + device reset, synchronised into clk_logic.
+    // -----------------------------------------------------------------
+    reg [2:0] hr_rst_sync_r = 3'b000;
+    always @(posedge clk_logic_w)
+        hr_rst_sync_r <= {hr_rst_sync_r[1:0], hr_pll_lock_w & device_reset_n_w};
+    wire hr_rst_n_w = hr_rst_sync_r[2];
+    assign ddr_rst_w = !hr_rst_n_w;
+
+    // The ESP32's "re-init memory" request (DDR3 build: controller reset)
+    // re-runs the HyperRAM input-delay calibration here.
+    reg  hr_reinit_s0, hr_reinit_s1, hr_reinit_s2;
+    always @(posedge clk_logic_w) begin
+        hr_reinit_s0 <= ddr3_reinit_tgl_w;
+        hr_reinit_s1 <= hr_reinit_s0;
+        hr_reinit_s2 <= hr_reinit_s1;
+    end
+    wire hr_recal_w = hr_reinit_s1 ^ hr_reinit_s2;
+
+    wire        hr_ready_w, hr_init_done_w, hr_req_w, hr_we_w, hr_rvalid_w, hr_done_w;
+    wire        hr_rd_err_w, hr_cal_ok_w, hr_wbuf_we_w;
+    wire [20:0] hr_addr_w;
+    wire [4:0]  hr_len_w;
+    wire [31:0] hr_wdata_w, hr_wbuf_data_w, hr_rdata_w, hr_rd_timeouts_w;
+    wire [3:0]  hr_wbe_w, hr_wbuf_idx_w, hr_wbuf_be_w, hr_arb_state_w;
+    wire [NUM_DDR3_PORTS-1:0] hr_pending_w;
+    wire [95:0] fb_wide_data_hi_w;
+
+    hyperram_ctrl #(
+        .CLK_HZ      (CLOCK_SPEED_HZ),
+        .ADDR_WIDTH  (21),
+        .LATENCY     (6),
+        .PROTOCOL    (2),        // APS6408L Xccela (HyperRAM auto-detected too)
+        // First detect-read capture tap: tap 0 is inside this board's error
+        // band at CK 108 (MR2 misread 9B for 93); mid-range is in the clean
+        // window (eye taps 40-184 on the quad reference). Calibration
+        // overrides it afterwards.
+        .DLY_DEFAULT (8'd128),
+        // Retimed clk_mem -> clk done handshake: the 138B fabric needs it at
+        // CK 108 (the CK 100 crystal build missed this cone without it).
+        .HS_RETIME   (1)
+    ) i_hr_ctrl (
+        .clk (clk_logic_w), .clk_mem (clk_mem_w), .clk_mem_90 (clk_mem_90_w), .clk_cap (clk_mem_w),
+        .rst_n (hr_rst_n_w),
+        .ready (hr_ready_w), .init_done (hr_init_done_w),
+        .req (hr_req_w), .we (hr_we_w), .addr (hr_addr_w), .len (hr_len_w),
+        .wdata (hr_wdata_w), .wbe (hr_wbe_w),
+        .wbuf_we (hr_wbuf_we_w), .wbuf_idx (hr_wbuf_idx_w), .wbuf_data (hr_wbuf_data_w), .wbuf_be (hr_wbuf_be_w),
+        .rvalid (hr_rvalid_w), .rdata (hr_rdata_w), .done (hr_done_w),
+        .rd_err (hr_rd_err_w), .xfer_lat2x (),
+        .recal (hr_recal_w), .cfg_cr0 (16'd0), .cfg_cr0_write (1'b0), .cr0_active (),
+        .dly_force (1'b0), .dly_force_code (8'd0), .dly_code (), .cal_tap (), .cal_map (),
+        .cal_ok (hr_cal_ok_w), .rd_arrival (),
+        .stat_xfers (), .stat_lat2x (), .stat_rd_timeouts (hr_rd_timeouts_w), .stat_lat_mismatch (),
+        .proto_xccela (), .dev_id (), .det_fail (),
+        .hr_ck (hr_ck), .hr_cs_n (hr_cs_n), .hr_rwds (hr_rwds), .hr_dq (hr_dq)
+    );
+
+    // Packed tables, port 0 in the LOW field (see hyperram_ports.sv).
+    localparam [7*21-1:0] HR_PORT_BASES_7 =
+                           {21'd0,               // [6] debug reader (absolute addresses)
+                            FB_WORD_BASE,        // [5] FB read
+                            FB_WORD_BASE,        // [4] FB write
+                            ENSONIQ_WORD_BASE,   // [3] GLU sound-RAM write
+                            SHADOW_WORD_BASE,    // [2] shadow write
+                            SHADOW_WORD_BASE,    // [1] shadow read
+                            ENSONIQ_WORD_BASE};  // [0] DOC wavetable read
+    localparam [7*5-1:0]  HR_PORT_BURSTS_7 = {5'd4, 5'd8, 5'd4, 5'd4, 5'd4, 5'd4, 5'd4};
+
+    hyperram_ports_if #(
+        .NUM_PORTS        (NUM_DDR3_PORTS),
+        .PORT_BASE_ADDR   (HR_PORT_BASES_7),
+        .PORT_BURST_WORDS (HR_PORT_BURSTS_7),
+        .WIDE_WR_PORT     (FB_WRITE_PORT)
+    ) u_hr_ports (
+        .clk (clk_logic_w), .rst_n (hr_rst_n_w),
+        .ports (ddr3_mem_ports),
+        .wide_wr_data_hi (fb_wide_data_hi_w),
+        .hr_ready (hr_ready_w), .hr_init_done (hr_init_done_w),
+        .hr_req (hr_req_w), .hr_we (hr_we_w), .hr_addr (hr_addr_w), .hr_len (hr_len_w),
+        .hr_wdata (hr_wdata_w), .hr_wbe (hr_wbe_w),
+        .hr_wbuf_we (hr_wbuf_we_w), .hr_wbuf_idx (hr_wbuf_idx_w), .hr_wbuf_data (hr_wbuf_data_w), .hr_wbuf_be (hr_wbuf_be_w),
+        .hr_rvalid (hr_rvalid_w), .hr_rdata (hr_rdata_w), .hr_done (hr_done_w),
+        .dbg_req_pending (hr_pending_w), .dbg_state (hr_arb_state_w)
+    );
+    assign init_calib_complete_w = hr_init_done_w;
+
+    // DDR3-era status consumers (overlay, ESP32 debug registers) keep their
+    // names; the values are the HyperRAM equivalents (as on the a2p25).
+    // With the DDR3 IP also built (accelerator), its sequencer keeps the
+    // first three names and the overlay shows the DDR3's state there.
+`ifdef A2MEGA_NO_DDR3
+    wire [7:0]  ddr3_retry_cnt_r = hr_rd_timeouts_w[7:0];   // read timeouts (sticky count)
+    wire        ddr3_rst_n_r = hr_rst_n_w;
+    wire [1:0]  ddr3_seq_state_r = {hr_cal_ok_w, hr_rd_err_w};
+`else
+    // DDR3 IP present without a fabric client yet: command side idle.
+    assign ddr3_cmd_en_w      = 1'b0;
+    assign ddr3_cmd_w         = 3'd0;
+    assign ddr3_addr_w        = 29'd0;
+    assign ddr3_wr_data_en_w  = 1'b0;
+    assign ddr3_wr_data_end_w = 1'b0;
+    assign ddr3_wr_data_w     = 128'd0;
+    assign ddr3_wr_data_mask_w = 16'd0;
+`endif
+    wire [7:0]  ddr3_dbg_arb_state_w = {3'd0, hr_ready_w, hr_arb_state_w};
+    wire [NUM_DDR3_PORTS-1:0] ddr3_dbg_req_pending_w = hr_pending_w;
+    wire [NUM_DDR3_PORTS-1:0] ddr3_dbg_resp_ovfl_w = '0;
+    wire [31:0] ddr3_dbg_test_result_w = 32'd0;
+    wire        ddr3_dbg_test_done_w = hr_init_done_w;
+`endif
 
     // -----------------------------------------------------------------
     // Shared Framebuffer (480p via mem_port_if)
@@ -1649,6 +1871,7 @@ module top #(
         .debug             (),
         .wedge_suspect     (dp_wedge_w),
         .debug_drp_clk     (dp_drp_clk_w),
+        .refclk_out        (dp_refclk_w),
         .debug_errcnt0     (dp_errcnt0_w),
         .debug_errcnt1     (dp_errcnt1_w),
         .debug_sink_caps   (dp_sink_caps_w),

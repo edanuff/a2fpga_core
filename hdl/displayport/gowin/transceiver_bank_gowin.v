@@ -69,6 +69,7 @@ module transceiver_bank_gowin #(
     input             refclk1,
     // Symbols to transmit
     output            tx_symbol_clk,
+    output            refclk_o,          // quad CMU reference clock to the fabric (GTR12 FABRIC_CMU_CK_REF_O)
     input      [79:0] tx_symbols,
     // Lanes
     output      [1:0] gtptx_p,
@@ -377,7 +378,7 @@ module transceiver_bank_gowin #(
         .dp_phy_q0_ln2_pcs_tx_rst_i (pcs_tx_rst),
         .dp_phy_q0_ln2_pll_lock_o   (pll_lock),
         .dp_phy_q0_ln2_ready_o      (rdy_ln2),
-        .dp_phy_q0_ln2_refclk_o     (),
+        .dp_phy_q0_ln2_refclk_o     (refclk_o),
         .dp_phy_q0_ln2_rx_clk_i     (1'b0),
         .dp_phy_q0_ln2_rx_fifo_rden_i (1'b0),
         .dp_phy_q0_ln2_pcs_rx_rst_i (1'b1),
@@ -524,7 +525,7 @@ module transceiver_bank_gowin #(
         .dp_phy_q0_ln2_pcs_tx_rst_i (pcs_tx_rst),
         .dp_phy_q0_ln2_pll_lock_o   (pll_lock),
         .dp_phy_q0_ln2_ready_o      (lane_ready[1]),
-        .dp_phy_q0_ln2_refclk_o     (),
+        .dp_phy_q0_ln2_refclk_o     (refclk_o),
         .dp_phy_q0_ln2_rx_clk_i     (1'b0),
         .dp_phy_q0_ln2_rx_fifo_rden_i (1'b0),
         .dp_phy_q0_ln2_pcs_rx_rst_i (1'b1),
@@ -588,7 +589,7 @@ module transceiver_bank_gowin #(
         .dp_phy_q0_ln1_pcs_tx_rst_i (pcs_tx_rst),
         .dp_phy_q0_ln1_pll_lock_o   (),
         .dp_phy_q0_ln1_ready_o      (lane_ready[1]),
-        .dp_phy_q0_ln1_refclk_o     (),
+        .dp_phy_q0_ln1_refclk_o     (refclk_o),
         // lane 1 RX unused
         .dp_phy_q0_ln1_rx_clk_i     (1'b0),
         .dp_phy_q0_ln1_rx_fifo_rden_i (1'b0),
