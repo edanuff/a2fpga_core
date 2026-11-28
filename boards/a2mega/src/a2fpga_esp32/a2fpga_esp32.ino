@@ -232,6 +232,7 @@ static void cmd_process(String cmd) {
                       fpga_link_ok() ? "UP (A2FP)" : "DOWN (no OSPI device)");
         if (fpga_link_ok()) {
             uint8_t fs = 0, retries = 0, seq = 0, st = 0;
+            fpga_link_lock();   // the disk/socket/telnet tasks share the OSPI device
             if (a2spi_reg_read_status(0x07, &fs, &st) == ESP_OK) {
                 a2spi_reg_read_status(0x23, &retries, &st);
                 a2spi_reg_read_status(0x24, &seq, &st);
@@ -239,6 +240,18 @@ static void cmd_process(String cmd) {
                               (fs & 0x02) ? "CALIBRATED" : "NOT CALIBRATED",
                               retries, seq);
             }
+            // Slot power / machine state (window reg 0x2F; a2mega 1.0a5
+            // BUS_PWR_ACTIVE — on 1.0a3 the power bits read 1 by pull-up)
+            uint8_t pw = 0;
+            if (a2spi_reg_read_status(A2REG_DBG_POWER, &pw, &st) == ESP_OK && (pw & A2PWR_PRESENT)) {
+                Serial.printf("SLOT POWER: %s (raw %d)  A2 CLOCK: %s  A2 /RESET: %s\n",
+                              (pw & A2PWR_BUS_PWR) ? "ON" : "OFF", !!(pw & A2PWR_BUS_PWR_RAW),
+                              (pw & A2PWR_A2_ALIVE) ? "RUNNING" : "STOPPED",
+                              (pw & A2PWR_A2_RESET_N) ? "RELEASED" : "ASSERTED");
+            } else {
+                Serial.println("SLOT POWER: (no 0x2F register in this gateware)");
+            }
+            fpga_link_unlock();
         }
 
     } else if (cmd == "spiinit") {
@@ -1449,6 +1462,36 @@ void loop() {
         }
     }
 #endif
+
+    // Slot power watch (a2mega 1.0a5 BUS_PWR_ACTIVE via window reg 0x2F):
+    // log every change of the machine-powered / clock-running view, so the
+    // telnet tee shows "A2: SLOT POWER ON/OFF" as the machine is switched.
+    if (subsystems_up) {
+        static uint32_t last_pw = 0;
+        static uint8_t  pw_prev = 0xFF;
+        if (millis() - last_pw >= 250) {
+            last_pw = millis();
+            uint8_t pw = 0, st = 0;
+            esp_err_t rr = ESP_FAIL;
+            if (fpga_link_ok()) {
+                // Hold the link mutex: a bare a2spi_* call from loop() races the
+                // disk/socket tasks on the same SPI device (spi_master assert,
+                // ESP32 boot loop — seen 2026-11-27 on the first upload).
+                fpga_link_lock();
+                rr = a2spi_reg_read_status(A2REG_DBG_POWER, &pw, &st);
+                fpga_link_unlock();
+            }
+            if (rr == ESP_OK && (pw & A2PWR_PRESENT)) {
+                uint8_t cur = pw & (A2PWR_BUS_PWR | A2PWR_A2_ALIVE);
+                if (cur != pw_prev) {
+                    osd_log("A2: SLOT POWER %s, CLOCK %s",
+                            (pw & A2PWR_BUS_PWR) ? "ON" : "OFF",
+                            (pw & A2PWR_A2_ALIVE) ? "RUNNING" : "STOPPED");
+                    pw_prev = cur;
+                }
+            }
+        }
+    }
 
     // Late bring-up: keep probing until the FPGA answers on the OSPI link
     // (it may still be configuring at ESP32 boot).

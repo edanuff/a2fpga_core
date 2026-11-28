@@ -70,6 +70,11 @@ module top #(
     input  a2_rw_n,
     input  a2_inh_n,
     input  a2_reset_n,
+    // 1.0a5: BUS_PWR_ACTIVE (ball V19) — U8 TLV803 on the slot's 5 V rail,
+    // high while the Apple II is powered; also the gate of Q2, which passes
+    // a2_bus_oe to the transceivers only then. On 1.0a3 the ball has no net
+    // and its .cst pulls it up, so the core behaves as before (always "on").
+    input  bus_pwr_active,
     input  a2_rdy_n,
     output a2_irq_n,
     input  a2_dma_n,
@@ -269,6 +274,27 @@ module top #(
     a2bus_control_if a2bus_control_if();
 
     wire sleep_w;
+
+    // BUS_PWR_ACTIVE: two-flop synchroniser into clk_logic, then a level
+    // filter (~1.2 ms at 54 MHz, 2^16 clocks of one level) so a supervisor
+    // edge or a power-rail bounce cannot flicker the "machine powered" view.
+    // bus_pwr_w = the filtered level the core acts on; bus_pwr_raw_w = the
+    // synchronised pin, for telemetry.
+    reg  [1:0]  bus_pwr_sync_r = 2'b00;
+    reg  [15:0] bus_pwr_cnt_r  = 16'd0;
+    reg         bus_pwr_r      = 1'b0;
+    wire        bus_pwr_raw_w  = bus_pwr_sync_r[1];
+    wire        bus_pwr_w      = bus_pwr_r;
+    always @(posedge clk_logic_w) begin
+        bus_pwr_sync_r <= {bus_pwr_sync_r[0], bus_pwr_active};
+        if (bus_pwr_raw_w == bus_pwr_r)
+            bus_pwr_cnt_r <= 16'd0;
+        else if (&bus_pwr_cnt_r) begin
+            bus_pwr_r     <= bus_pwr_raw_w;
+            bus_pwr_cnt_r <= 16'd0;
+        end else
+            bus_pwr_cnt_r <= bus_pwr_cnt_r + 16'd1;
+    end
 
     wire irq_n_w;
     assign a2_irq_n = IRQ_OUT_ENABLE && !irq_n_w ? 1'b0 : 1'bz;
@@ -2063,7 +2089,12 @@ module top #(
 
         .ddr3_ready_i(init_calib_complete_w),
         .a2_reset_n_i(a2_reset_n),
-        .a2_alive_i(~sleep_w),
+        // "machine powered and clocking": the PHI1 activity detector AND the
+        // 1.0a5 power rail. With the transceivers disabled by Q2 the PHI1
+        // input floats, so activity alone is not proof of a live machine.
+        .a2_alive_i(~sleep_w & bus_pwr_w),
+        .bus_pwr_i(bus_pwr_w),
+        .bus_pwr_raw_i(bus_pwr_raw_w),
         .gs_res_n_i(gs_res_n),
         .storage_settled_o(storage_settled_w),
 

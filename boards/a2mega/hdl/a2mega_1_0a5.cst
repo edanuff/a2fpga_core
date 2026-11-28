@@ -93,10 +93,11 @@ IO_PORT "led[3]" IO_TYPE=LVCMOS33 PULL_MODE=NONE;
 
 // BUS_PWR_ACTIVE (new on 1.0a5, J1.4): TLV803 + divider on BUS_5V, high
 // while the Apple II is powered. Also the gate of Q2, which passes
-// FPGA_BUS_~OE to the transceivers only while the Apple is on. No port in
-// top.sv yet.
-//IO_LOC  "bus_pwr_active" V19;
-//IO_PORT "bus_pwr_active" IO_TYPE=LVCMOS33 PULL_MODE=DOWN;
+// FPGA_BUS_~OE to the transceivers only while the Apple is on. Read by
+// top.sv (bus_pwr_active): gates the "machine alive" view the ESP32 and the
+// socket auto-arm use; telemetry in window reg 0x2F.
+IO_LOC  "bus_pwr_active" V19;
+IO_PORT "bus_pwr_active" IO_TYPE=LVCMOS33 PULL_MODE=NONE;   // NO pull: V19 sits on the 22K/33K divider at the TLV803 output (~3.0 V when the rail is good); a weak pull-down loads it below VIH and starves Q2 (2026-11-27 bench: reg 0x2F read 0 with the IIgs on, black screen)
 
 // PSRAM U10 (new on 1.0a5): APS6408L-3OBMx Xccela as shipped, HyperRAM
 // footprint. Bring-up bitstream: a2mega_psram_test.gprj

@@ -67,7 +67,9 @@ module esp32_ospi_connector #(
     // System status inputs (clk domain)
     input  wire        ddr3_ready_i,
     input  wire        a2_reset_n_i,
-    input  wire        a2_alive_i,         // slot PHI1 running (apple_bus sleep_o inverted): the machine is powered
+    input  wire        a2_alive_i,         // slot PHI1 running AND (1.0a5) the slot rail present: the machine is powered
+    input  wire        bus_pwr_i,          // 1.0a5 BUS_PWR_ACTIVE, filtered level (1.0a3: constant 1)
+    input  wire        bus_pwr_raw_i,      // the same pin, synchronised only (telemetry)
     input  wire        gs_res_n_i,         // GS CPU-socket /RES pad, raw (synchronised here; bring-up event log only)
     output wire        storage_settled_o,  // MCU finished its mount pass (0x2E release write), or no MCU came: HDD answers NO_DEVICE instead of NOT_READY
 
@@ -210,6 +212,11 @@ module esp32_ospi_connector #(
     localparam REG_HDD1_LBA_H   = 7'h2C;
     localparam REG_HDD1_ACK     = 7'h2D;
     localparam REG_A2_RST_RELEASE = 7'h2E;
+    // Slot power / machine-state telemetry (2026-11-27, 1.0a5 BUS_PWR_ACTIVE):
+    //   [0] bus_pwr (filtered, what the core acts on)  [1] bus_pwr raw (sync only)
+    //   [2] A2 alive (PHI1 running AND power)           [3] A2 /RESET line (1 = running)
+    //   [7] 1 = this register exists
+    localparam REG_DBG_POWER      = 7'h2F;
 
     // Slot configuration (0x30-0x3F)
     localparam REG_SLOT_SELECT  = 7'h30;
@@ -912,6 +919,7 @@ module esp32_ospi_connector #(
             REG_HDD1_LBA_L:   reg_rdata = hdd_volumes[1].lba[7:0];
             REG_HDD1_LBA_H:   reg_rdata = hdd_volumes[1].lba[15:8];
 
+            REG_DBG_POWER:      reg_rdata = {1'b1, 3'b000, a2_reset_n_i, a2_alive_f_r, bus_pwr_raw_i, bus_pwr_i};
             REG_A2_RST_RELEASE: reg_rdata = {1'b0, a2_rst_arm_early_r, a2_por_done_r, a2bus_control_if.reset_hold, a2_rst_autoarm_r, a2_rst_probe_r, a2_rst_assert_r, a2_rst_release_r};
 
             // Slot configuration

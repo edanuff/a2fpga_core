@@ -210,3 +210,16 @@ constraints on this device/toolchain; close timing in RTL instead
 video_stream_packer.v`). `tools/build.sh` now enforces
 `BUILD_TIMEOUT` (default 30 min) so a thrashing PnR fails loudly instead
 of eating a workday.
+
+## a2mega 1.0a5: BUS_PWR_ACTIVE (V19) takes no pull (2026-11-27)
+
+The slot-power supervisor is a TLV803E (open-drain, active-low) whose output
+node is a 22 K / 33 K divider off BUS_5V, so "machine on" is a 3.0 V level
+with a 13 kΩ source, and the same node is Q2's gate (the transceiver enable
+interlock) and the FPGA input V19. A `PULL_MODE=DOWN` on V19 loaded it below
+VIH: the register read 0 with the IIgs on, and Q2 starved, so the whole slot
+bus went offline (black screen) with a core that had just run Total Replay
+without the port. Constrain V19 `PULL_MODE=NONE`; never put a weak pull on an
+FPGA input that shares a resistor-divided node with other logic. Verified the
+same evening with `PULL_MODE=NONE`: window reg 0x2F reads 0x8F with the IIgs on
+and 0x88 with it off. See `boards/a2mega/docs/BRINGUP_1_0A5_PLAN.md` §6.1.
