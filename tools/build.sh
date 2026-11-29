@@ -19,6 +19,9 @@
 #             (region constraints have produced 9-HOUR runs) and gets
 #             killed with a loud failure instead of eating the day.
 #   DRY_RUN=1 print what would run without invoking gw_sh
+#   BUILD_DATETIME  14-digit YYYYMMDDhhmmss stamp for hdl/datetime.svh (read by
+#             the board's prebuild.tcl). The stamp reseeds placement, so setting
+#             it reproduces a recorded roll; tools/roll_farm.sh sets one per roll.
 #   RESOURCE_BASELINE  baseline for the per-module resource diff: a git ref,
 #             a snapshot file, or "none" (default HEAD = the committed snapshot)
 #   RESOURCE_FAIL  bsram|lut|reg — fail the build (exit 5) if that resource grew
@@ -93,6 +96,29 @@ BUILD_TIMEOUT="${BUILD_TIMEOUT:-$default_timeout}"
 # Run gw_sh under a wall-time cap (macOS has no coreutils `timeout`).
 CAFF=""
 [[ "$(uname)" == "Darwin" ]] && command -v caffeinate >/dev/null && CAFF="caffeinate -i"
+bdir_real="$(cd "$bdir" && pwd -P)"
+
+# Kill a process and all its descendants (pgrep -P walk; bash 3.2 compatible).
+kill_tree() {
+    local p
+    for p in $(pgrep -P "$1" 2>/dev/null); do kill_tree "$p"; done
+    kill "$1" 2>/dev/null
+}
+# gw_sh detaches from the subshell pipeline. Kill only the gw_sh whose working
+# directory is THIS project — never every gw_sh on the machine, because
+# tools/roll_farm.sh runs several builds side by side.
+kill_gw_sh_in() {
+    local dir="$1" pid cwd
+    for pid in $(pgrep -x gw_sh 2>/dev/null); do
+        if [[ -d "/proc/$pid" ]]; then
+            cwd="$(readlink "/proc/$pid/cwd" 2>/dev/null)"
+        else
+            cwd="$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)"
+        fi
+        [[ "$cwd" == "$dir" ]] && kill "$pid" 2>/dev/null
+    done
+}
+
 ( cd "$bdir" && printf 'open_project %s\n%s\nexit\n' "$gprj" "$run" | $CAFF "$GW_SH" ) | tee "$buildlog" &
 build_pid=$!
 (
@@ -102,10 +128,8 @@ build_pid=$!
     done
     if kill -0 "$build_pid" 2>/dev/null; then
         echo "!! BUILD_TIMEOUT: exceeded ${BUILD_TIMEOUT}s wall time — killing gw_sh (placer thrash?)" | tee -a "$buildlog"
-        pkill -P "$build_pid" 2>/dev/null
-        kill "$build_pid" 2>/dev/null
-        # gw_sh detaches from the subshell pipeline; make sure it dies too
-        pkill -x gw_sh 2>/dev/null
+        kill_tree "$build_pid"
+        kill_gw_sh_in "$bdir_real"
     fi
 ) &
 watchdog_pid=$!

@@ -66,6 +66,39 @@ build is not clean.
 Claude Code users get the same workflows as the `/build` and `/flash` skills
 (`.claude/skills/`). The manual `gw_sh` invocation is documented below for reference.
 
+### Parallel rolls: `tools/roll_farm.sh`
+
+Gowin's placer and router are **single-threaded** — in every PnR report the CPU
+time is at or below the elapsed time (138B full core: 19 min CPU / 22 min wall,
+1.6 GB peak) — so no machine makes one roll much faster. What is parallel is the
+roll *count*: the no-skating rule wants three rolls of a final source, and a
+placement campaign sweeps options and probe projects. `roll_farm.sh` runs those
+side by side:
+
+```bash
+tools/roll_farm.sh a2mega -g a2mega_138B.gprj -n 3        # 3 rolls, 3 at once
+tools/roll_farm.sh a2mega -g a2mega_138B.gprj -n 8 -j 6   # 8 rolls, 6 concurrent
+tools/roll_farm.sh a2mega -g a2mega_138B.gprj -s 20261128173258   # reproduce a seed
+tools/roll_timing.py --summary results/roll_*/impl/pnr/*_tr_content.html  # re-tabulate
+```
+
+Each roll gets its own copy of the board directory under the farm dir (gw_sh writes
+`impl/` inside the project), shares the repo's `hdl/` by symlink, and runs the same
+`build.sh` with its own `BUILD_DATETIME` seed (the stamp in `datetime.svh` is what
+reseeds placement; `prebuild.tcl` honours the variable). The harvest leaves
+`results/roll_N/` (bitstream, `.rpt.txt`, timing report, `build.log`, `meta.txt` with
+seed / exit code / wall time / sha256 / source commit) and `summary.txt`: one row per
+roll with the worst setup/hold slack per clock and a **MIN** row across rolls — the
+durability margin the no-skating rule asks for. Default parallelism is physical
+cores minus two; a 138B roll needs one core and ~1.6 GB. The repo's own
+`boards/<board>/impl/` is never written: copy the roll you adopt as the build of
+record there by hand (the `.fs` and `_resources.json` are tracked).
+
+`build.sh`'s thrash watchdog kills only the gw_sh whose working directory is its own
+project (by cwd, not by name), so a timed-out roll does not take its neighbours down.
+The same script runs unchanged on a self-hosted runner or a rented box; the
+constraint there is Gowin's node-locked licence, not cores (see docs/ci.md).
+
 ## Command Line Synthesis with gw_sh
 
 The Gowin EDA includes a Tcl-based command line tool called `gw_sh` that can be used to run synthesis and place & route without opening the GUI.
