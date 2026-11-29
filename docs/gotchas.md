@@ -76,7 +76,9 @@ working in these areas. **When you discover a new one, add it here** — that's 
   structurally (register the compare, pre-compute the flag one cycle early, split the mux,
   replicate the fanout), never by re-rolling or by loosening the SDC. The deterministic
   `a2mega_dp_test` project is the gate for every DP-core change; the full core is rolled
-  three times on the final source. Method and case history: `boards/a2mega/docs/timing_round2.md`.
+  three times on the final source (`tools/roll_farm.sh` runs the rolls in parallel and
+  prints the per-clock minimum margin across them; PnR is single-threaded, so rolls side by
+  side are the only build-time lever). Method and case history: `boards/a2mega/docs/timing_round2.md`.
 - **a2mega SDCs carry a 0.5 ns setup margin** (`set_clock_uncertainty 0.5 -setup` on clk100,
   clk_sym, clk_pix and clk_logic, in all five a2mega SDCs since 2026-09-05). "0 setup
   violations" therefore means every path has at least 0.5 ns of *real* margin, and the
