@@ -202,8 +202,19 @@ E0/E1 copy built, 126 banks). BenchmarkV2, ten runs averaged, same base pass:
 | integer | 74.6 | 74.5 | 74.6 | - |
 | total ticks | 370.8 | 378.1 | **369.4** | |
 | program average | 50.75 MHz | 49.01 MHz | **49.99 MHz** | |
+| BSRAM used, of 340 | 192 (accelerator alone, no video / PSRAM / DP) | 120 | 184 | +64 for the ROM blocks |
+| far memory in block RAM | ROM + banks 00/01 (128 blocks) | none | ROM (64 blocks) | |
 
 The ROM blocks recovered about 60 % of the two SANE tests' loss (float 45.42 MHz, Gamm 43.20);
 the rest (1.1 and 5.4 ticks) is the bank 00/01 traffic still on the DDR3. Total ticks are now
 below the accelerator-only card's own figure (369.4 vs 370.8) and 21.6 below the GS Turbo's
 published 391.
+
+The variants are compile-time: each project's defines file sets `A2MEGA_GS_ACCEL` and, for this
+one, `A2MEGA_GS_ACCEL_ROM_BRAM`; top.sv turns that into the `ROM_BRAM` parameter on gs_accel
+(FAR_DDR is fixed at 1 in the full core). The spine core without the accelerator is 89 blocks;
+the accelerator's near memory and queues add 31; each far memory kept in block RAM adds 64. So
+the ladder of full-core variants is 120 (both far memories on the DDR3, 220 blocks free) → 184
+(ROM in block RAM, 156 free) → 248 (ROM and banks 00/01, 92 free), buying back the SANE tests'
+ticks in roughly 60/40 proportion. A banks-00/01-only variant would need a third parameter; the
+broker's `far_x` is the one place that decides which far reads leave the queue.
