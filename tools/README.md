@@ -77,7 +77,8 @@ side by side:
 
 ```bash
 tools/roll_farm.sh a2mega -g a2mega_138B.gprj -n 3        # 3 rolls, 3 at once
-tools/roll_farm.sh a2mega -g a2mega_138B.gprj -n 8 -j 6   # 8 rolls, 6 concurrent
+tools/roll_farm.sh a2mega -g a2mega_138B.gprj -n 6 -c 2400   # 6 rolls, 3 at once,
+                                                   # each capped at 40 min of gw_sh CPU
 tools/roll_farm.sh a2mega -g a2mega_138B.gprj -s 20261128173258   # reproduce a seed
 tools/roll_timing.py --summary results/roll_*/impl/pnr/*_tr_content.html  # re-tabulate
 ```
@@ -89,10 +90,26 @@ reseeds placement; `prebuild.tcl` honours the variable). The harvest leaves
 `results/roll_N/` (bitstream, `.rpt.txt`, timing report, `build.log`, `meta.txt` with
 seed / exit code / wall time / sha256 / source commit) and `summary.txt`: one row per
 roll with the worst setup/hold slack per clock and a **MIN** row across rolls — the
-durability margin the no-skating rule asks for. Default parallelism is physical
-cores minus two; a 138B roll needs one core and ~1.6 GB. The repo's own
+durability margin the no-skating rule asks for. The repo's own
 `boards/<board>/impl/` is never written: copy the roll you adopt as the build of
 record there by hand (the `.fs` and `_resources.json` are tracked).
+
+**How many at once.** Three is the default (`-j 3`), and cores are not the reason.
+Measured 2026-11-28 on the M1 Ultra (20 cores, 64 GB) with 138B full-core rolls
+(`a2mega_138B_1_0a5_psram_accel.gprj`, 25 min wall / 21 min CPU alone): nine at once
+put each router at about a third of a core's progress (the one that finished: 11m43
+CPU against 39m40 wall; load average 11–12, RAM 18 GB of 64), and eight of nine were
+killed by a 3300 s wall cap in routing phase 1. The single-threaded routers contend
+for memory bandwidth and cache, not CPUs. Three at once stayed near the solo time.
+Raise `-j` only after measuring the machine, and read `pnr_cpu_seconds` next to
+`wall_seconds` in `meta.txt` before calling a slow roll a thrashing placer.
+
+**Wall cap vs CPU cap.** `-t` is `BUILD_TIMEOUT`, a wall-clock cap: under contention
+it kills seeds that would finish alone. `-c` is `BUILD_CPU_TIMEOUT`, a cap on gw_sh's
+own CPU seconds (the watchdog reads `ps -o cputime` of the gw_sh whose cwd is the
+roll's project), which is the fair measure when rolls share the machine. With `-c`
+and no `-t` the wall cap is widened to SECS × max(3, `-j`) so only the CPU cap
+decides. Both are also plain `build.sh` environment variables.
 
 `build.sh`'s thrash watchdog kills only the gw_sh whose working directory is its own
 project (by cwd, not by name), so a timed-out roll does not take its neighbours down.

@@ -18,6 +18,13 @@
 #             build is ~15 min; a placer that runs past 30 min is thrashing
 #             (region constraints have produced 9-HOUR runs) and gets
 #             killed with a loud failure instead of eating the day.
+#   BUILD_CPU_TIMEOUT  cap on gw_sh's own CPU seconds (default: none). PnR is
+#             single-threaded, so CPU time is the fair measure of a roll when
+#             several builds share the machine (tools/roll_farm.sh): under
+#             contention a roll's wall time stretches to 2-3x its CPU time and a
+#             wall cap kills seeds that would finish alone. Set this instead of
+#             (or alongside) BUILD_TIMEOUT for contended runs; the wall cap still
+#             applies, so raise it to match (the farm's -c does both).
 #   DRY_RUN=1 print what would run without invoking gw_sh
 #   BUILD_DATETIME  14-digit YYYYMMDDhhmmss stamp for hdl/datetime.svh (read by
 #             the board's prebuild.tcl). The stamp reseeds placement, so setting
@@ -104,10 +111,10 @@ kill_tree() {
     for p in $(pgrep -P "$1" 2>/dev/null); do kill_tree "$p"; done
     kill "$1" 2>/dev/null
 }
-# gw_sh detaches from the subshell pipeline. Kill only the gw_sh whose working
-# directory is THIS project — never every gw_sh on the machine, because
+# gw_sh detaches from the subshell pipeline. Find (and kill) only the gw_sh whose
+# working directory is THIS project — never every gw_sh on the machine, because
 # tools/roll_farm.sh runs several builds side by side.
-kill_gw_sh_in() {
+gw_sh_pids_in() {
     local dir="$1" pid cwd
     for pid in $(pgrep -x gw_sh 2>/dev/null); do
         if [[ -d "/proc/$pid" ]]; then
@@ -115,19 +122,50 @@ kill_gw_sh_in() {
         else
             cwd="$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)"
         fi
-        [[ "$cwd" == "$dir" ]] && kill "$pid" 2>/dev/null
+        [[ "$cwd" == "$dir" ]] && echo "$pid"
     done
+}
+kill_gw_sh_in() {
+    local pid
+    for pid in $(gw_sh_pids_in "$1"); do kill "$pid" 2>/dev/null; done
+}
+# Accumulated CPU seconds of the project's gw_sh process(es). `ps -o cputime`
+# prints [[DD-]HH:]MM:SS[.ff] on both macOS and Linux.
+gw_sh_cpu_in() {
+    local pid t days=0 secs=0 total=0
+    for pid in $(gw_sh_pids_in "$1"); do
+        t="$(ps -o cputime= -p "$pid" 2>/dev/null | tr -d ' ')"; t="${t%%.*}"
+        [[ -n "$t" ]] || continue
+        if [[ "$t" == *-* ]]; then days="${t%%-*}"; t="${t#*-}"; else days=0; fi
+        secs=0
+        while [[ -n "$t" ]]; do
+            secs=$(( secs * 60 + 10#${t%%:*} ))
+            [[ "$t" == *:* ]] && t="${t#*:}" || t=""
+        done
+        total=$(( total + days * 86400 + secs ))
+    done
+    echo "$total"
 }
 
 ( cd "$bdir" && printf 'open_project %s\n%s\nexit\n' "$gprj" "$run" | $CAFF "$GW_SH" ) | tee "$buildlog" &
 build_pid=$!
 (
-    slept=0
-    while kill -0 "$build_pid" 2>/dev/null && [[ $slept -lt $BUILD_TIMEOUT ]]; do
+    slept=0; cpu=0; why=""
+    while kill -0 "$build_pid" 2>/dev/null; do
+        if [[ $slept -ge $BUILD_TIMEOUT ]]; then
+            cpu="$(gw_sh_cpu_in "$bdir_real")"
+            why="BUILD_TIMEOUT: exceeded ${BUILD_TIMEOUT}s wall time (gw_sh CPU ${cpu}s) — killing gw_sh (placer thrash?)"; break
+        fi
+        if [[ -n "${BUILD_CPU_TIMEOUT:-}" ]]; then
+            cpu="$(gw_sh_cpu_in "$bdir_real")"
+            if [[ $cpu -ge $BUILD_CPU_TIMEOUT ]]; then
+                why="BUILD_CPU_TIMEOUT: gw_sh used ${cpu}s CPU (cap ${BUILD_CPU_TIMEOUT}s, ${slept}s wall) — killing gw_sh (placer thrash?)"; break
+            fi
+        fi
         sleep 10; slept=$((slept+10))
     done
-    if kill -0 "$build_pid" 2>/dev/null; then
-        echo "!! BUILD_TIMEOUT: exceeded ${BUILD_TIMEOUT}s wall time — killing gw_sh (placer thrash?)" | tee -a "$buildlog"
+    if [[ -n "$why" ]] && kill -0 "$build_pid" 2>/dev/null; then
+        echo "!! $why" | tee -a "$buildlog"
         kill_tree "$build_pid"
         kill_gw_sh_in "$bdir_real"
     fi
@@ -136,9 +174,16 @@ watchdog_pid=$!
 wait "$build_pid" 2>/dev/null
 kill "$watchdog_pid" 2>/dev/null; wait "$watchdog_pid" 2>/dev/null
 
-if grep -q 'BUILD_TIMEOUT' "$buildlog"; then
+if grep -qE '^!! BUILD_(CPU_)?TIMEOUT' "$buildlog"; then
     echo
-    echo "!! Build KILLED after exceeding BUILD_TIMEOUT=${BUILD_TIMEOUT}s."
+    if grep -q '^!! BUILD_CPU_TIMEOUT' "$buildlog"; then
+        echo "!! Build KILLED after exceeding BUILD_CPU_TIMEOUT=${BUILD_CPU_TIMEOUT}s of gw_sh CPU time."
+    else
+        echo "!! Build KILLED after exceeding BUILD_TIMEOUT=${BUILD_TIMEOUT}s wall time."
+        echo "   (If other builds shared the machine, compare the gw_sh CPU time above:"
+        echo "    a roll starved by neighbours is not a thrashing placer — rerun it with"
+        echo "    BUILD_CPU_TIMEOUT, or fewer rolls at once.)"
+    fi
     echo "   A healthy full build is ~15 min. Do not just raise the timeout:"
     echo "   look for what made PnR pathological (e.g. GROUP/GRP_LOC region"
     echo "   constraints — see the note in boards/a2mega/hdl/a2mega.cst)."
