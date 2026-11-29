@@ -356,3 +356,58 @@ back-feed rework, review items 4c/13).
 | 2026-11-27 evening | 138K SOM, board #1, **full core** `a2mega_138B_1_0a5` | **Fangor DIRECT (VDO 00000405, pin C, monitor sources VBUS) — PICTURE.** Ed's datapoint: the Fangor shows nothing when the card attaches first; after a **Mac** has driven it once, re-attaching the card gives a picture (the full core, 1.0a3 ladder settings, no EDID give-up). Telnet: PD `DP-ACTIVE SNK/DFP`, CC2, HPD/MUX up; core DP regs `0x3E = 03`, `0x3F = 24`, caps regs 0 ("no DPCD read this session" = the core does not expose them). So the monitor's AUX behaviour is **state-dependent**: cold / after its own power cycle it answers late and with marginal levels (this afternoon's 9-of-9: header 0x4x, EDID write past the 400 µs window), after a Mac's session it answers cleanly enough for our closed-loop ladder. The Mac leaves the sink in some state our D0 write does not (power/link/EQ configuration that persists until the monitor sleeps or power-cycles). **Ed: the a2p25 behaves the same way** — it would not bring up a cold Fangor either; after the MacBook Pro had driven it, the a2p25 lit it, then the 1.0a5 a2mega did. Two boards, two AUX front ends, one monitor state: this is the sink, not the 1.0a5 AUX network. It probably also explains part of the 1.0a3 census's "blind" class, which was never tested after a Mac session. Next: compare what the Mac sends at attach (an AUX capture, or the sink's DPCD after a Mac session via the bench build's `O:`/`X:` fields) with our ladder's attach sequence; the bench image can then try the missing write(s) |
 | 2026-11-27 night | 138K SOM, board #1, full core; **ESP32 fw build 21:37 (CC Ra/Rd fix, commit 8e6a9d80)** | **Anker hub, BOTH plug orientations → picture. Fangor DIRECT, BOTH plug orientations → picture** (Ed, from cold, no Mac session) | — | — | — | — | — | — | — | **The Fangor's 'offset-marginal / state-dependent' story is RETIRED.** Every failing Fangor and hub attempt today was the FUSB302 toggle settling on the cable's Ra pin (§6.1, firmware), which depended on plug orientation — the 'after a Mac session it works' pattern was the plug going back in the other way round. One firmware bug, two sinks, two boards (the a2p25 runs the same usbc_port.c and showed the same symptom; port the fix). Remaining Fangor facts that still stand: I2C EDID NACK (EDID_NACK_GIVEUP) and the late reply drain |
 | 2026-11-27 | 138K SOM, board #1 | **`a2mega_138B_1_0a5` full core** (sha `7a3f9551…`), flashed the PLAIN way onto the chip holding the colorbars image: JEDEC EF4017, RDSR 00, write + read-back verify first attempt (the 138K flashing rule confirmed) | USB power only, Apple II off, Mac on the port | — | — | — | — | — | — | — | Boots: DONE high, **OSPI link UP (A2FP), DDR3 CALIBRATED retries=0**, slot table read (SLOTS 0 0 3 5 2 4 6 1), GS-socket module waiting for the machine clock, Apple /RES released (no media). Then **in the IIgs (the TWGS machine, slot card only, no socket cable) through the Anker hub: boots to the IIgs screen, ProDOS from the USB stick, Total Replay running.** Telnet: DISK1/DISK2.DSK and HDD1.HDV mounted RW from the stick, `SLOTS 0 0 3 5 2 4 6 1`, `A2: RESET RELEASED`, Disk II track reads, `C029 WRITES 23` (GS auto-detect), `VIDDBG MODE E3 FB 34 OVFL 00`, PD `DP-ACTIVE SRC/DFP` (card sources VBUS to the hub), MUX/HPD up. Side notes: `GS SOCKET: SLOT RESET HIGH + DELAY - ARMED` — the socket module auto-arms with no cable attached (harmless here; the reason the socket machine comes second and in listen mode); the hub's RTL8153 Ethernet fails `NO HOST CHANNELS` (the ESP32-S3's 8-channel budget, known). **The 1.0a5 slot side — level-shifter rework, interlock, relocated LEDs — passes with the full core** |
+
+## 7. Typing on the IIgs from the console (`gs type`, 2026-11-29)
+
+Bench work on the accelerator (fills of bank E1, machine-language snippets
+entered as hex, `CALL -151`) needed many Monitor lines typed on the IIgs
+keyboard while everything else was driven over telnet. On the accelerator
+cores built from this day on, the console types them:
+
+```
+:                         (line mode)
+gs type CALL -151\r
+gs type 300:A9 00 8D 00 C0 60\r
+gs type -p 200 E1/2000<E1/2000.3FFFM\r
+gs kbd                    (queue status; `gs kbd flush` empties it)
+```
+
+How it works: the ESP32 pushes key bytes into a 16-deep queue in the gateware
+(`hdl/twgs/gs_kbd_inject.sv`, OSPI window indices 56 push / 57 status+flush,
+the connector's clock). The queue offers one key at a time to the accelerator
+(`gs_accel.sv`, its own clock: level + acknowledge toggle). While a key is
+offered, a read of `$C000` in a bank where I/O is live (00/01 with I/O
+shadowed, E0/E1) hands the core that key with bit 7 set instead of the
+socket's byte, and an access of `$C010` (read or write, the strobe clear)
+takes it, after which the next key is offered. The socket cycle itself still
+runs on every one of those accesses, so the machine's own strobe logic, the
+ADB micro and the slot bus see them as before; only the byte the core takes
+changes (one mux at the broker's second pad-sample flop, selected by a
+register decoded from the registered address a clock after the issue - the
+speed rules' pattern, nothing on the request path). With nothing queued every
+byte is the socket's, so the real keyboard works as before, and a key the
+machine itself has is read and taken as ever. I/O is a socket cycle in every
+mode, so it works paced and fast alike; without the accelerator running the
+CPU the keys just wait in the queue (`gs type` then times out with the count
+and says so). Only `$C010` takes a key, not `$C011-$C01F` (the IIe clears the
+real strobe on those too, but the video firmware reads them between
+keystrokes, which would eat the next queued key).
+
+Bench: `boards/a2mega/hdl/twgs/sim/kbd/run_gs_kbd_sim.sh` - gs_accel with the
+queue against the S2-S6 socket model, native / paced / fast: twelve queued
+keys read in order and taken one each, pass-through of the socket's `$C000`
+and `$C010` bytes with the queue empty, the machine's own key, a key arriving
+while the program polls; every access counted on the socket, verify 0 in
+paced mode.
+
+Build of record: `a2mega_138B_1_0a5_psram_accel_rb` stamp 20261129103343, sha256
+`b50b56e0…`, Place 2 / Route 1, 0 setup / 0 hold, every clock above its
+constraint (clk_gs 106.28 vs 105.00 MHz, clk_logic 54.39 vs 54.00, clk_pix
+152.08 vs 148.50, clk_sym 135.18 vs 135.01: thin, as the rb rolls before it;
+not the +0.5 ns durability bar). The queue costs 110 LUT / 136 REG on
+`clk_logic`; `u_acc` +6 LUT / +14 REG, BSRAM 184/340 unchanged. Firmware
+BOARD_REV=105: 1,357,055 B (69 % of the slot), 0 warnings. Owed: the bench
+try on board #2 (flash the core, `make BOARD_REV=105 upload` or OTA the
+firmware, `gs type CALL -151\r` with the accelerator in fast mode, and watch
+the Monitor prompt take it).
+

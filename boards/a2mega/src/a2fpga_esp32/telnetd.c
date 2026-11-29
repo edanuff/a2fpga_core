@@ -328,12 +328,38 @@ static void tn_exec_line(int fd, char *line)
 {
     char *tok[6];
     int nt = 0;
+    /* `gs type [-p <ms>] <text>`: the text is the rest of the line, spaces and all,
+     * so it is taken before the tokenizer cuts the line up */
+    if (!strncmp(line, "gs type", 7) && (line[7] == ' ' || line[7] == '\0')) {
+        const char *t = line + 7;
+        unsigned pause = 0, left = 0;
+        while (*t == ' ') t++;
+        if (!strncmp(t, "-p ", 3)) {
+            char *end;
+            pause = (unsigned)strtoul(t + 3, &end, 0);
+            t = end;
+            while (*t == ' ') t++;
+        }
+        if (!*t) {
+            tn_puts(fd, "usage: gs type [-p <ms>] <text>  - type <text> on the IIgs (accelerator running the CPU)\r\n"
+                        "  \\r Return  \\e Esc  \\t Tab  \\b left  \\f right  \\cX Ctrl-X  \\xHH byte  \\\\ backslash\r\n"
+                        "  -p <ms>: pause after each Return once the line has been taken\r\n");
+            return;
+        }
+        if (!fpga_link_ok()) { tn_puts(fd, "fpga link not up\r\n"); return; }
+        int n = gs_kbd_type(t, pause, &left);
+        if (n < 0)
+            tn_printf(fd, "gs type: timed out with %u key(s) still queued - is the accelerator running the CPU, and is the program reading the keyboard?\r\n", left);
+        else
+            tn_printf(fd, "gs type: %d key(s) typed, %u left in the queue\r\n", n, left);
+        return;
+    }
     for (char *p = strtok(line, " \t"); p && nt < 6; p = strtok(NULL, " \t"))
         tok[nt++] = p;
     if (nt == 0)
         return;
     if (!strcmp(tok[0], "help") || !strcmp(tok[0], "?")) {
-        tn_puts(fd, "spireg <reg> [val] | gs | gs set <idx> <val> | gs arm|listen|off|auto|mode <0-3>|hold <ms>|autotrig on|off|clear|freeze|run|trig|untrig | gs trace | gs events|evclear | ble [pair|cancel|list|connect <n>|forget|radio on|off] | usb [retry on|off | probe <lba> [read]] | meminfo | fusb [reg [val]]\r\n");
+        tn_puts(fd, "spireg <reg> [val] | gs | gs set <idx> <val> | gs arm|listen|off|auto|mode <0-3>|hold <ms>|autotrig on|off|clear|freeze|run|trig|untrig | gs trace | gs events|evclear | gs type [-p <ms>] <text> | gs kbd [flush] | ble [pair|cancel|list|connect <n>|forget|radio on|off] | usb [retry on|off | probe <lba> [read]] | meminfo | fusb [reg [val]]\r\n");
         return;
     }
     if (!strcmp(tok[0], "fusb")) {     /* raw FUSB302B register access (bench) */
@@ -477,8 +503,13 @@ static void tn_exec_line(int fd, char *line)
             gs_socket_resume(); tn_puts(fd, "auto-arm resumed\r\n");
         } else if (!strcmp(tok[1], "trace")) {
             gs_trace(fd);
+        } else if (!strcmp(tok[1], "kbd")) {
+            if (nt == 3 && !strcmp(tok[2], "flush")) gs_kbd_flush();
+            uint8_t st = gs_kbd_status();
+            tn_printf(fd, "keyboard queue: %u key(s)%s%s%s\r\n", st & 0x1F, (st & 0x40) ? ", one offered to the core" : "",
+                      (st & 0x80) ? ", full" : "", (nt == 3) ? " (after the flush)" : "");
         } else {
-            tn_puts(fd, "usage: gs | gs set <idx> <val> | gs arm|listen|off|auto|mode <0-3>|hold <ms>|clear|freeze|run|trig|untrig | gs trace | gs events|evclear | gs accel [on|off|go|fast|slow]\r\n");
+            tn_puts(fd, "usage: gs | gs set <idx> <val> | gs arm|listen|off|auto|mode <0-3>|hold <ms>|clear|freeze|run|trig|untrig | gs trace | gs events|evclear | gs accel [on|off|go|fast|slow] | gs type [-p <ms>] <text> | gs kbd [flush]\r\n");
         }
         return;
     }

@@ -126,6 +126,14 @@ module esp32_ospi_connector #(
     input  wire [7:0]  dbg_doc_fdrop_i,     // DOC fetch requests dropped, FIFO full (sticky)
     input  wire [63:0] dbg_aud_i,           // audio_sample_cdc dbg word (window 48-55)
     output wire [7:0]  aud_ctl_o,           // written through window index 55: bit0 sel_safe, bit1 clear, bits[3:2] Mockingboard gain
+    // Keyboard injection for the in-socket accelerator (window indices 56/57;
+    // the queue itself is gs_kbd_inject in the top, beside the accelerator):
+    // a write of 56 pushes a key byte, a write of 57 with bit 7 set flushes the
+    // queue, a read of either returns kbd_stat_i.  Tie kbd_stat_i low without it.
+    output wire        kbd_push_o,          // one clk: queue reg_wdata (kbd_data_o)
+    output wire [7:0]  kbd_data_o,
+    output wire        kbd_flush_o,         // one clk
+    input  wire [7:0]  kbd_stat_i,          // {full, offered, 0, count[4:0]}
     output reg         ddr3_reinit_tgl_o,   // toggles on REG_DDR3_REINIT write (CDC as toggle)
 
     // DDR3 debug read window (ddr3_debug_reader on idle port 4)
@@ -330,6 +338,8 @@ module esp32_ospi_connector #(
     //  4-7 cycle count   8-9 stalls   10-11 BE-low clks   12-13 hold mismatches
     //  14-15 hold samples   16-17 PHI2 period (clks/256 cyc)   18-19 PHI2 high
     //  20-22 last issued address {lo, hi, bank}
+    //  32-39 event log   40-47 DOC/GLU telemetry   48-55 audio CDC
+    //  56-57 keyboard injection (56 W push a key, 57 W 0x80 flush; R = {full, offered, 0, count})
     localparam REG_GS_DATA = 7'h4F;
     localparam REG_GS_SEL  = 7'h5F;
     // Gateware build stamp: W = digit index 0-13, R = ASCII digit of
@@ -387,6 +397,9 @@ module esp32_ospi_connector #(
     reg [7:0] aud_ctl_r = 8'h09;   // bit0 mailbox, bits[3:2] = Mockingboard gain select (2 = << 5)
     always @(posedge clk) if (reg_wr_req && reg_idx == REG_GS_DATA && gs_sel_r == 6'd55) aud_ctl_r <= reg_wdata;
     assign aud_ctl_o = aud_ctl_r;
+    assign kbd_push_o  = reg_wr_req && reg_idx == REG_GS_DATA && gs_sel_r == 6'd56;
+    assign kbd_flush_o = reg_wr_req && reg_idx == REG_GS_DATA && gs_sel_r == 6'd57 && reg_wdata[7];
+    assign kbd_data_o  = reg_wdata;
     wire rst_reg_wr_w = reg_wr_req && reg_idx == REG_A2_RST_RELEASE;
     // hardware arm: at the machine's own reset end (por_done), or - ARM_EARLY - already
     // while we hold after storage-ready, so the core sits in reset on a driven bus like
@@ -466,6 +479,8 @@ module esp32_ospi_connector #(
             6'd53: gs_rdata = dbg_aud_i[47:40];        //   hi
             6'd54: gs_rdata = dbg_aud_i[55:48];        // max consumed |delta|, high byte
             6'd55: gs_rdata = {4'b0, aud_ctl_r[3:2], dbg_aud_i[57:56]};   // {0, mb gain, clear, sel_safe}        // {6'b0, clear, sel_safe} as the module sees it; WRITE = control byte
+            // keyboard injection (gs_kbd_inject): 56 WRITE = push a key, 57 WRITE 0x80 = flush; both READ = {full, offered, 0, count}
+            6'd56, 6'd57: gs_rdata = kbd_stat_i;
             default: gs_rdata = 8'h00;
         endcase
     end

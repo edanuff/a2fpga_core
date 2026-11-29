@@ -117,6 +117,15 @@ module gs_accel #(
     input  logic [4:0]  sweep_tap_i,     // (TRACE; else tie low) the read-data sweep's tap, signed: clks from the fall
     input  logic [23:0] trace_rq_i,      // (TRACE; else tie low) window registers {31, 30, 29}: gs_accel_trace's slots
 
+    // keyboard injection (gs_kbd_inject, another clock): a key offered to the core.  While
+    // kbd_v_i is high (synchronised here) kbd_d_i holds still; a read of $C000 then returns
+    // it with bit 7 set in place of the socket's byte, and an access of $C010 - read or
+    // write, the strobe clear - takes it: kbd_ack_o toggles, the offer must drop before the
+    // next.  With nothing offered every byte is the socket's.  Else tie kbd_v_i low.
+    input  logic        kbd_v_i,
+    input  logic [7:0]  kbd_d_i,
+    output logic        kbd_ack_o,
+
     // expansion memory port (EXP_DDR; clk domain; else tie the inputs low): one
     // request at a time, reads answered in the order they were taken
     input  logic        exp_ready_i,     // the memory is initialised (quasi-static)
@@ -280,6 +289,8 @@ module gs_accel #(
     logic [7:0]  vm_card, vm_sock, vm_src;
     logic [23:0] vm_phys;
     logic        lm_wfwd, brk_slow;
+    logic        kb_inj;                         // keyboard injection: this cycle's $C000 read returns kb_inj_d
+    logic [7:0]  kb_inj_d;
     logic [NEAR_AW-1:0] nm_flush_idx;
     logic [31:0] stat_steps, stat_sock, stat_posted, stat_pwwait, stat_rd_hit, stat_rd_miss;
     logic [7:0]  r_shadow, r_cyareg, r_sltromsel, r_statereg, r_misc;
@@ -298,7 +309,7 @@ module gs_accel #(
         .phy_fall_evt_i(fall_evt), .phy_issue_evt_i(issue_evt),
         .phy_a_o(phy_a), .phy_d_out_o(phy_d_out), .phy_we_n_o(phy_we_n),
         .phy_vpa_o(phy_vpa), .phy_vda_o(phy_vda), .phy_vp_n_o(phy_vp_n),
-        .gs_d_i(gs_d_i), .gs_rdy_i(gs_rdy_i),
+        .gs_d_i(gs_d_i), .gs_rdy_i(gs_rdy_i), .kbd_sel_i(kb_inj), .kbd_d_i(kb_inj_d),
         .gs_irq_n_i(gs_irq_n_i), .gs_nmi_n_i(gs_nmi_n_i), .gs_abort_n_i(gs_abort_n_i),
         .cpu_rst_n_o(cpu_rst_n), .cpu_ce_o(cpu_ce), .cpu_ce_c_o(cpu_ce_c), .cpu_d_in_o(cpu_d_in),
         .cpu_irq_n_o(cpu_irq_n), .cpu_nmi_n_o(cpu_nmi_n), .cpu_abort_n_o(cpu_abort_n),
@@ -335,6 +346,44 @@ module gs_accel #(
         .bus_evt_i(issue_q), .bus_a_i(last_addr_o), .cyareg_i(r_cyareg), .sel35_i(r_misc[7]), .shadow6_i(r_shadow[6]),
         .motor_o(rules_motor), .slow_o(rules_slow)
     );
+
+    // ---- keyboard injection: keys from the card's console as if typed
+    // (docs/BRINGUP_1_0A5_PLAN.md).  Decoded as the rules are: from the registered
+    // address (and RWB) a clk after the cycle was issued, so nothing here is in front of
+    // the broker.  A read of $C000 in a bank where I/O is (00/01 with I/O shadowed,
+    // E0/E1) while a key is offered and not yet taken returns the key with bit 7 set:
+    // kb_inj and the byte are latched at issue_q and hold for the cycle, so the
+    // substitution cannot change between the two clks the broker reads the pads in.
+    // An access of $C010 (read or write) in such a bank takes the offered key: the ack
+    // toggles and kb_taken keeps a second ack off the same offer until it drops (the
+    // next key arrives as a new offer).  The socket cycle itself runs as before, so the
+    // machine's own strobe logic sees the access.  An I/O access is a socket cycle in
+    // every mode, so this works in paced and fast mode alike.  Nothing resets with the
+    // machine: a key offered across a reset is taken by the first $C010 after it.
+    logic [1:0] kb_v_s;
+    logic       kb_taken, kb_we_n;
+    wire        kb_pend  = kb_v_s[1] & ~kb_taken;
+    wire        kb_io    = ((last_addr_o[23:17] == 7'h00) & ~r_shadow[6]) | (last_addr_o[23:17] == 7'h70);
+    wire        kb_c000  = kb_io & (last_addr_o[15:0] == 16'hC000) & kb_we_n;
+    wire        kb_c010  = kb_io & (last_addr_o[15:0] == 16'hC010);
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            kb_v_s <= '0; kb_taken <= 1'b0; kb_we_n <= 1'b1; kb_inj <= 1'b0; kb_inj_d <= '0; kbd_ack_o <= 1'b0;
+        end else begin
+            kb_v_s <= {kb_v_s[0], kbd_v_i};
+            if (issue_evt) kb_we_n <= phy_we_n;                  // (valid in the issue clk, as the trace takes it)
+            if (issue_evt)   kb_inj <= 1'b0;
+            else if (issue_q) begin
+                kb_inj   <= kb_c000 & kb_pend;
+                kb_inj_d <= {1'b1, kbd_d_i[6:0]};
+            end
+            if (!kb_v_s[1]) kb_taken <= 1'b0;
+            else if (issue_q & kb_c010 & kb_pend) begin
+                kb_taken  <= 1'b1;
+                kbd_ack_o <= ~kbd_ack_o;
+            end
+        end
+    end
 
     // ---- core
     F65C816 u_cpu (

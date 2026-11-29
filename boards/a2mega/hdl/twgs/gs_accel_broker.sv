@@ -303,6 +303,12 @@ module gs_accel_broker #(
 
     // socket pads, sampled here in every clk
     input  logic [7:0]  gs_d_i,
+    // keyboard injection (gs_accel): while kbd_sel_i is high the pads' data byte is replaced
+    // by kbd_d_i at the second sample flop - the cycle on the socket runs as before, only
+    // the byte the core (and the trace) takes is the injected one.  Held for a whole
+    // cycle by the caller, from after the issue to after the fall.
+    input  logic        kbd_sel_i,
+    input  logic [7:0]  kbd_d_i,
     input  logic        gs_rdy_i,
     input  logic        gs_irq_n_i,
     input  logic        gs_nmi_n_i,
@@ -445,7 +451,7 @@ module gs_accel_broker #(
             d_p0 <= 8'h00; d_p1 <= 8'h00; d_p2 <= 8'h00; d_c <= 8'h00;
             rdy_p <= 3'b111; irq_p <= 3'b111; nmi_p <= 3'b111; abort_p <= 3'b111;
         end else begin
-            d_p0    <= gs_d_i; d_p1 <= d_p0; d_p2 <= d_p1;
+            d_p0    <= gs_d_i; d_p1 <= kbd_sel_i ? kbd_d_i : d_p0; d_p2 <= d_p1;   // (kbd_sel_i: the injected key, gs_accel)
             rdy_p   <= {rdy_p[1:0],   gs_rdy_i};
             irq_p   <= {irq_p[1:0],   gs_irq_n_i};
             nmi_p   <= {nmi_p[1:0],   gs_nmi_n_i};

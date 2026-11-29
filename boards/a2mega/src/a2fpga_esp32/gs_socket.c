@@ -36,6 +36,8 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "fpga_link.h"
 #include "settings.h"
 #include "osd_console.h"
@@ -503,6 +505,88 @@ void gs_accel_set_enabled(bool on)
 
 const char *gs_socket_state_str(void) { return s_str; }
 bool gs_socket_is_manual(void) { return s_state == ST_MANUAL; }
+
+/* ---- keyboard injection: text typed on the console reaches the IIgs as
+ * keypresses while the accelerator runs the CPU (hdl/twgs/gs_kbd_inject.sv
+ * behind window indices 56/57; gs_accel returns the queued key on reads of
+ * $C000 and takes it at $C010, the strobe clear, so the Monitor's and
+ * Applesoft's GETLN see it as typing).  The queue holds 16 keys; the core
+ * takes one each time it clears the strobe, so the pace is the program's own:
+ * we only wait for room, and after a Return for the queue to drain (the line
+ * was accepted) before the next line goes in. */
+#define KBD_REG_DATA    56        /* write: push a key; read: status */
+#define KBD_REG_STAT    57        /* write 0x80: flush; read: status */
+#define KBD_STAT_FULL   0x80
+#define KBD_STAT_OFFER  0x40      /* a key is offered to the core (part of the count) */
+#define KBD_STAT_COUNT  0x1F
+#define KBD_DEPTH       16
+#define KBD_ROOM_MS     5000      /* the queue did not make room: nobody is reading the keyboard */
+#define KBD_DRAIN_MS    10000     /* ... or did not take the line's Return */
+
+uint8_t gs_kbd_status(void) { return gs_socket_reg_read(KBD_REG_STAT); }
+void    gs_kbd_flush(void)  { gs_socket_reg_write(KBD_REG_STAT, 0x80); }
+
+static bool kbd_wait(bool for_empty, unsigned timeout_ms)
+{
+    int64_t t0 = esp_timer_get_time();
+    for (;;) {
+        unsigned n = gs_kbd_status() & KBD_STAT_COUNT;
+        if (for_empty ? (n == 0) : (n < KBD_DEPTH)) return true;
+        if (esp_timer_get_time() - t0 > (int64_t)timeout_ms * 1000) return false;
+        vTaskDelay(1);
+    }
+}
+
+static int hexval(char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+/* The next key of the text: its 7-bit code in *key, the characters consumed
+ * returned (0 at the end).  Escapes: \r \n Return, \e Escape, \t Tab,
+ * \b left arrow (backspace), \f right arrow, \cX Ctrl-X, \xHH the byte HH,
+ * \\ a backslash; anything else after a backslash is the backslash itself. */
+static int kbd_decode(const char *s, uint8_t *key)
+{
+    if (!*s) return 0;
+    if (*s == '\\' && s[1]) {
+        switch (s[1]) {
+        case 'r': case 'n': *key = 0x0D; return 2;
+        case 'e':           *key = 0x1B; return 2;
+        case 't':           *key = 0x09; return 2;
+        case 'b':           *key = 0x08; return 2;
+        case 'f':           *key = 0x15; return 2;
+        case '\\':          *key = 0x5C; return 2;
+        case 'c': if (s[2]) { *key = (uint8_t)(s[2] & 0x1F); return 3; } break;
+        case 'x': if (hexval(s[2]) >= 0 && hexval(s[3]) >= 0) { *key = (uint8_t)((hexval(s[2]) << 4 | hexval(s[3])) & 0x7F); return 4; } break;
+        default: break;
+        }
+    }
+    *key = (uint8_t)*s & 0x7F;
+    return 1;
+}
+
+int gs_kbd_type(const char *text, unsigned line_pause_ms, unsigned *left)
+{
+    int n = 0, c;
+    uint8_t k;
+    bool ok = true;
+    while (ok && (c = kbd_decode(text, &k)) > 0) {
+        text += c;
+        if (!kbd_wait(false, KBD_ROOM_MS)) { ok = false; break; }
+        gs_socket_reg_write(KBD_REG_DATA, k);
+        n++;
+        if (k == 0x0D) {
+            if (!kbd_wait(true, KBD_DRAIN_MS)) { ok = false; break; }
+            if (line_pause_ms) vTaskDelay(pdMS_TO_TICKS(line_pause_ms));
+        }
+    }
+    if (left) *left = gs_kbd_status() & KBD_STAT_COUNT;
+    return ok ? n : -1;
+}
 bool gs_socket_ready(void) { return s_started; }
 
 void gs_socket_manual(void)

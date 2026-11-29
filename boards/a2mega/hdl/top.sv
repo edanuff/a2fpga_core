@@ -2286,6 +2286,8 @@ module top #(
     wire [5:0]   gs_trace_idx_w;   // bus-trace read index
     wire [23:0]  gs_trig_addr_w;   // trace trigger address
     wire [47:0]  gs_trace_w;       // {frozen, 0, wptr, entry}
+    wire         kbd_push_w, kbd_flush_w;   // keyboard injection for the accelerator (window 56/57)
+    wire [7:0]   kbd_data_w, kbd_stat_w;
 
     // Octal SPI connector instance
     esp32_ospi_connector #(
@@ -2369,6 +2371,7 @@ module top #(
         .gs_trace_idx_o(gs_trace_idx_w),
         .gs_trig_addr_o(gs_trig_addr_w),
         .gs_trace_i(gs_trace_w),
+        .kbd_push_o(kbd_push_w), .kbd_data_o(kbd_data_w), .kbd_flush_o(kbd_flush_w), .kbd_stat_i(kbd_stat_w),
 
         .dbg_mem_addr_o(dbg_mem_addr_w),
         .dbg_mem_go_o(dbg_mem_go_w),
@@ -2500,6 +2503,22 @@ module top #(
     reg calib_g0 = 1'b0, calib_g1 = 1'b0;
     always @(posedge clk_gs_w) begin calib_g0 <= ddr3_ip_calib_w; calib_g1 <= calib_g0; end
 
+    // keyboard injection: keys the ESP32 pushes through the connector's window (56/57,
+    // clk_logic), offered to the accelerator one at a time (gs_kbd_inject crosses
+    // the clocks); the accelerator returns them on reads of $C000 and takes them
+    // at $C010 (`gs type` on the telnet console)
+    wire        kbd_v_w, kbd_ack_w;
+    wire [7:0]  kbd_d_w;
+    wire [4:0]  kbd_cnt_w;
+    wire        kbd_full_w;
+    gs_kbd_inject #(.AW(4)) u_kbd (
+        .clk(clk_logic_w), .rst_n(device_reset_n_w),
+        .push_i(kbd_push_w), .push_d_i(kbd_data_w), .flush_i(kbd_flush_w),
+        .count_o(kbd_cnt_w), .full_o(kbd_full_w),
+        .head_v_o(kbd_v_w), .head_d_o(kbd_d_w), .ack_tgl_i(kbd_ack_w)
+    );
+    assign kbd_stat_w = {kbd_full_w, kbd_v_w, 1'b0, kbd_cnt_w};
+
     // FAR_DDR: banks 00/01 and the ROM image are on the DDR3 too (no block-RAM far
     // memories): the accelerator's 157 blocks become ~30 and it can be placed as one
     // cluster beside its memory (docs/a2mega_psram_accel_placement.md, proposal 1).
@@ -2512,6 +2531,7 @@ module top #(
         .cfg_cxrom_i(rq_key_w & gs_rq_s1[2]), .cfg_copy_i(rq_key_w & gs_rq_s1[3]),
         .cfg_slow_i(rq_key_w & gs_rq_s1[4]), .cfg_rules_i(rq_key_w & gs_rq_s1[5]),
         .clear_i(gs_ctrl_s1[7]), .trace_freeze_i(gs_ctrl_s1[3]), .trace_rq_i(gs_rq_s1), .sweep_tap_i(gs_ht_s1),
+        .kbd_v_i(kbd_v_w), .kbd_d_i(kbd_d_w), .kbd_ack_o(kbd_ack_w),
         .gs_ph2_i(gs_ph2), .gs_rdy_i(gs_rdy), .gs_irq_n_i(gs_irq_n), .gs_nmi_n_i(gs_nmi_n),
         .gs_res_n_i(gs_res_n), .gs_abort_n_i(gs_abort_n), .gs_be_i(gs_be),
         .gs_d_i(gs_d), .gs_d_o(gs_d_o_w), .gs_d_oe_o(gs_d_oe_w),
@@ -2617,10 +2637,12 @@ module top #(
         gs_twp_s1 <= gs_twp_s0;
     end
     assign gs_trace_w = {gs_twp_s1, gs_trace_data_w};
+    assign kbd_stat_w = 8'h00;     // (no accelerator: no keyboard queue)
 `endif  // A2MEGA_GS_ACCEL
 `else
     assign gs_tele_w = 160'd0;
     assign gs_trace_w = 48'd0;
+    assign kbd_stat_w = 8'h00;
 `endif
 
     /*

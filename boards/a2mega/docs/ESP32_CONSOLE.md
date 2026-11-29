@@ -82,6 +82,24 @@ spireg <reg 0..126> [val]    read or write an FPGA OSPI register (hex ok: 0x75)
 gs | gs set <idx> <val> | gs arm|listen|off|auto|mode <0-3>|hold <ms>
    |autotrig on|off|clear|freeze|run|trig|untrig | gs trace | gs events|evclear
                              IIgs CPU-socket module (a2mega 138B only)
+gs type [-p <ms>] <text>     type <text> on the IIgs as keypresses while the
+                             accelerator runs the CPU (accelerator cores since
+                             2026-11-29: hdl/twgs/gs_kbd_inject.sv). The text is
+                             the rest of the line, spaces included. Escapes:
+                             \r or \n Return, \e Esc, \t Tab, \b left arrow,
+                             \f right arrow, \cX Ctrl-X, \xHH the byte HH, \\ a
+                             backslash. Keys go into a 16-deep queue the core
+                             takes from as the program clears the keyboard
+                             strobe ($C010), so the pace is the program's own;
+                             after a Return the command waits for the queue to
+                             drain (the line was taken) and then -p ms (default
+                             0) before the next line. Times out with the count
+                             still queued when nothing reads the keyboard
+                             (socket not armed, program not polling $C000).
+                             The real keyboard keeps working: a read of $C000
+                             with nothing queued is the socket's byte.
+gs kbd [flush]               the queue's status (count, one offered to the
+                             core, full); `flush` empties it first.
 ble [pair|cancel|list|connect <n>|forget|radio on|off|map|raw on|off]
                              Bluetooth HID device (ble_hid.c): status, start
                              the 60 s pairing scan, list what it found, connect
@@ -199,6 +217,7 @@ the DOC telemetry; `z` reads it for you, or by hand in `:` mode:
 | 52, 53 | Audio CDC: consumed samples whose step vs the previous sample exceeded 2048 on L or R, on the path actually feeding the DP (symptom counter), lo/hi |
 | 54 | Audio CDC: largest consumed step, high byte |
 | 55 | Audio control read-back: bit 0 = mailbox path selected (a2p25 from the 2026-11-18 filter build: mailbox always, bit 0 read back but ignored, 48-51 read 0), bit 1 = counters held clear, bits 3:2 = Mockingboard gain select (shift 3 + value; power-up 2 = << 5). **Writing** this index sets the control byte (see below) |
+| 56, 57 | **Keyboard injection** (a2mega accelerator cores from 2026-11-29): both read `{full, offered, 0, count[4:0]}` of the 16-deep key queue; **writing 56 pushes a key** (7-bit code, bit 7 is set on the way to the core), **writing 0x80 to 57 flushes** the queue. `gs type` / `gs kbd` drive these |
 
 ```
 : spireg 0x5F 46

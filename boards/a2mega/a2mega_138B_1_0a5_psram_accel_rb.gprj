@@ -31,6 +31,7 @@
         <File path="hdl/twgs/gs_bram16be.sv" type="file.verilog" enable="1"/>
         <File path="hdl/twgs/gs_accel_trace.sv" type="file.verilog" enable="1"/>
         <File path="hdl/twgs/gs_accel.sv" type="file.verilog" enable="1"/>
+        <File path="hdl/twgs/gs_kbd_inject.sv" type="file.verilog" enable="1"/>
         <File path="hdl/twgs/gs_accel_exp.sv" type="file.verilog" enable="1"/>
         <File path="hdl/accel_only/gowin_acc_pll_mod.v" type="file.verilog" enable="1"/>
         <File path="hdl/accel_only/gowin_acc_pll.sv" type="file.verilog" enable="1"/>
