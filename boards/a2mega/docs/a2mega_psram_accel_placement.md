@@ -234,3 +234,28 @@ fits depends on whether the consumer is latency-bound or throughput-bound:
   is its capacity misses, so 32 KB for 9 more blocks may buy more than 64 blocks of whole-ROM
   placement. The hit/miss telemetry (words 4/5) measures it on the bench; one more tag bit lands
   on the near-memory to core loop, the critical path, so it needs a roll to confirm.
+
+## Round 5 (2026-11-29): both far memories back in block RAM (`FAR_BRAM`)
+
+The benchmax layout: `a2mega_138B_1_0a5_psram_accel_fb` (define `A2MEGA_GS_ACCEL_FAR_BRAM`
+→ gs_accel `FAR_DDR 0`, the accelerator-only card's memory map: ROM image and banks 00/01 in
+their 128 blocks, expansion banks and the E0/E1 copy on the DDR3; SDC = the ROM_BRAM SDC with
+the bank 00/01 blocks in every far-read exception; no RTL change, the bench's b105_2t
+configuration). Commit 188dd411. Place 2 / Route 1, nothing pinned, CPU cap 4200 s, three
+concurrent. This is the far set that killed rounds 1-2 in routing phase 1 under the
+accelerator-only options; under the full core's options every roll routed.
+
+| roll | seed | setup/hold | clk_gs | clk_logic | clk_mem | clk100 | clk_sym | clk_pix | place / route CPU | sha |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 20261129084454 | 13/0 | −0.341 | +1.395 | +0.148 | +0.730 | −0.302 | −0.135 | 9.3 / 23.0 min | 5b4ff6a4 |
+| 2 | 20261129084455 | 50/0 | −0.296 | −0.277 | −0.180 | +0.425 | −0.276 | +0.865 | 9 / 49 min | 7aeebaf2 |
+| 3 | 20261129084456 | **0/0** | +0.064 | +1.227 | +0.198 | +0.250 | +0.144 | +0.041 | 9.2 / 16.8 min | **7dc8ec53** (build of record) |
+
+One clean roll of three, against three of three for the ROM_BRAM round: the 128 blocks place
+(9 min, the same as round 4) but routing is slower and more variable (17-49 min against 7-8),
+and the misses are the usual knife-edge cones — roll 1 the microcode ROM and near memory into
+the fast core (clk_gs) and the DP symbol encoder (clk_sym); roll 2 those plus the HyperRAM
+controller (clk_mem) and the ESP32 link (clk_logic). BSRAM 248/340 (92 free), logic 24 %.
+Roll 3's margins are all positive but thin (clk_pix +0.041, clk_gs +0.064), so this build is
+the performance measurement, not a durable source; if the FAR_BRAM layout is kept, the
+durability pass (≥ +0.5 ns on every clock over three rolls) is owed on it like the others.
