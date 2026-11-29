@@ -2412,7 +2412,11 @@ module top #(
     // (gowin_acc_pll): 110 did not hold with the DDR3 (scoping 10.7).
     // =================================================================
     wire clk_gs_w, gs_pll_lock_w;
+`ifdef A2MEGA_GS_ACCEL_100
+    gowin_acc_pll #(.MDIV(20)) i_gs_pll (.lock(gs_pll_lock_w), .clkout(clk_gs_w), .clkin(clk));   // 100 MHz (50 MHz steps)
+`else
     gowin_acc_pll i_gs_pll (.lock(gs_pll_lock_w), .clkout(clk_gs_w), .clkin(clk));   // 105 MHz
+`endif
 
     // control: connector (clk_logic) -> accelerator domain, quasi-static, two flops
     reg [7:0]  gs_ctrl_s0, gs_ctrl_s1;
