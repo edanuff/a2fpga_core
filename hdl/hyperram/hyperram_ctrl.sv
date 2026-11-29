@@ -641,6 +641,23 @@ module hyperram_ctrl #(
         end
     end
 
+    // Cycle matches against the request-time constants, computed a cycle
+    // early: cyc counts every cycle of S_XFER and S_DRAIN from 0 at the
+    // start and the constants are stable by then, so "cyc + 1 == c"
+    // registered is exactly "cyc == c" in the next cycle (none of the three
+    // is 0; in S_IDLE the flags are held low). The cycle that uses a match
+    // then sees one registered bit instead of an 8-bit compare and its
+    // fan-in: these were the controller's worst clk_mem cones on the 138B
+    // full core (c_lat_smp_cyc -> rd_ck_last, c_rd_2x_cyc -> to_hit:
+    // 7.2-7.7 ns of data on 9.26 ns less the 0.5 ns margin, 2026-11-28).
+    wire          xfer_cnt = (state == S_XFER) || (state == S_DRAIN);
+    logic         m_lat_smp, m_rd_2x, m_rd_open;
+    always_ff @(posedge clk_mem) begin
+        m_lat_smp <= xfer_cnt && (cyc + 8'd1 == c_lat_smp_cyc);
+        m_rd_2x   <= xfer_cnt && (cyc + 8'd1 == c_rd_2x_cyc);
+        m_rd_open <= xfer_cnt && (cyc + 8'd1 == c_rd_open_cyc);
+    end
+
     always_ff @(posedge clk_mem) begin
         p_ck_en <= 1'b0;
         if (GAP_LOAD != 0 && gap_cnt != 4'd0)
@@ -648,8 +665,8 @@ module hyperram_ctrl #(
 
         // ---- cycle-reached flags ----
         if (state == S_XFER || state == S_DRAIN) begin
-            if (cyc == c_rd_open_cyc) rd_open   <= 1'b1;   // c_rd_open_cyc is 1 early
-            if (cyc == c_rd_2x_cyc)   past_2x   <= 1'b1;
+            if (m_rd_open) rd_open   <= 1'b1;   // c_rd_open_cyc is 1 early
+            if (m_rd_2x)   past_2x   <= 1'b1;
             if (cyc == to_cyc)      to_hit      <= 1'b1;
             if (cyc == rel_cyc)     rel_hit     <= 1'b1;
             if (cyc == rel_obs_cyc) rel_obs_hit <= 1'b1;
@@ -880,7 +897,7 @@ module hyperram_ctrl #(
                 // block so its rd_ck_more re-arm wins over a same-cycle
                 // last-1x-CK clear (never the same cycle as the data CK:
                 // this is arr + 2 cycles after it).
-                if (lat_known && !lat2x && !rd_started && cyc == c_rd_2x_cyc) begin
+                if (lat_known && !lat2x && !rd_started && m_rd_2x) begin
                     lat2x      <= 1'b1;
                     rd_dat_ck  <= c_lat2p1;
                     rd_ck_last <= c_tot2_m1;
@@ -921,7 +938,7 @@ module hyperram_ctrl #(
         // ---- latency sample (RWDS during CA) ----
         // After the FSM so a 2x decision overrides a same-cycle w_lt_end
         // clear from the last 1x latency clock.
-        if (state == S_XFER && !x_reg && !x_xc && cyc == c_lat_smp_cyc) begin
+        if (state == S_XFER && !x_reg && !x_xc && m_lat_smp) begin
             lat_ca <= lat_smp;
             if (!lat_known) begin
                 lat2x      <= lat_smp;
