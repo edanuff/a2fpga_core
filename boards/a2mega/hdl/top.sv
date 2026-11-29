@@ -2463,9 +2463,14 @@ module top #(
     // write is one byte of a word; a read is of the address's 16-byte line,
     // the arbiter's burst read, handed over with its fourth word.
     localparam bit ACC_LINE = 1'b1;
-`ifdef A2MEGA_GS_ACCEL_ROM_BRAM
+`ifdef A2MEGA_GS_ACCEL_FAR_BRAM
+    localparam bit ACC_FAR_DDR  = 1'b0;   // both far memories in block RAM (128 blocks): the ROM image and banks 00/01,
+    localparam bit ACC_ROM_BRAM = 1'b0;   // as the accelerator-only card; only the expansion banks and E0/E1 on the DDR3
+`elsif A2MEGA_GS_ACCEL_ROM_BRAM
+    localparam bit ACC_FAR_DDR  = 1'b1;
     localparam bit ACC_ROM_BRAM = 1'b1;   // the ROM image in block RAM (64 blocks); banks 00/01 on the DDR3
 `else
+    localparam bit ACC_FAR_DDR  = 1'b1;
     localparam bit ACC_ROM_BRAM = 1'b0;   // the ROM image on the DDR3 too (FAR_DDR whole)
 `endif
     wire        xm_req_w, xm_we_w;
@@ -2498,7 +2503,7 @@ module top #(
     // FAR_DDR: banks 00/01 and the ROM image are on the DDR3 too (no block-RAM far
     // memories): the accelerator's 157 blocks become ~30 and it can be placed as one
     // cluster beside its memory (docs/a2mega_psram_accel_placement.md, proposal 1).
-    gs_accel #(.EXP_DDR(1'b1), .EXP_BANKS(126), .NEAR_KW(9), .NEAR_LINE(ACC_LINE), .SLOW_COPY(ACC_LINE), .FAR_DDR(1'b1), .ROM_BRAM(ACC_ROM_BRAM), .TRACE(1'b0)) u_acc (
+    gs_accel #(.EXP_DDR(1'b1), .EXP_BANKS(126), .NEAR_KW(9), .NEAR_LINE(ACC_LINE), .SLOW_COPY(ACC_LINE), .FAR_DDR(ACC_FAR_DDR), .ROM_BRAM(ACC_ROM_BRAM), .TRACE(1'b0)) u_acc (
         .exp_ready_i(calib_g1), .m_req_o(xm_req_w), .m_ready_i(acc_mem_ports[0].available), .m_we_o(xm_we_w),
         .m_addr_o(xm_addr_w), .m_wdata_o(xm_wdata_w), .m_rvalid_i(xm_rv_r), .m_rdata_i(xm_line_r),
         .clk(clk_gs_w), .rst_n(device_reset_n_w & gs_pll_lock_w),
