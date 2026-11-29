@@ -856,6 +856,35 @@ t24n:
         eor $E0C068
         res                     ; $00: the state register as it was
 
+        ; ---- T29 16-bit indexed long stores crossing $6000 in bank 01 with the
+        ;      super hi-res shadow on ($C035 = $16, GS/OS's value).  Board #2 on
+        ;      2026-11-29: a loop like this one left E1 $6000-$9FFF unwritten
+        ;      while $2000-$5FFF was shadowed (the launcher's desktop dashes
+        ;      were all in that range too)
+        lda #$16
+        sta $C035
+        rep #$30
+        .a16
+        .i16
+        lda #$C7C7
+        ldx #$3FF0
+t29:    sta $012000,x
+        inx
+        inx
+        cpx #$4020
+        bne t29
+        sep #$30
+        .a8
+        .i8
+        lda #$08
+        sta $C035
+        lda $E15FFE
+        res                     ; $C7
+        lda $E16000
+        res                     ; $C7
+        lda $E1601E
+        res                     ; $C7
+
         lda #$A5
         sta SIG
         cli
