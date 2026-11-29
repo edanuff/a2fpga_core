@@ -101,6 +101,11 @@ build b105_2k +define+CLK105 -GNEAR_KW=9 -GACC_EXP=126 -GEXP_DDR=1 -GNEAR_LINE=1
 # them; the ROM copy writes the image there) - the u_ and k_ runs again as f_ and g_
 build b105_2f +define+CLK105 -GNEAR_KW=9 -GACC_EXP=126 -GEXP_DDR=1 -GNEAR_LINE=1 -GSLOW_COPY=1 -GFAR_DDR=1 "${NEARX[@]}" & p21=$!
 build b105_2g +define+CLK105 -GNEAR_KW=9 -GACC_EXP=126 -GEXP_DDR=1 -GNEAR_LINE=1 -GSLOW_COPY=1 -GFAR_DDR=1 -GROM_PRESET=0 "${NEARX[@]}" & p22=$!
+# ... and (b105_2h / b105_2i) FAR_DDR with the ROM image kept in block RAM (ROM_BRAM: ROM reads
+# are the block memories', banks 00/01 the queue's; the ROM copy writes block RAM) - the same
+# runs again as h_ and i_
+build b105_2h +define+CLK105 -GNEAR_KW=9 -GACC_EXP=126 -GEXP_DDR=1 -GNEAR_LINE=1 -GSLOW_COPY=1 -GFAR_DDR=1 -GROM_BRAM=1 "${NEARX[@]}" & p23=$!
+build b105_2i +define+CLK105 -GNEAR_KW=9 -GACC_EXP=126 -GEXP_DDR=1 -GNEAR_LINE=1 -GSLOW_COPY=1 -GFAR_DDR=1 -GROM_BRAM=1 -GROM_PRESET=0 "${NEARX[@]}" & p24=$!
 # ... and (b105_2a) with gs_accel's trace of the socket's cycles in it (gs_accel_trace, the trace
 # build): the pins must still be the design's in every clk, and every entry the cycle the machine saw
 build b105_2a +define+CLK105 -GNEAR_KW=9 -GACC_EXP=126 -GEXP_DDR=1 -GNEAR_LINE=1 -GSLOW_COPY=1 -GACC_TRACE=1 +define+ACC_TRACE_TB "${NEARX[@]}" & p20=$!
@@ -129,6 +134,8 @@ wait $p19 || { echo "verilator FAILED (b110_2m) - see $OUT/verilate_b110_2m.log"
 wait $p20 || { echo "verilator FAILED (b105_2a) - see $OUT/verilate_b105_2a.log"; grep -E "%Error|error:" "$OUT/verilate_b105_2a.log" | head -20; bfail=1; }
 wait $p21 || { echo "verilator FAILED (b105_2f) - see $OUT/verilate_b105_2f.log"; grep -E "%Error|error:" "$OUT/verilate_b105_2f.log" | head -20; bfail=1; }
 wait $p22 || { echo "verilator FAILED (b105_2g) - see $OUT/verilate_b105_2g.log"; grep -E "%Error|error:" "$OUT/verilate_b105_2g.log" | head -20; bfail=1; }
+wait $p23 || { echo "verilator FAILED (b105_2h) - see $OUT/verilate_b105_2h.log"; grep -E "%Error|error:" "$OUT/verilate_b105_2h.log" | head -20; bfail=1; }
+wait $p24 || { echo "verilator FAILED (b105_2i) - see $OUT/verilate_b105_2i.log"; grep -E "%Error|error:" "$OUT/verilate_b105_2i.log" | head -20; bfail=1; }
 [[ $bfail -ne 0 ]] && exit 1
 
 # ---------------------------------------------------------------- runs
@@ -350,6 +357,48 @@ if [[ "$SUITE" == "program" || "$SUITE" == "all" ]]; then
     run gd_copy_rst  b105_2g $T +mode=copy   +expect +irq +exp=126 +mbexp=126 +slow=2 +reset
     run gd_recopy    b105_2g $T +mode=copy   +expect +irq +exp=126 +mbexp=126 +slow=1 +recopy
     # ... and with the trace of the socket's cycles in gs_accel (the trace build)
+    # (FAR_DDR + ROM_BRAM) the same runs again with the ROM image in block RAM
+    run hd_native    b105_2h $T +mode=native +expect +irq +exp=126 +mbexp=126
+    run hd_paced     b105_2h $T +mode=paced  +expect +irq +exp=126 +mbexp=126
+    run hd_fast      b105_2h $T +mode=fast   +expect +irq +exp=126 +mbexp=126
+    run hd_toggle    b105_2h $T +mode=toggle +expect +irq +exp=126 +mbexp=126 +steps=120000
+    run hd_rstw      b105_2h $T +mode=fast   +expect +irq +exp=126 +mbexp=126 +resetw
+    run hd_copy      b105_2i $T +mode=copy   +expect +irq +exp=126 +mbexp=126
+    run hd_copy_rst  b105_2i $T +mode=copy   +expect +irq +exp=126 +mbexp=126 +reset
+    run hd_recopy    b105_2i $T +mode=copy   +expect +irq +exp=126 +mbexp=126 +recopy
+    run hd_recopy_b  b105_2i $T +mode=copy   +expect +irq +exp=126 +mbexp=126 +recopy +recopyat=20014
+    run hd_recopy_c  b105_2i $T +mode=copy   +expect +irq +exp=126 +mbexp=126 +recopy +recopyat=20021
+    run hd_recopy_d  b105_2i $T +mode=copy   +expect +irq +exp=126 +mbexp=126 +recopy +recopyat=20105
+    run hd_wb        b105_2h $T +mode=fast   +expect +irq +exp=126 +mbexp=126 +wbforce
+    run hd_wb_tog    b105_2h $T +mode=toggle +expect +irq +exp=126 +mbexp=126 +wbforce +steps=120000
+    run hd_slow      b105_2h $T +mode=toggle +expect +irq +exp=126 +mbexp=126 +xgap=40 +xlat=90 +steps=120000
+    run hd_rstx      b105_2h $T +mode=toggle +expect +irq +exp=126 +mbexp=126 +resetx +xlat=300 +steps=120000
+    run hd_st3       b105_2h $T +mode=fast   +expect +irq +exp=126 +mbexp=126 +stallp=3 +steps=120000
+    run hd_tst5      b105_2h $T +mode=toggle +expect +irq +exp=126 +mbexp=126 +stallp=5 +steps=120000
+    run id_fast      b105_2h $T +mode=fast   +expect +irq +exp=126 +mbexp=126 +slow=1
+    run id_fast_sw   b105_2h $T +mode=fast   +expect +irq +exp=126 +mbexp=126 +slow=2
+    run id_paced     b105_2h $T +mode=paced  +expect +irq +exp=126 +mbexp=126 +slow=1
+    run id_paced_sw  b105_2h $T +mode=paced  +expect +irq +exp=126 +mbexp=126 +slow=2
+    run id_native    b105_2h $T +mode=native +expect +irq +exp=126 +mbexp=126 +slow=1
+    run id_toggle    b105_2h $T +mode=toggle +expect +irq +exp=126 +mbexp=126 +slow=1 +steps=120000
+    run id_tog_sw    b105_2h $T +mode=toggle +expect +irq +exp=126 +mbexp=126 +slow=2 +steps=120000
+    run id_tog_cx    b105_2h $T +mode=toggle +expect +irq +exp=126 +mbexp=126 +slow=2 +cxrom=1 +steps=120000
+    run id_rst       b105_2h $T +mode=fast   +expect +irq +exp=126 +mbexp=126 +slow=1 +reset
+    run id_rst_tog   b105_2h $T +mode=toggle +expect +irq +exp=126 +mbexp=126 +slow=2 +reset +steps=120000
+    run id_rstw      b105_2h $T +mode=fast   +expect +irq +exp=126 +mbexp=126 +slow=1 +resetw
+    run id_rstw_tog  b105_2h $T +mode=toggle +expect +irq +exp=126 +mbexp=126 +slow=2 +resetw +steps=120000
+    run id_rstx      b105_2h $T +mode=toggle +expect +irq +exp=126 +mbexp=126 +slow=1 +resetx +xlat=300 +steps=120000
+    run id_st2       b105_2h $T +mode=fast   +expect +irq +exp=126 +mbexp=126 +slow=2 +stallp=2 +steps=120000
+    run id_tst5      b105_2h $T +mode=toggle +expect +irq +exp=126 +mbexp=126 +slow=1 +stallp=5 +steps=120000
+    run id_wb        b105_2h $T +mode=fast   +expect +irq +exp=126 +mbexp=126 +slow=2 +wbforce
+    run id_xslow     b105_2h $T +mode=toggle +expect +irq +exp=126 +mbexp=126 +slow=1 +xgap=40 +xlat=90 +steps=120000
+    run id_1mhz      b105_2h $T +mode=fast   +expect +irq +exp=126 +mbexp=126 +slow=1 +noturbo
+    run id_exp0      b105_2h $T +mode=fast   +expect +irq +exp=0 +slow=1
+    run id_exp0_mb   b105_2h $T +mode=toggle +expect +irq +exp=0 +mbexp=4 +slow=2 +steps=120000
+    run id_exp2      b105_2h $T +mode=fast   +expect +irq +exp=2 +slow=2
+    run id_copy      b105_2i $T +mode=copy   +expect +irq +exp=126 +mbexp=126 +slow=1
+    run id_copy_rst  b105_2i $T +mode=copy   +expect +irq +exp=126 +mbexp=126 +slow=2 +reset
+    run id_recopy    b105_2i $T +mode=copy   +expect +irq +exp=126 +mbexp=126 +slow=1 +recopy
     run a_native    b105_2a $T +mode=native +expect +irq +exp=126 +mbexp=126
     run a_paced     b105_2a $T +mode=paced  +expect +irq +exp=126 +mbexp=126 +slow=1
     run a_fast      b105_2a $T +mode=fast   +expect +irq +exp=126 +mbexp=126 +slow=2 +rules

@@ -252,6 +252,8 @@ module gs_accel_broker #(
     parameter bit          FAR_DDR   = 1'b0,         // NEAR, EXP_WAIT: the far memories themselves (banks 00/01 and the ROM image)
                                                      // are in that memory too - every far read is launched as an expansion
                                                      // read, at its physical address, and waits (gs_accel FAR_DDR)
+    parameter bit          ROM_BRAM  = 1'b0,         // FAR_DDR: ... except the ROM image, read from its block memories as
+                                                     // without FAR_DDR (gs_accel ROM_BRAM)
     parameter bit          EXP_WAIT  = 1'b0,         // NEAR: the expansion banks are in a memory that makes a far read wait
                                                      // (lm_rwait_i).  A fast step waits in place; a native step's socket
                                                      // cycle is not taken as complete until the byte is there (the cycle,
@@ -1137,6 +1139,9 @@ module gs_accel_broker #(
     assign nm_wdata_o = nfill_r ? alt_q    : wd_r;
     assign nm_dwen_o  = NEAR & NEAR_LINE & lm_wen & whit_r;
     assign nm_lfill_o = NEAR & NEAR_LINE & nfill_r;
+    // the far read of this step is a read of the memory at the expansion port: an
+    // expansion bank's; with FAR_DDR every far read, except (ROM_BRAM) the ROM image's
+    wire far_x = FAR_DDR ? ~(ROM_BRAM & ml_isrom) : (~ml_isrom & (|ml_phys[23:17]));
     assign lm_risrom_o = ml_isrom;
     // (the cheap view's tag against the tag read at the launch: a write of the cheap view
     // is decided in its first clk like a read)
@@ -1347,7 +1352,7 @@ module gs_accel_broker #(
             wen_c    <= WEN_ONE ? '0 : {RA_COPIES{WREG & wen_set}};
             ren_r    <= DATA_LATE & ren_next;
             ren_c    <= {RA_COPIES{DATA_LATE & ren_next}};
-            rexp_r   <= NEAR & ren_next & (FAR_DDR | (~ml_isrom & (|ml_phys[23:17]))) & ~(mode_native & mode_bypass);
+            rexp_r   <= NEAR & ren_next & far_x & ~(mode_native & mode_bypass);
             fa_q     <= fa0;  fa_c <= {CE_COPIES{fa0}};
             fb_q     <= fb0;  fb_c <= {CE_COPIES{fb0}};
             fh_q     <= fhd0; fh_c <= {CE_COPIES{fhd0}};
@@ -1416,7 +1421,7 @@ module gs_accel_broker #(
             // RAM is launched like any far read; its socket cycle may not complete until
             // the byte has been in alt_q for a clk (rwait low, then two clks)
             // (set in the clk the launch is registered, from the same registers)
-            if (EXP_WAIT & mode_native & NEAR & ren_next & (FAR_DDR | (~ml_isrom & (|ml_phys[23:17]))) & ~mode_bypass) xw_r <= 1'b1;
+            if (EXP_WAIT & mode_native & NEAR & ren_next & far_x & ~mode_bypass) xw_r <= 1'b1;
             if (rexp_r) xl_r <= 1'b1;
             xq1 <= xl_r & ~lm_rwait_i;
             xq2 <= xq1;
@@ -1671,6 +1676,7 @@ module gs_accel_broker #(
 
     initial if (FAR_CLKS != 1 && !(NEAR && FAR_CLKS == 2)) $fatal(1, "gs_accel_broker: FAR_CLKS is 1, or 2 with NEAR");
     initial if (FAR_DDR && !(NEAR && EXP_WAIT)) $fatal(1, "gs_accel_broker: FAR_DDR needs NEAR and EXP_WAIT");
+    initial if (ROM_BRAM && !FAR_DDR) $fatal(1, "gs_accel_broker: ROM_BRAM is a variant of FAR_DDR");
 
     assign lm_rexp_o   = rexp_r;
     assign nm_ren_hi_o = NEAR & NEAR_SPLIT & ~dec_ok;         // the first clk of a step

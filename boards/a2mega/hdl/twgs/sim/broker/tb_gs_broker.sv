@@ -96,6 +96,8 @@ module tb_gs_broker #(
     parameter bit FAR_DDR   = 1'b0,    // EXP_DDR, NEAR_LINE: banks 00/01 and the ROM image are in the expansion memory too
                                        // (the broker's and gs_accel's FAR_DDR): every far read and write goes through the
                                        // queue at the physical address (16 MB: the Mega II copy at E00000, the ROM at FE0000)
+    parameter bit ROM_BRAM  = 1'b0,    // FAR_DDR: ... except the ROM image, which stays in block RAM (the broker's and
+                                       // gs_accel's ROM_BRAM): ROM reads are its block memories', banks 00/01 the queue's
     parameter int ACC_EXP   = 0,       // ACCEL_SHADOW: gs_accel's expansion banks; it is compared in runs with +exp= this
     parameter bit ACC_TRACE = 1'b0,    // ACCEL_SHADOW: gs_accel with its trace of the socket's cycles (gs_accel_trace);
                                        // every entry is compared with the cycle the machine saw
@@ -250,7 +252,8 @@ module tb_gs_broker #(
     // it reads WRONG in the clk after the launch, like their bytes - and a fill is made
     // from the register)
     logic [127:0]       far_line = '0;
-    always_ff @(posedge clk) far_line <= ((FAR_DDR & xq_rsel) ? xq_rline : lm_risrom ? rom_line : xq_rsel ? xq_rline : ram_line) ^ {128{far_bad}};
+    localparam bit ROM_DDR = FAR_DDR & ~ROM_BRAM;    // the ROM image is in the expansion memory
+    always_ff @(posedge clk) far_line <= ((ROM_DDR & xq_rsel) ? xq_rline : lm_risrom ? rom_line : xq_rsel ? xq_rline : ram_line) ^ {128{far_bad}};
     // expansion memory behind gs_accel_exp (EXP_DDR)
     logic               lm_rexp, xq_rwait, xq_rsel, xq_wbusy, xq_ovf, xq_req, xq_skip_w, xq_mir;
     bit                 wb_en = 0;                    // +wbforce
@@ -297,7 +300,7 @@ module tb_gs_broker #(
 
     gs_accel_broker #(.STEP_CLKS(STEP_CLKS), .ADDR_CLKS(ADDR_CLKS), .PARK_ADDR(PARK), .DATA_LATE(DATA_LATE), .RA_COPIES(RA_COPIES), .CE_COPIES(4),
                       .NEAR(NEAR), .NEAR_AW(NEAR_AW), .NEAR_KW(NEAR_KW), .SOCK_PRE(SOCK_PRE), .FAR_CLKS(FAR_CLKS),
-                      .EXP_WAIT(EXP_DDR), .FAR_DDR(FAR_DDR), .NEAR_SPLIT(NEAR_SPLIT), .NEAR_LINE(NEAR_LINE), .SLOW_COPY(SLOW_COPY)) u_brk (
+                      .EXP_WAIT(EXP_DDR), .FAR_DDR(FAR_DDR), .ROM_BRAM(ROM_BRAM), .NEAR_SPLIT(NEAR_SPLIT), .NEAR_LINE(NEAR_LINE), .SLOW_COPY(SLOW_COPY)) u_brk (
         .clk(clk), .rst_n(rst_n),
         .native_i(native_w), .mem_bypass_i(bypass_w),
         .cxrom_local_i(cfg_cxrom[0]), .exp_banks_i(cfg_exp[6:0]), .slow_local_i(slow_w),
@@ -315,7 +318,7 @@ module tb_gs_broker #(
         .cpu_vpa_i(cpu_vpa), .cpu_vda_i(cpu_vda), .cpu_vp_n_i(cpu_vp_n), .cpu_na_i(cpu_na), .cpu_nst_i(cpu_nst), .cpu_rdy_i(cpu_rdy_out),
         .lm_ren_o(lm_ren_c), .lm_ram_ra_o(lm_ram_ra_c), .lm_rom_ra_o(lm_rom_ra_c), .lm_raddr_o(lm_raddr),
         .lm_ram_rdata_i(xq_rsel ? xq_rdata : (lm_ram_rdata ^ {8{far_bad}})),
-        .lm_rom_rdata_i((FAR_DDR & xq_rsel) ? xq_rdata : (lm_rom_rdata ^ {8{far_bad}})),
+        .lm_rom_rdata_i((ROM_DDR & xq_rsel) ? xq_rdata : (lm_rom_rdata ^ {8{far_bad}})),
         .lm_rexp_o(lm_rexp), .lm_rwait_i(xq_rwait), .lm_wbusy_i(xq_wbusy | wb_force),
         .nm_ren_hi_o(nm_ren_hi), .nm_ra_hi_o(nm_ra_hi),
         .nm_dwen_o(nm_dwen), .nm_lfill_o(nm_lfill), .lm_risrom_o(lm_risrom),
@@ -376,7 +379,7 @@ module tb_gs_broker #(
         .clk(clk), .rst_n(rst_n),
         .start_i(copy_start), .ready_i(enabled & running),
         .hold_o(copy_hold), .idle_a_o(copy_a), .held_i(copy_held), .idle_stb_i(copy_stb), .idle_d_i(copy_d),
-        .wbusy_i(FAR_DDR & xq_wbusy),
+        .wbusy_i(ROM_DDR & xq_wbusy),
         .nm_flush_o(copy_flush), .nm_flush_idx_o(copy_fidx),
         .rom_we_o(copy_we), .rom_wa_o(copy_wa), .rom_wd_o(copy_wd),
         .busy_o(copy_busy), .valid_o(copy_valid), .usable_o(copy_usable), .sum_o(copy_sum), .copies_o(copy_copies)
@@ -410,7 +413,7 @@ module tb_gs_broker #(
         // clks wide), at the image's physical address, while the core is held
         logic        copy_we_q = 1'b0;
         always_ff @(posedge clk) copy_we_q <= copy_we;
-        wire        rc_wr = FAR_DDR & copy_we & ~copy_we_q;
+        wire        rc_wr = ROM_DDR & copy_we & ~copy_we_q;
         wire        x_wr = lm_wen & (FAR_DDR | (|lm_waddr[23:17]));
         wire [23:0] x_ra = FAR_DDR ? (lm_risrom ? {6'b111111, lm_rom_ra[17:0]} : lm_raddr) :
                            (SLOW_COPY & lm_raddr[23]) ? {7'd0, lm_raddr[16:0]} : {1'b0, lm_raddr[22:0]};
@@ -441,7 +444,7 @@ module tb_gs_broker #(
         assign xq_mir    = mir_q | (SLOW_COPY & lm_wen & lm_wfwd);
         initial begin #100; if (cfg_exp >= 126) u_xmem.mem[TOP_A] = TOP_D; end
         // (FAR_DDR) the ROM image is in the memory from the start where the bench presets it
-        initial begin wait (rom_loaded); #1; if (FAR_DDR && ROM_PRESET) for (int i = 0; i < (1<<17); i++) u_xmem.mem[24'hFE0000 + i] = rom_ref[i]; end
+        initial begin wait (rom_loaded); #1; if (ROM_DDR && ROM_PRESET) for (int i = 0; i < (1<<17); i++) u_xmem.mem[24'hFE0000 + i] = rom_ref[i]; end
         always @(posedge clk) if (rst_n && xq_ovf) begin $display("ERROR: the expansion memory's queue overflowed"); $finish; end
         // every byte the broker takes from it is the byte the mirror holds (at the address the
         // queue took the read at; the memory answers in order)
@@ -473,7 +476,7 @@ module tb_gs_broker #(
                 for (int a = 0; a < (1<<17); a++) if (u_xmem.mem[a] !== lram[a]) k++;
                 if (k != 0) err($sformatf("the expansion memory's banks 00/01 differ from what was written to them in %0d bytes", k));
                 k = 0;
-                for (int a = 0; a < (1<<18); a++) if (u_xmem.mem[24'hFC0000 + a] !== lrom[a]) k++;
+                if (ROM_DDR) for (int a = 0; a < (1<<18); a++) if (u_xmem.mem[24'hFC0000 + a] !== lrom[a]) k++;
                 if (k != 0) err($sformatf("the expansion memory's ROM image differs from the design's in %0d bytes", k));
             end
         end
@@ -1573,7 +1576,7 @@ module tb_gs_broker #(
             .m_wdata_i(am_wdata), .m_rvalid_o(am_rvalid), .m_rdata_o(am_rdata)
         );
         initial begin #100; if (cfg_exp >= 126) u_amem.mem[TOP_A] = TOP_D; end
-        initial begin wait (rom_loaded); #1; if (FAR_DDR && ROM_PRESET) for (int i = 0; i < (1<<17); i++) u_amem.mem[24'hFE0000 + i] = rom_ref[i]; end
+        initial begin wait (rom_loaded); #1; if (ROM_DDR && ROM_PRESET) for (int i = 0; i < (1<<17); i++) u_amem.mem[24'hFE0000 + i] = rom_ref[i]; end
         assign am_busy_w = u_acc.g_exp.u_exp.busy_o;
         // at the end of the run: gs_accel's expansion memory holds what the design's does -
         // the expansion banks, and (SLOW_COPY) the copy of Mega II RAM in its first 128K
@@ -1585,7 +1588,7 @@ module tb_gs_broker #(
                 if (SLOW_COPY) for (int a = 0; a < (1<<17); a++) if (u_amem.mem[(FAR_DDR ? 24'hE00000 : 24'h0) + a] !== lslow[a]) k2++;
                 if (FAR_DDR) begin
                     for (int a = 0; a < (1<<17); a++) if (u_amem.mem[a] !== lram[a]) k++;
-                    for (int a = 0; a < (1<<18); a++) if (u_amem.mem[24'hFC0000 + a] !== lrom[a]) k++;
+                    if (ROM_DDR) for (int a = 0; a < (1<<18); a++) if (u_amem.mem[24'hFC0000 + a] !== lrom[a]) k++;
                 end
             end
             if (k != 0) err($sformatf("gs_accel's expansion memory differs from the design's in %0d bytes", k));
@@ -1595,7 +1598,7 @@ module tb_gs_broker #(
         assign {am_ready, am_rvalid} = '0; assign am_rdata = '0;
         assign am_busy_w = 1'b0;
     end
-    gs_accel #(.NEAR_KW(NEAR_KW), .EXP_BANKS(ACC_EXP), .EXP_DDR(EXP_DDR), .NEAR_SPLIT(NEAR_SPLIT), .NEAR_LINE(NEAR_LINE), .SLOW_COPY(SLOW_COPY), .FAR_DDR(FAR_DDR), .TRACE(ACC_TRACE), .SIM_ROM_VALID(ROM_PRESET)) u_acc (
+    gs_accel #(.NEAR_KW(NEAR_KW), .EXP_BANKS(ACC_EXP), .EXP_DDR(EXP_DDR), .NEAR_SPLIT(NEAR_SPLIT), .NEAR_LINE(NEAR_LINE), .SLOW_COPY(SLOW_COPY), .FAR_DDR(FAR_DDR), .ROM_BRAM(ROM_BRAM), .TRACE(ACC_TRACE), .SIM_ROM_VALID(ROM_PRESET)) u_acc (
         .exp_ready_i(1'b1), .m_req_o(am_req), .m_ready_i(am_ready), .m_we_o(am_we), .m_addr_o(am_addr),
         .m_wdata_o(am_wdata), .m_rvalid_i(am_rvalid), .m_rdata_i(am_rdata),
         .clk(clk), .rst_n(rst_n),
@@ -1654,7 +1657,7 @@ module tb_gs_broker #(
         end
     end
     // (NEAR_LINE: sixteen bytes wide - word w of a line in block [w][k])
-    for (genvar w = 0; w < ((NEAR_LINE && !FAR_DDR) ? 8 : 0); w++) begin : g_accw
+    for (genvar w = 0; w < ((NEAR_LINE && !ROM_DDR) ? 8 : 0); w++) begin : g_accw
         for (genvar k = 0; k < 8; k++) begin : g_acck
             initial begin
                 wait (rom_loaded);
