@@ -4,9 +4,17 @@ roll_timing.py — one-line (or JSON) timing digest of Gowin *_tr_content.html r
 
 Pulls the numbers a timing-closure campaign compares across rolls:
   - setup / hold violated endpoint counts (the build.sh verdict),
-  - per-clock worst setup and hold slack, taken from the 25-worst-path tables
-    (a clock absent from a table has every path better than the 25th worst,
-    shown as ">=" that value),
+  - per-clock worst SETUP slack. Two sources: Gowin's "Max Frequency Summary"
+    gives, for every clock, actual Fmax = 1 / (period - worst same-clock setup
+    slack), so period - 1/Fmax_actual is the exact worst over the paths that
+    start and end in that clock (checked on every committed report: equal to
+    the table to 0.001 ns). Paths from ANOTHER clock into it appear only in the
+    Setup Paths Table (the 25 worst paths by default; more with report_timing
+    -max_paths N). The reported worst is the minimum of the two, exact when
+    the clock is in the table or the Fmax value is below the table's last row;
+    otherwise the table's last row is a guaranteed lower bound, shown ">=".
+  - per-clock worst HOLD slack from the Hold Paths Table only (there is no
+    hold Fmax): exact when the clock is in the table, else ">=" its last row,
   - per-clock setup / hold TNS (Total Negative Slack) and endpoint counts,
   - per-clock constraint vs. actual Fmax.
 
@@ -17,6 +25,8 @@ Usage:
                                                        # + a MIN row (worst slack per clock)
 The MIN row is the number the no-skating rule asks for: the minimum margin per
 clock across every roll of the same source (docs/gotchas.md, Timing closure).
+It is always filled: a ">=" there means a lower bound from a roll whose table
+did not reach that clock (raise -max_paths in the SDC to make it exact).
 """
 import argparse, html, json, os, re, sys
 
@@ -100,48 +110,98 @@ def count_after(toks, label):
     return None
 
 
+def setup_slack_from_fmax(fmax):
+    """clock -> worst setup slack (ns) from constraint vs actual Fmax (MHz)."""
+    out = {}
+    for clk, (constr, actual) in fmax.items():
+        if constr and actual:
+            out[clk] = round(1000.0 / constr - 1000.0 / actual, 3)
+    return out
+
+
+def resolve_worst(clocks, table, floor, intra=None):
+    """Split clocks into exact worst slacks and guaranteed lower bounds.
+    table: clock -> worst listed path into it (may be a cross-clock path);
+    floor: slack of the table's last row (every unlisted path is >= it);
+    intra: clock -> exact worst same-clock slack (setup only, from Fmax)."""
+    intra = intra or {}
+    exact, bound = {}, {}
+    for clk in clocks:
+        t, i = table.get(clk), intra.get(clk)
+        if t is not None:
+            exact[clk] = min(t, i) if i is not None else t
+        elif i is not None and (floor is None or i <= floor):
+            exact[clk] = i
+        elif floor is not None:
+            bound[clk] = floor
+    return exact, bound
+
+
 def digest(path):
     toks = tokens(path)
-    setup, setup_nth = parse_paths_table(toks, "Setup Paths Table")
-    hold, hold_nth = parse_paths_table(toks, "Hold Paths Table")
+    setup_tbl, setup_nth = parse_paths_table(toks, "Setup Paths Table")
+    hold_tbl, hold_nth = parse_paths_table(toks, "Hold Paths Table")
+    fmax = parse_fmax(toks)
+    tns = parse_tns(toks)
+    intra = setup_slack_from_fmax(fmax)
+    clocks = []
+    for k in list(fmax) + list(tns) + list(setup_tbl) + list(hold_tbl):
+        if k not in clocks:
+            clocks.append(k)
+    setup, setup_lb = resolve_worst(clocks, setup_tbl, setup_nth, intra)
+    hold, hold_lb = resolve_worst(clocks, hold_tbl, hold_nth)
     return {
         "report": path,
+        "clocks": clocks,
         "setup_violations": count_after(toks, "Numbers of Setup Violated Endpoints"),
         "hold_violations": count_after(toks, "Numbers of Hold Violated Endpoints"),
-        "worst_setup": setup,       # clock -> ns (only clocks present among the 25 worst)
-        "worst_hold": hold,
-        "setup_table_floor": setup_nth,  # a clock not listed is >= this
+        "worst_setup": setup,            # clock -> ns, exact
+        "setup_lower_bound": setup_lb,   # clock -> ns, worst is >= this (not exact)
+        "worst_setup_intra": intra,      # clock -> ns, same-clock paths only (Fmax-derived)
+        "worst_setup_table": setup_tbl,  # clock -> ns, worst listed path into the clock
+        "worst_hold": hold,              # clock -> ns, exact (from the table)
+        "hold_lower_bound": hold_lb,
+        "setup_table_floor": setup_nth,  # slack of the table's last listed row
         "hold_table_floor": hold_nth,
-        "tns": parse_tns(toks),     # clock -> {setup:(tns,n), hold:(tns,n)}
-        "fmax": parse_fmax(toks),   # clock -> (constraint, actual)
+        "tns": tns,                      # clock -> {setup:(tns,n), hold:(tns,n)}
+        "fmax": fmax,                    # clock -> (constraint, actual)
     }
 
 
-def fmt_slack(d, clk, floor):
-    if clk in d:
-        return f"{d[clk]:+.3f}"
-    if floor is not None:
-        return f">={floor:+.3f}"
+def fmt_slack(exact, bound, clk):
+    if clk in exact:
+        return f"{exact[clk]:+.3f}"
+    if clk in bound:
+        return f">={bound[clk]:+.3f}"
     return "-"
 
 
+def lower(exact, bound, clk):
+    """(value, is_bound) usable as a guaranteed margin, or None."""
+    if clk in exact:
+        return (exact[clk], False)
+    if clk in bound:
+        return (bound[clk], True)
+    return None
+
+
 def clocks_of(d):
-    seen = []
-    for k in list(d["fmax"]) + list(d["tns"]) + list(d["worst_setup"]) + list(d["worst_hold"]):
-        if k not in seen:
-            seen.append(k)
-    return seen
+    return d["clocks"]
 
 
 def print_block(d):
     print(f"{d['report']}")
     print(f"  setup violations: {d['setup_violations']}   hold violations: {d['hold_violations']}")
-    print(f"  {'clock':<12} {'w.setup':>9} {'w.hold':>9} {'TNS.s':>9} {'#':>4} {'constr':>9} {'Fmax':>9}")
+    print(f"  (w.setup/w.hold: worst over all paths into the clock, '>=' = lower bound from the"
+          f" table's last row; same-clk: exact worst same-clock setup slack from the Fmax summary)")
+    print(f"  {'clock':<12} {'w.setup':>9} {'same-clk':>9} {'w.hold':>9} {'TNS.s':>9} {'#':>4} {'constr':>9} {'Fmax':>9}")
     for clk in clocks_of(d):
         tns = d["tns"].get(clk, {}).get("setup", (0.0, 0))
         fm = d["fmax"].get(clk, (None, None))
-        print(f"  {clk:<12} {fmt_slack(d['worst_setup'], clk, d['setup_table_floor']):>9} "
-              f"{fmt_slack(d['worst_hold'], clk, d['hold_table_floor']):>9} "
+        intra = d["worst_setup_intra"].get(clk)
+        print(f"  {clk:<12} {fmt_slack(d['worst_setup'], d['setup_lower_bound'], clk):>9} "
+              f"{(f'{intra:+.3f}' if intra is not None else '-'):>9} "
+              f"{fmt_slack(d['worst_hold'], d['hold_lower_bound'], clk):>9} "
               f"{tns[0]:>9.3f} {tns[1]:>4} "
               f"{(fm[0] if fm[0] is not None else float('nan')):>9.3f} "
               f"{(fm[1] if fm[1] is not None else float('nan')):>9.3f}")
@@ -165,28 +225,27 @@ def print_summary(ds):
         name = parts[-4] if len(parts) >= 4 and parts[-3] == "impl" else os.path.basename(d["report"])
         cells = []
         for c in clocks:
-            s = fmt_slack(d["worst_setup"], c, d["setup_table_floor"])
-            h = fmt_slack(d["worst_hold"], c, d["hold_table_floor"])
+            s = fmt_slack(d["worst_setup"], d["setup_lower_bound"], c)
+            h = fmt_slack(d["worst_hold"], d["hold_lower_bound"], c)
             cells.append(f"{s + '/' + h:>16}")
-            if c in d["worst_setup"]:
-                mins.setdefault(c, [None, None])
-                v = d["worst_setup"][c]
-                mins[c][0] = v if mins[c][0] is None else min(mins[c][0], v)
-            if c in d["worst_hold"]:
-                mins.setdefault(c, [None, None])
-                v = d["worst_hold"][c]
-                mins[c][1] = v if mins[c][1] is None else min(mins[c][1], v)
+            m = mins.setdefault(c, [None, None])
+            for k, lo in enumerate((lower(d["worst_setup"], d["setup_lower_bound"], c),
+                                    lower(d["worst_hold"], d["hold_lower_bound"], c))):
+                if lo is not None and (m[k] is None or lo[0] < m[k][0]):
+                    m[k] = lo
         sv = d["setup_violations"]; hv = d["hold_violations"]
         print(f"{name:<{name_w}} {str(sv):>5} {str(hv):>5}  " + " ".join(cells))
     if len(ds) > 1:
         cells = []
         for c in clocks:
             m = mins.get(c, [None, None])
-            s = f"{m[0]:+.3f}" if m[0] is not None else "-"
-            h = f"{m[1]:+.3f}" if m[1] is not None else "-"
+            s = ("-" if m[0] is None else (">=" if m[0][1] else "") + f"{m[0][0]:+.3f}")
+            h = ("-" if m[1] is None else (">=" if m[1][1] else "") + f"{m[1][0]:+.3f}")
             cells.append(f"{s + '/' + h:>16}")
         print(f"{'MIN':<{name_w}} {'':>5} {'':>5}  " + " ".join(cells))
-    print("cells are worst setup/hold slack in ns; '>=' = not among the 25 worst paths; MIN = across rolls")
+    print("cells are worst setup/hold slack in ns: setup = min(Fmax-derived same-clock worst, "
+          "listed cross-clock paths), hold from the listed paths; '>=' = guaranteed lower bound "
+          "(clock below the table's reach; raise report_timing -max_paths for exact); MIN = across rolls")
 
 
 def main():
