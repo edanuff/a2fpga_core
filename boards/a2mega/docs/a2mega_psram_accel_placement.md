@@ -218,3 +218,19 @@ the ladder of full-core variants is 120 (both far memories on the DDR3, 220 bloc
 (ROM in block RAM, 156 free) → 248 (ROM and banks 00/01, 92 free), buying back the SANE tests'
 ticks in roughly 60/40 proportion. A banks-00/01-only variant would need a third parameter; the
 broker's `far_x` is the one place that decides which far reads leave the queue.
+
+Between a whole far memory in block RAM and none, there are hybrids (Ed, 11-29), and which one
+fits depends on whether the consumer is latency-bound or throughput-bound:
+
+- *Byte interleave* (even bytes block RAM, odd bytes DDR3) halves the DDR3 access count for a
+  consumer that issues independent single-byte fetches with its own pipelining: the DOC's 32
+  oscillators, if complex music ever starves them on the DDR3. It does not fit the accelerator,
+  whose far reads are 16-byte line fills: every line would still wait for its DDR3 half.
+- *Line interleave* (an address bit picks the source per 16-byte line) is the latency-bound
+  shape: each miss goes wholly to one source, so the ticks recovered scale with the blocks spent
+  (the ROM at 32 blocks for about half of the 64-block gain). `far_x` is already an address
+  predicate and the ROM copy would write only its lines; any power-of-two fraction is a parameter.
+- *A bigger near memory*: the line cache is 16 KB in 9 blocks including tags, and the SANE loss
+  is its capacity misses, so 32 KB for 9 more blocks may buy more than 64 blocks of whole-ROM
+  placement. The hit/miss telemetry (words 4/5) measures it on the bench; one more tag bit lands
+  on the near-memory to core loop, the critical path, so it needs a roll to confirm.
