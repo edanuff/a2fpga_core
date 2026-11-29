@@ -125,16 +125,23 @@ def resolve_worst(clocks, table, floor, intra=None):
     floor: slack of the table's last row (every unlisted path is >= it);
     intra: clock -> exact worst same-clock slack (setup only, from Fmax)."""
     intra = intra or {}
-    exact, bound = {}, {}
+    exact, bound, suspect = {}, {}, {}
     for clk in clocks:
         t, i = table.get(clk), intra.get(clk)
         if t is not None:
             exact[clk] = min(t, i) if i is not None else t
+            # A same-clock path worse than the listed worst would itself be
+            # listed when it lies within the table's reach. If the Fmax value
+            # is below the table's last row yet no such row exists, the two
+            # sources contradict each other: keep the table's reading and flag it.
+            if i is not None and i < t - 0.002 and floor is not None and i < floor:
+                exact[clk] = t
+                suspect[clk] = i
         elif i is not None and (floor is None or i <= floor):
             exact[clk] = i
         elif floor is not None:
             bound[clk] = floor
-    return exact, bound
+    return exact, bound, suspect
 
 
 def digest(path):
@@ -148,8 +155,8 @@ def digest(path):
     for k in list(fmax) + list(tns) + list(setup_tbl) + list(hold_tbl):
         if k not in clocks:
             clocks.append(k)
-    setup, setup_lb = resolve_worst(clocks, setup_tbl, setup_nth, intra)
-    hold, hold_lb = resolve_worst(clocks, hold_tbl, hold_nth)
+    setup, setup_lb, setup_q = resolve_worst(clocks, setup_tbl, setup_nth, intra)
+    hold, hold_lb, _ = resolve_worst(clocks, hold_tbl, hold_nth)
     return {
         "report": path,
         "clocks": clocks,
@@ -157,6 +164,8 @@ def digest(path):
         "hold_violations": count_after(toks, "Numbers of Hold Violated Endpoints"),
         "worst_setup": setup,            # clock -> ns, exact
         "setup_lower_bound": setup_lb,   # clock -> ns, worst is >= this (not exact)
+        "setup_fmax_contradiction": setup_q,  # clock -> Fmax-derived ns below the table's
+                                         # reach but not listed; table reading kept, cell marked "?"
         "worst_setup_intra": intra,      # clock -> ns, same-clock paths only (Fmax-derived)
         "worst_setup_table": setup_tbl,  # clock -> ns, worst listed path into the clock
         "worst_hold": hold,              # clock -> ns, exact (from the table)
@@ -168,9 +177,9 @@ def digest(path):
     }
 
 
-def fmt_slack(exact, bound, clk):
+def fmt_slack(exact, bound, clk, suspect=None):
     if clk in exact:
-        return f"{exact[clk]:+.3f}"
+        return f"{exact[clk]:+.3f}" + ("?" if suspect and clk in suspect else "")
     if clk in bound:
         return f">={bound[clk]:+.3f}"
     return "-"
@@ -193,13 +202,17 @@ def print_block(d):
     print(f"{d['report']}")
     print(f"  setup violations: {d['setup_violations']}   hold violations: {d['hold_violations']}")
     print(f"  (w.setup/w.hold: worst over all paths into the clock, '>=' = lower bound from the"
-          f" table's last row; same-clk: exact worst same-clock setup slack from the Fmax summary)")
+          f" table's last row; same-clk: worst same-clock setup slack from the Fmax summary;"
+          f" '?' = Fmax summary claims a worse path than the table lists within its reach)")
+    for clk, v in d["setup_fmax_contradiction"].items():
+        print(f"  !! {clk}: Fmax summary implies {v:+.3f} ns but no such path is listed (table reaches"
+              f" {d['setup_table_floor']:+.3f}); table reading kept. Check SDC exceptions on this clock.")
     print(f"  {'clock':<12} {'w.setup':>9} {'same-clk':>9} {'w.hold':>9} {'TNS.s':>9} {'#':>4} {'constr':>9} {'Fmax':>9}")
     for clk in clocks_of(d):
         tns = d["tns"].get(clk, {}).get("setup", (0.0, 0))
         fm = d["fmax"].get(clk, (None, None))
         intra = d["worst_setup_intra"].get(clk)
-        print(f"  {clk:<12} {fmt_slack(d['worst_setup'], d['setup_lower_bound'], clk):>9} "
+        print(f"  {clk:<12} {fmt_slack(d['worst_setup'], d['setup_lower_bound'], clk, d['setup_fmax_contradiction']):>9} "
               f"{(f'{intra:+.3f}' if intra is not None else '-'):>9} "
               f"{fmt_slack(d['worst_hold'], d['hold_lower_bound'], clk):>9} "
               f"{tns[0]:>9.3f} {tns[1]:>4} "
@@ -225,7 +238,7 @@ def print_summary(ds):
         name = parts[-4] if len(parts) >= 4 and parts[-3] == "impl" else os.path.basename(d["report"])
         cells = []
         for c in clocks:
-            s = fmt_slack(d["worst_setup"], d["setup_lower_bound"], c)
+            s = fmt_slack(d["worst_setup"], d["setup_lower_bound"], c, d["setup_fmax_contradiction"])
             h = fmt_slack(d["worst_hold"], d["hold_lower_bound"], c)
             cells.append(f"{s + '/' + h:>16}")
             m = mins.setdefault(c, [None, None])
@@ -245,7 +258,8 @@ def print_summary(ds):
         print(f"{'MIN':<{name_w}} {'':>5} {'':>5}  " + " ".join(cells))
     print("cells are worst setup/hold slack in ns: setup = min(Fmax-derived same-clock worst, "
           "listed cross-clock paths), hold from the listed paths; '>=' = guaranteed lower bound "
-          "(clock below the table's reach; raise report_timing -max_paths for exact); MIN = across rolls")
+          "(clock below the table's reach; raise report_timing -max_paths for exact); "
+          "'?' = Fmax summary contradicts the table (table kept; see the per-report block); MIN = across rolls")
 
 
 def main():
