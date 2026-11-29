@@ -14,16 +14,28 @@
 #
 # Usage:
 #   tools/roll_farm.sh <board> [-n ROLLS] [-j PARALLEL] [-g GPRJ] [-o DIR]
-#                      [-s SEED[,SEED...]] [-t SECS] [-k] [--dry-run]
+#                      [-s SEED[,SEED...]] [-t SECS] [-c SECS] [-k] [--dry-run]
 #     -n ROLLS     rolls to run (default 3)
-#     -j PARALLEL  concurrent rolls (default: min(ROLLS, cores-2); each roll is
-#                  one core and ~1.6 GB for the 138B full core)
+#     -j PARALLEL  concurrent rolls (default: min(ROLLS, 3)). Each roll is one
+#                  core and ~1.6-2 GB, but the single-threaded routers contend
+#                  for memory bandwidth, not cores: on the M1 Ultra (20 cores,
+#                  64 GB) nine 138B full-core rolls at once each ran at about a
+#                  third of their solo speed (CPU 12 min against 40 min wall;
+#                  load average 11-12, RAM 18 GB), while three at once stayed
+#                  near the solo time. Raise -j only with a measured machine.
 #     -g GPRJ      project file (same as GPRJ=; default: first .gprj alphabetically)
 #     -o DIR       farm directory (default $ROLL_FARM_DIR or $TMPDIR/a2fpga_rolls,
 #                  then <proj>_<stamp>/ under it)
 #     -s SEEDS     explicit BUILD_DATETIME seeds (14 digits each, comma-separated);
 #                  reproduces a recorded roll; overrides -n
-#     -t SECS      BUILD_TIMEOUT per roll (passed to build.sh; its default applies)
+#     -t SECS      BUILD_TIMEOUT per roll: a WALL-clock cap (build.sh's default
+#                  applies). Under contention wall time stretches well past CPU
+#                  time, so a wall cap kills seeds that would finish alone.
+#     -c SECS      BUILD_CPU_TIMEOUT per roll: a cap on gw_sh's own CPU seconds,
+#                  the fair measure of a roll when rolls share the machine. With
+#                  -c and no -t the wall cap is set to SECS x max(3, PARALLEL)
+#                  so only the CPU cap decides. (The .rpt.txt "Total Time and
+#                  Memory Usage" line records CPU vs elapsed for finished rolls.)
 #     -k           keep the per-roll working copies (default: delete them after
 #                  harvesting; results/ is always kept)
 #     --dry-run    set up nothing, print the plan
@@ -33,7 +45,8 @@
 #
 # Output (<farm>/):
 #   results/roll_N/      build.log, impl/pnr/<proj>.fs, .rpt.txt, _tr_content.html,
-#                        meta.txt (seed, exit code, wall time, sha256, source commit)
+#                        meta.txt (seed, exit code, wall + PnR CPU time, sha256,
+#                        source commit)
 #   summary.txt          one row per roll + MIN row (tools/roll_timing.py --summary)
 #   summary.json         the same digests as JSON
 # Exit status: 0 when every roll passed build.sh's gate (0 setup + 0 hold), else 1.
@@ -47,7 +60,7 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 board="${1:-}"
 [[ -n "$board" && "$board" != -* ]] || {
-    sed -n '2,45p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,/^set -uo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'
     exit 2
 }
 shift
@@ -58,6 +71,7 @@ gprj="${GPRJ:-}"
 farm=""
 seeds=""
 timeout_s="${BUILD_TIMEOUT:-}"
+cpu_s="${BUILD_CPU_TIMEOUT:-}"
 keep=0
 dry=0
 while [[ $# -gt 0 ]]; do
@@ -68,6 +82,7 @@ while [[ $# -gt 0 ]]; do
         -o) farm="$2"; shift 2 ;;
         -s) seeds="$2"; shift 2 ;;
         -t) timeout_s="$2"; shift 2 ;;
+        -c) cpu_s="$2"; shift 2 ;;
         -k) keep=1; shift ;;
         --dry-run) dry=1; shift ;;
         *) echo "unknown option: $1"; exit 2 ;;
@@ -97,12 +112,22 @@ else
     done
 fi
 
-# Parallelism default: leave two cores for the OS; macOS reports physical cores
-# via hw.physicalcpu (the M1 Ultra's efficiency cores run gw_sh noticeably slower).
+# Parallelism default: three. Cores are not the limit (the M1 Ultra has 20);
+# memory bandwidth between single-threaded routers is — see the -j note above.
+# Measured 2026-11-28 by the a2mega 1.0a5 bring-up session on 138B full-core
+# rolls: -j 9 = each roll at ~1/3 speed and 8 of 9 killed by a 3300 s wall cap.
 if [[ -z "$par" ]]; then
-    cores="$(sysctl -n hw.physicalcpu 2>/dev/null || nproc 2>/dev/null || echo 4)"
-    par=$(( cores - 2 )); (( par < 1 )) && par=1
+    par=3
     (( par > rolls )) && par="$rolls"
+fi
+[[ "$rolls" =~ ^[0-9]+$ && "$rolls" -ge 1 ]] || { echo "-n must be a positive integer"; exit 2; }
+[[ "$par" =~ ^[0-9]+$ && "$par" -ge 1 ]] || { echo "-j must be a positive integer"; exit 2; }
+[[ -z "$timeout_s" || "$timeout_s" =~ ^[0-9]+$ ]] || { echo "-t must be seconds"; exit 2; }
+[[ -z "$cpu_s" || "$cpu_s" =~ ^[0-9]+$ ]] || { echo "-c must be seconds"; exit 2; }
+# A CPU cap without a wall cap: widen the wall cap so the CPU cap is the one that
+# decides (under contention wall ~ CPU x contention; x3 at -j 3, more beyond).
+if [[ -n "$cpu_s" && -z "$timeout_s" ]]; then
+    mult=$(( par > 3 ? par : 3 )); timeout_s=$(( cpu_s * mult ))
 fi
 
 if [[ -z "$farm" ]]; then
@@ -118,6 +143,7 @@ echo ">> Board:    $board   Project: $gprj"
 echo ">> Source:   $commit$dirty"
 echo ">> gw_sh:    $gw_sh"
 echo ">> Rolls:    $rolls   Parallel: $par"
+echo ">> Caps:     wall ${timeout_s:-build.sh default}${timeout_s:+s}   cpu ${cpu_s:-none}${cpu_s:+s}"
 echo ">> Seeds:    ${seed_list[*]}"
 echo ">> Farm dir: $farm"
 if [[ "$dry" == 1 ]]; then echo "-- DRY RUN -- nothing set up"; exit 0; fi
@@ -153,6 +179,7 @@ run_roll() {
         export GPRJ="$gprj" BUILD_DATETIME="$seed" GW_SH="$gw_sh"
         export RESOURCE_BASELINE="${RESOURCE_BASELINE:-none}"
         [[ -n "$timeout_s" ]] && export BUILD_TIMEOUT="$timeout_s"
+        [[ -n "$cpu_s" ]] && export BUILD_CPU_TIMEOUT="$cpu_s"
         "$r/tools/build.sh" "$board" all
     ) > "$r/build.log" 2>&1
     rc=$?
@@ -192,6 +219,10 @@ for ((i = 1; i <= rolls; i++)); do
     rc="$(cat "$r/rc" 2>/dev/null || echo '?')"
     sha=""; [[ -f "$res/impl/pnr/$proj.fs" ]] && sha="$(shasum -a 256 "$res/impl/pnr/$proj.fs" | cut -c1-64)"
     pnr_time="$(grep -m1 'Total Time and Memory Usage' "$res/impl/pnr/$proj.rpt.txt" 2>/dev/null | sed 's/^ *//')"
+    # PnR CPU seconds from "CPU time = 0h 19m 9s" (empty when the roll was killed)
+    pnr_cpu="$(echo "$pnr_time" | sed -n 's/.*CPU time = \([0-9]*\)h \([0-9]*\)m \([0-9]*\)s.*/\1 \2 \3/p' | awk '{print $1*3600+$2*60+$3}')"
+    # ...and the watchdog's own figure when it killed the roll
+    [[ -z "$pnr_cpu" ]] && pnr_cpu="$(sed -n 's/^!! BUILD_CPU_TIMEOUT: gw_sh used \([0-9]*\)s CPU.*/\1/p; s/^!! BUILD_TIMEOUT: .*(gw_sh CPU \([0-9]*\)s).*/\1/p' "$res/build.log" 2>/dev/null | head -1)"
     {
         echo "board=$board"
         echo "project=$gprj"
@@ -200,6 +231,7 @@ for ((i = 1; i <= rolls; i++)); do
         echo "gw_sh=$gw_sh"
         echo "exit_code=$rc"
         echo "wall_seconds=$(cat "$r/wall" 2>/dev/null)"
+        echo "pnr_cpu_seconds=$pnr_cpu"
         echo "fs_sha256=$sha"
         echo "pnr=$pnr_time"
     } > "$res/meta.txt"
@@ -210,11 +242,12 @@ done
 
 {
     echo "# $board $gprj  source $commit$dirty  gw_sh $gw_sh"
-    echo "# $(date '+%Y-%m-%d %H:%M:%S')  rolls=$rolls parallel=$par"
+    echo "# $(date '+%Y-%m-%d %H:%M:%S')  rolls=$rolls parallel=$par  caps: wall ${timeout_s:-default}${timeout_s:+s} cpu ${cpu_s:-none}${cpu_s:+s}"
     for ((i = 1; i <= rolls; i++)); do
-        printf "# roll_%d seed %s exit %s wall %ss sha %s\n" "$i" "${seed_list[i-1]}" \
+        printf "# roll_%d seed %s exit %s wall %ss pnr_cpu %ss sha %s\n" "$i" "${seed_list[i-1]}" \
             "$(sed -n 's/^exit_code=//p' "$farm/results/roll_$i/meta.txt")" \
             "$(sed -n 's/^wall_seconds=//p' "$farm/results/roll_$i/meta.txt")" \
+            "$(sed -n 's/^pnr_cpu_seconds=//p' "$farm/results/roll_$i/meta.txt")" \
             "$(sed -n 's/^fs_sha256=//p' "$farm/results/roll_$i/meta.txt" | cut -c1-8)"
     done
     if [[ ${#reports[@]} -gt 0 ]]; then
