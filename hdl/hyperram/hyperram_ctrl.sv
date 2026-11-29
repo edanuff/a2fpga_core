@@ -1040,8 +1040,7 @@ module hyperram_ctrl #(
     // Read arrival as seen from clk. arr_cyc changes at the clk_mem edge
     // that toggles done_tgl_m, and the next issue() comes at least one clk
     // after the front end has seen that done, so this copy is current then.
-    logic [3:0]  arr_c;
-    always_ff @(posedge clk) arr_c <= arr_cyc;
+    logic [3:0]  arr_c;                // (captured below: directly, or through the HS_RETIME half-cycle stage)
     logic        cal_vfy;            // verify reads at the chosen tap
     logic        cal_wr2;            // second pattern write
     logic [1:0]  cal_try;
@@ -1056,13 +1055,34 @@ module hyperram_ctrl #(
     logic        done_tgl_s, err_s, lat2x_s, mism_s, por_done_s;
     logic [1:0]  rq_wp_s;
     generate if (HS_RETIME) begin : g_hs_retime
+        // Through a half-cycle stage on clk_mem's FALLING edge, then the clk
+        // capture. clk's edge coincides with a clk_mem rising edge (2:1, one
+        // PLL), so a clk register capturing a clk_mem register directly has only
+        // its routing delay as hold margin: 0.36-0.49 ns on the 138B full core
+        // (8 hold violations, 2026-11-28). Launched at the fall, the data reaches
+        // the clk capture 4.6 ns later - hold by construction and 4.6 ns of setup
+        // for a flop-to-flop hop. No latency change: the _m registers move only
+        // at rising edges, so the fall sees the same value the clk edge did.
+        logic        done_tgl_n, err_n, lat2x_n, mism_n, por_done_n;
+        logic [1:0]  rq_wp_n;
+        logic [3:0]  arr_n;
+        always_ff @(negedge clk_mem) begin
+            done_tgl_n <= done_tgl_m;
+            err_n      <= err_m;
+            lat2x_n    <= lat2x_m;
+            mism_n     <= mism_m;
+            rq_wp_n    <= rq_wp_m;
+            por_done_n <= por_done_m;
+            arr_n      <= arr_cyc;
+        end
         always_ff @(posedge clk) begin
-            done_tgl_s <= done_tgl_m;
-            err_s      <= err_m;
-            lat2x_s    <= lat2x_m;
-            mism_s     <= mism_m;
-            rq_wp_s    <= rq_wp_m;
-            por_done_s <= por_done_m;
+            done_tgl_s <= done_tgl_n;
+            err_s      <= err_n;
+            lat2x_s    <= lat2x_n;
+            mism_s     <= mism_n;
+            rq_wp_s    <= rq_wp_n;
+            por_done_s <= por_done_n;
+            arr_c      <= arr_n;
         end
     end else begin : g_hs_direct
         assign done_tgl_s = done_tgl_m;
@@ -1071,6 +1091,7 @@ module hyperram_ctrl #(
         assign mism_s     = mism_m;
         assign rq_wp_s    = rq_wp_m;
         assign por_done_s = por_done_m;
+        always_ff @(posedge clk) arr_c <= arr_cyc;
     end endgenerate
 
     wire         done_evt = (done_tgl_s != done_seen) && (rq_rp == rq_wp_s);
