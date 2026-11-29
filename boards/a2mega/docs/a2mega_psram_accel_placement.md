@@ -165,3 +165,25 @@ the spine.
 | hold fix (11-28) | `hyperram_ctrl` HS_RETIME: the clk_mem-domain handshake and arrival registers are re-registered on clk_mem's FALLING edge before the clk capture (hold by construction, 4.6 ns of setup, no latency change since the `_m` registers move only at rising edges); a2p25 controller testbenches pass with and without HS_RETIME | |
 | farm round 2 (11-28) | 3 rolls of r8's configuration at 105 with the hold fix, **three concurrent** | roll_3: **2 setup / 0 hold** (the half-cycle stage works), clk_gs +0.120, clk_logic +0.131, clk_sym +0.031, clk_pix +0.046, **clk_mem −0.307** (the HyperRAM controller's own cone, the one the standalone test closed by +0.006); CPU 30m50 (placement 8m19, routing phase 1 22m07) against 42m23 wall — ×1.37 at three concurrent, so three is the farm's default. rolls 1 and 2 killed at the 3300 s wall cap in routing phase 1: the design's own routing variance (routing phase 1 has ranged 5–22 min of CPU across seeds of one source), hence the CPU cap (PR 44). sha `a077e609…`, seed 20261128185840 |
 | farm round 3 (11-28) | 6 rolls, three concurrent, CPU cap 2400 s (PR 44's `-c`); rolls 1–3 synthesized the controller before the early match flags (615b475a), rolls 4–6 after (the farm shares `hdl/` by symlink) | **Rolls 4, 5, 6: 0 setup / 0 hold, every clock above constraint — three clean rolls of three on the committed source.** The match flags took clk_mem from −0.547 (roll 2, old controller) to +1.060 / +0.872 / +0.956. Margins (setup, ns): roll 4 clk_logic +0.414, clk100 +0.086, clk_sym +0.229, clk_pix +0.268, clk_gs +0.023; **roll 5** clk_logic +0.860, clk100 +0.361, clk_sym +0.081, clk_pix +0.659, clk_gs +0.128 (CPU 908 s, seed 20261128195451, sha `98b5933e…`); roll 6 clk_logic +1.604, clk100 +0.021, clk_sym +0.048, clk_pix +0.075, clk_gs +0.015 (seed 20261128195452). Rolls 1 and 3 (old controller) killed at the 2400 s CPU cap, roll 2: 4 setup, all clk_mem. **Roll 5 adopted as the build of record** (`impl/pnr/a2mega_138B_1_0a5_psram_accel.fs`). The no-skating durability bar (≥ +0.5 on every clock over three rolls) is not met — clk100, clk_sym, clk_pix and clk_gs sit at hundredths to tenths on the usual 138B knife-edge — but closure is now reproducible rather than a lottery |
+
+## Round 4 (2026-11-28 night): the ROM image back in block RAM (`ROM_BRAM`)
+
+The benchmark on the full core (board #2, ten runs: 19.9 / 55.5 / 30.1 / 102.0 / 96.1 / 74.5,
+49.01 MHz) matched the accelerator-only card on the four near-memory tests and lost 10-14 % on
+the two SANE tests, whose far reads (ROM, banks 00/01) now cross to the DDR3 (FAR_DDR). With
+220 block RAMs free in the full core, gs_accel gained `ROM_BRAM` (commit 05c3fddc): FAR_DDR
+with the ROM image kept in its 64 blocks; the broker's `far_x` sends only non-ROM far reads to
+the expansion queue; the ROM copy writes block RAM again. Project
+`a2mega_138B_1_0a5_psram_accel_rb` (defines `A2MEGA_GS_ACCEL_ROM_BRAM`, SDC = the accel SDC plus
+the ROM blocks' multicycle exceptions scoped to `u_acc/`), Place 2 / Route 1, nothing pinned.
+
+| roll | seed | setup/hold | clk_gs | clk_pix | clk4x | cm_life | PnR CPU | sha |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 20261128225605 | 0/0 | +0.021 | +0.008m | +0.507 | +0.008m | 7 min | 8adeac63 |
+| 2 | 20261128225606 | 0/0 | +0.113 | +0.023 | +0.114 | +0.015m | 7 min | 9a7269c2 |
+| 3 | 20261128225607 | 0/0 | +0.261 | +0.039 | +0.592 | +0.050 | 7.7 min | **11bec917** (build of record) |
+
+Three of three, and each roll's placer ran in under 8 CPU minutes against 15-20 for the
+FAR_DDR-only rolls of round 3: the 64 ROM blocks beside the near memory are not what made the
+earlier rounds hard; the 128-block far memories of rounds 1-2 were, and half of them are still
+on the DDR3. BSRAM 184/340. Not flashed yet; the measure is the two float tests.
