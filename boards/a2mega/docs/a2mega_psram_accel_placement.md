@@ -186,4 +186,24 @@ the ROM blocks' multicycle exceptions scoped to `u_acc/`), Place 2 / Route 1, no
 Three of three, and each roll's placer ran in under 8 CPU minutes against 15-20 for the
 FAR_DDR-only rolls of round 3: the 64 ROM blocks beside the near memory are not what made the
 earlier rounds hard; the 128-block far memories of rounds 1-2 were, and half of them are still
-on the DDR3. BSRAM 184/340. Not flashed yet; the measure is the two float tests.
+on the DDR3. BSRAM 184/340.
+
+Flashed on board #2 on 11-29 (plain flash over the roll-5 core, stamp 20261128225607 read back,
+DDR3 0 retries, HyperRAM cal OK); the ladder ran unaided to FAST (ROM copy 1, sum 7EE8, verify 0,
+E0/E1 copy built, 126 banks). BenchmarkV2, ten runs averaged, same base pass:
+
+| test | accel-only card (BSRAM far) | round 3 (all far on DDR3) | round 4 (ROM in BRAM) | recovered |
+|---|---|---|---|---|
+| sieve | 19.8 | 19.9 | 19.8 | - |
+| sort | 55.2 | 55.5 | 55.4 | - |
+| floating point | 27.2 | 30.1 | **28.3** | 1.8 of 2.9 ticks |
+| Gamm (FPE mix) | 89.8 | 102.0 | **95.2** | 6.8 of 12.2 ticks |
+| Fibonacci | 96.2 | 96.1 | 96.1 | - |
+| integer | 74.6 | 74.5 | 74.6 | - |
+| total ticks | 370.8 | 378.1 | **369.4** | |
+| program average | 50.75 MHz | 49.01 MHz | **49.99 MHz** | |
+
+The ROM blocks recovered about 60 % of the two SANE tests' loss (float 45.42 MHz, Gamm 43.20);
+the rest (1.1 and 5.4 ticks) is the bank 00/01 traffic still on the DDR3. Total ticks are now
+below the accelerator-only card's own figure (369.4 vs 370.8) and 21.6 below the GS Turbo's
+published 391.
