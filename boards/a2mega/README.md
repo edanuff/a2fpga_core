@@ -105,4 +105,6 @@ verified on the a2p25.
     - [gs_socket_s7_fast_core_exploration.md](docs/gs_socket_s7_fast_core_exploration.md) — fast-core exploration log: bench, Fmax probe, optimization ladder
     - [gs_socket_s7_accel_only_build.md](docs/gs_socket_s7_accel_only_build.md) — the accelerator-only build (`a2mega_accel_138B.gprj`): contents, control registers, bring-up ladder; built and simulated, not flashed
     - [adb_micro_rom01_notes.md](docs/adb_micro_rom01_notes.md), [twgs_reference.md](docs/twgs_reference.md) — the IIgs ADB micro's reset behaviour and the TransWarp GS reference
+  - **Board variants**
+    - [a2mega_60k_usb_host_variant_scoping.md](docs/a2mega_60k_usb_host_variant_scoping.md) — 60K SOM, socket path replaced by an FPGA-driven USB 2.0 host port (Gowin EHCI IP + ESP32 driver over quad SPI); IP builds for GW5AT-60B, toolchain and PHY findings, questions for Gowin (2026-11-29)
   - [docs/archive/](docs/archive/README.md) — the DDR3 framebuffer refactor, Ensoniq-on-DDR3 post-mortem, JTAG research, the 2026-08 DP bring-up planning and AUX captures
