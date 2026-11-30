@@ -395,6 +395,17 @@ module top #(
         .OEN(!a2_d_dir)
     );
 
+    // Slot-capture instrumentation (apple_bus + apple_memory -> OSPI window 58/59,
+    // layout in esp32_ospi_connector's port comment; 2026-11-29 desktop dashes)
+    wire        slotcap_clr_w;
+    wire [1:0]  slotcap_raw_at_data_w;
+    wire [23:0] slotcap_sel_cnt_w, slotcap_e1_cnt_w, slotcap_push_cnt_w, slotcap_nosel_cnt_w, slotcap_late_cnt_w;
+    wire [31:0] slotcap_noe1_last_w, slotcap_nosel_last_w;
+    wire [7:0]  slotcap_text_ss_w;
+    wire [191:0] dbg_slotcap_w = {slotcap_text_ss_w, slotcap_nosel_last_w, slotcap_noe1_last_w,
+                                  slotcap_late_cnt_w, slotcap_nosel_cnt_w,
+                                  slotcap_push_cnt_w, slotcap_e1_cnt_w, slotcap_sel_cnt_w};
+
     apple_bus #(
         .GS(GS),
         .CLOCK_SPEED_HZ(CLOCK_SPEED_HZ),
@@ -433,7 +444,13 @@ module top #(
 
         .reset_hold_i(a2bus_control_if.reset_hold),
 
-        .sleep_o(sleep_w)
+        .sleep_o(sleep_w),
+
+        .slotcap_clr_i(slotcap_clr_w),
+        .dbg_wr_nosel_cnt_o(slotcap_nosel_cnt_w),
+        .dbg_wr_late_cnt_o(slotcap_late_cnt_w),
+        .dbg_wr_nosel_last_o(slotcap_nosel_last_w),
+        .dbg_raw_at_data_o(slotcap_raw_at_data_w)
     );
 
     // LED indicators for phi1 and 2M clock
@@ -568,7 +585,15 @@ module top #(
         .vgc_ready_o(vgc_ready_w),
 
         .dbg_shadow_drop_o(shadow_dbg_drop_w),
-        .dbg_rd_state_o(shadow_dbg_rd_state_w)
+        .dbg_rd_state_o(shadow_dbg_rd_state_w),
+
+        .slotcap_clr_i(slotcap_clr_w),
+        .raw_at_data_i(slotcap_raw_at_data_w),
+        .dbg_wr_sel_cnt_o(slotcap_sel_cnt_w),
+        .dbg_wr_e1_cnt_o(slotcap_e1_cnt_w),
+        .dbg_wr_push_cnt_o(slotcap_push_cnt_w),
+        .dbg_wr_noe1_last_o(slotcap_noe1_last_w),
+        .dbg_text_ss_o(slotcap_text_ss_w)
     );
 
     wire [7:0] shadow_dbg_rd_state_w;
@@ -2372,6 +2397,7 @@ module top #(
         .gs_trig_addr_o(gs_trig_addr_w),
         .gs_trace_i(gs_trace_w),
         .kbd_push_o(kbd_push_w), .kbd_data_o(kbd_data_w), .kbd_flush_o(kbd_flush_w), .kbd_stat_i(kbd_stat_w),
+        .dbg_slotcap_i(dbg_slotcap_w), .slotcap_clr_o(slotcap_clr_w),
 
         .dbg_mem_addr_o(dbg_mem_addr_w),
         .dbg_mem_go_o(dbg_mem_go_w),

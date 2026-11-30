@@ -412,3 +412,61 @@ try on board #2 (flash the core, `make BOARD_REV=105 upload` or OTA the
 firmware, `gs type CALL -151\r` with the accelerator in fast mode, and watch
 the Monitor prompt take it).
 
+
+## 8. Slot-capture instrumentation and the console's `screen` (2026-11-29 evening)
+
+The desktop-dashes verdict of the afternoon (section 6.2, "Desktop dashes
+investigation") left the card's slot capture as the suspect: posted-write
+cycles (bank-01 stores the accelerator forwards to the socket and the FPI
+shadows into E1) that the card's bank-01 copy and the motherboard's E1 both
+held, but the HyperRAM video shadow did not. `apple_bus.sv` samples the
+address and /M2SEL at ADDR_COUNT (18 clocks into PHI1), M2B0 at the Q3 fall
+in PHI1 and the data at DATA_COUNT (15 clocks into PHI0); `apple_memory.sv`
+qualifies the write with `!m2sel_n` and `E1 = aux | m2b0`. Which of those
+samples loses the cycle is what this build measures:
+
+- **Gateware**: sticky 24-bit counters of the slot WRITE cycles in
+  $2000-$9FFF, and two "last cycle" captures, read through a 24-byte
+  sub-window on OSPI window index 58 (write 58 = byte index, write 0x80 =
+  clear; read 58 = byte, read 59 = index). The layout is in
+  `esp32_ospi_connector.sv` and `ESP32_CONSOLE.md`. In one line: `SEL`
+  (M2SEL seen at the address sample) ≥ `E1` (M2B0 or aux) ≥ `PUSH` (into the
+  shadow FIFO); `NOSEL` (/M2SEL high at the address sample, the cycle dropped
+  before apple_memory) and of those `LATE` (/M2SEL low again at the data
+  sample); the last write in $6000-$9FFF seen with M2SEL but not E1 (a posted
+  bank-01 write whose M2B0 the Q3-fall sample missed would land here, with
+  {M2B0, aux, LINEARIZE, /M2SEL@data, M2B0@data}, data and address); the
+  last NOSEL write the same way. Against the accelerator's posted-write count
+  (telemetry word 2): every posted write must be one SEL, one E1 and one
+  PUSH. A deficit in SEL with NOSEL/LATE growing = the /M2SEL sample; a
+  deficit between SEL and E1 = the M2B0 sample; E1 = PUSH = posted with
+  nothing missing in the counters = the loss is in the data sample (the
+  0xAA fill below shows that as wrong bytes, not missing ones) or behind the
+  FIFO in the HyperRAM write. The plain register space 0x00-0x7E is fully
+  allocated (0x7F is the XFER opcode), hence the sub-window rather than
+  registers beside 0x70-0x78; `accel_only_top.sv` ties the window to zero.
+- **Firmware** (BOARD_REV=105): `screen` prints the IIgs text page (40 or
+  80 columns, page 1 or 2, screen codes decoded to ASCII) out of the video
+  shadow through the debug reader regs 0x34-0x3B, so an agent reads the
+  Monitor's answers instead of decoding bytes; `slotcap [clear]` prints the
+  window-58 block with the posted-write count on the same line; `z` appends
+  the same two lines. `gs type` unchanged from section 7.
+- **Bench**: `broker_test.s` T30 = posted bank-01 writes ($C035 = $16)
+  followed at once by an E1 read and by an I/O read, 8-bit and 16-bit, and
+  three 16-bit stores whose posted pairs straddle an E1 read and an I/O read;
+  twelve result bytes ($0370-$037B), `expect_tab` 124 entries. The bench
+  compares the socket cycle stream (every posted write on the socket, in
+  order, with its data) against the reference machine; it cannot see the
+  slot's sampling margins, which only the counters above can. Adding T30
+  exposed an end-of-run race in the bench itself: the core keeps stepping
+  its loop after the step limit, and the expansion-memory compare fired four
+  clocks after a queue drain, so a loop write issued in that gap read as "1
+  byte differs" (04/6201, T23's loop variable, one write behind) on three
+  b105_2t/b105_2a fast runs at exactly 60000 steps (60050, 60100 and 61000
+  steps passed). The compare now waits for eight consecutive idle clocks and
+  checks in that clock.
+- **Scripts**: `tools/bench/console.py` (line-mode driver, importable),
+  `tools/bench/slotcap_bench.py` (`fill` = the 2026-11-29 posted-write loop
+  with 0xAAAA, `mix` = the loop with an E1 read and an I/O read per pair of
+  posted writes, `counters` = the block before/after a transition done by
+  hand), each reading the counters before and after and `screen` at the end.

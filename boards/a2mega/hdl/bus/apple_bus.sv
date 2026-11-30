@@ -81,7 +81,26 @@ module apple_bus #(
     // pulls the Apple II RESET low; 0 releases it.
     input reset_hold_i,
 
-    output sleep_o
+    output sleep_o,
+
+    // Slot-capture instrumentation (2026-11-29, the GS/OS desktop dashes:
+    // posted-write cycles the slot capture misses). Sticky counters of write
+    // cycles in $2000-$9FFF as this module samples them, cleared by
+    // slotcap_clr_i (OSPI window 58, bit 7). apple_memory counts the cycles
+    // that pass M2SEL and E1; these are the ones that do NOT pass M2SEL:
+    //   nosel: /M2SEL read HIGH at the address sample (ADDR_COUNT) - the
+    //          cycle is dropped as "not ours" before apple_memory sees it
+    //   late:  of those, /M2SEL read LOW at the data sample (DATA_COUNT) -
+    //          M2SEL arrived after the address sample (a late-M2SEL loss)
+    // raw_at_data_o = {/M2SEL, M2B0} re-sampled at DATA_COUNT, valid in the
+    // clock data_in_strobe is high, so apple_memory can record them beside
+    // the values it decodes from.
+    input         slotcap_clr_i,
+    output [23:0] dbg_wr_nosel_cnt_o,
+    output [23:0] dbg_wr_late_cnt_o,
+    // last nosel cycle: {valid, m2b0_r, /M2SEL@data, M2B0@data, 4'b0, data, addr}
+    output [31:0] dbg_wr_nosel_last_o,
+    output [1:0]  dbg_raw_at_data_o
 
 );
 
@@ -241,6 +260,35 @@ module apple_bus #(
     end
 
     assign a2bus_if.data_in_strobe = data_in_strobe_r;
+
+    // ---- slot-capture instrumentation (see the port comment)
+    reg [1:0]  raw_at_data_r = 2'b00;          // {/M2SEL, M2B0} at DATA_COUNT
+    reg [23:0] wr_nosel_cnt_r = 24'd0, wr_late_cnt_r = 24'd0;
+    reg [31:0] wr_nosel_last_r = 32'd0;
+    wire wr_2000_9fff_w = !rw_n_r && (addr_r[15:13] inside {3'b001, 3'b010, 3'b011, 3'b100});
+    always @(posedge a2bus_if.clk_logic) begin
+        if (a2_data_in_valid_w)
+            raw_at_data_r <= {a2_m2sel_n, a2_mb20};
+    end
+    always @(posedge a2bus_if.clk_logic or negedge device_reset_n_i) begin
+        if (!device_reset_n_i) begin
+            wr_nosel_cnt_r  <= 24'd0;
+            wr_late_cnt_r   <= 24'd0;
+            wr_nosel_last_r <= 32'd0;
+        end else if (slotcap_clr_i) begin
+            wr_nosel_cnt_r  <= 24'd0;
+            wr_late_cnt_r   <= 24'd0;
+            wr_nosel_last_r <= 32'd0;
+        end else if (a2_data_in_valid_w && a2_gs && wr_2000_9fff_w && m2sel_n_r) begin
+            wr_nosel_cnt_r <= wr_nosel_cnt_r + 24'd1;
+            if (!a2_m2sel_n) wr_late_cnt_r <= wr_late_cnt_r + 24'd1;
+            wr_nosel_last_r <= {1'b1, m2b0_r, a2_m2sel_n, a2_mb20, 4'b0, a2_d_i, addr_r};
+        end
+    end
+    assign dbg_wr_nosel_cnt_o  = wr_nosel_cnt_r;
+    assign dbg_wr_late_cnt_o   = wr_late_cnt_r;
+    assign dbg_wr_nosel_last_o = wr_nosel_last_r;
+    assign dbg_raw_at_data_o   = raw_at_data_r;
 
     reg [6:0] cycle_timer_r = 0;
     reg extended_cycle_r = 0;

@@ -885,6 +885,83 @@ t29:    sta $012000,x
         lda $E1601E
         res                     ; $C7
 
+        ; ---- T30 posted writes with a socket cycle right behind them: a bank-01
+        ;      store the FPI shadows into E1 (super hi-res shadow on, $C035 = $16)
+        ;      followed at once by a read of E1 and by an I/O read, in 8-bit and
+        ;      in 16-bit form, and a pair of 16-bit stores whose four posted writes
+        ;      straddle an E1 read and an I/O read.  Board #2 on 2026-11-29: the
+        ;      GS/OS launcher's redraw (posted writes of this kind, ~73000 of them)
+        ;      left bytes of the card's VIDEO SHADOW at 00 while the card's bank-01
+        ;      copy and the motherboard's E1 held the data - the slot capture of
+        ;      the cycle, not the forwarding.  The bench compares the socket cycle
+        ;      stream with the reference machine's (every posted write must appear
+        ;      on the socket, in order, with its data); it cannot see the slot's
+        ;      sampling margins, which is what the card's window-58 counters are for.
+        lda #$16
+        sta $C035
+        lda #$AA
+        sta $017100             ; posted ...
+        lda $E17100             ; ... E1 read right behind it (the FPI has to have made the copy)
+        res                     ; $AA
+        lda #$55
+        sta $017101             ; posted ...
+        lda $C022               ; ... I/O read right behind it
+        lda $E17101
+        res                     ; $55
+        rep #$30
+        .a16
+        .i16
+        lda #$A55A
+        sta $017102             ; two posted writes ...
+        lda $E17102             ; ... a 16-bit E1 read right behind them
+        sep #$30
+        .a8
+        .i8
+        res                     ; $5A (low byte)
+        xba
+        res                     ; $A5
+        rep #$30
+        .a16
+        .i16
+        lda #$C33C
+        sta $017104             ; two posted writes ...
+        lda $C022               ; ... an I/O read right behind them
+        lda $E17104
+        sep #$30
+        .a8
+        .i8
+        res                     ; $3C
+        xba
+        res                     ; $C3
+        rep #$30
+        .a16
+        .i16
+        lda #$1234
+        sta $017106             ; two posted writes
+        lda $E17100             ; an E1 read between the pairs
+        lda #$5678
+        sta $017108             ; two more
+        lda $C022               ; an I/O read
+        lda #$9ABC
+        sta $01710A             ; two more
+        sep #$30
+        .a8
+        .i8
+        lda #$08
+        sta $C035
+        lda $E17106
+        res                     ; $34
+        lda $E17107
+        res                     ; $12
+        lda $E17108
+        res                     ; $78
+        lda $E17109
+        res                     ; $56
+        lda $E1710A
+        res                     ; $BC
+        lda $E1710B
+        res                     ; $9A
+
         lda #$A5
         sta SIG
         cli

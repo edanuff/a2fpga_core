@@ -38,6 +38,7 @@
 
 #include "fpga_screen.h"
 #include "fpga_link.h"
+#include "a2fpga_spi_service.h"
 #include "gs_socket.h"
 #include "settings.h"
 #include "fpga_jtag.h"
@@ -122,6 +123,8 @@ static void tn_printf(int fd, const char *fmt, ...)
  * The USB CLI lives in the sketch and prints to Serial; this is the subset
  * the bench needs when the USB-C port is busy being the DP output:
  *   spireg <reg> [val]      raw FPGA register read/write (dec or 0x..)
+ *   screen                  the IIgs text page (40/80 col) out of the video shadow, as ASCII
+ *   slotcap [clear]         slot-capture counters (window 58) vs the accelerator's posted writes
  *   gs                      decoded GS-socket window (regs 0x5F/0x4F)
  *   gs set <idx> <val>      write one window register
  *   gs arm|listen|off|clear|freeze|run
@@ -324,6 +327,156 @@ static void tn_console_line(void *ctx, const char *line)
     tn_puts(fd, "\r\n");
 }
 
+
+/* ---- slot-capture instrumentation (OSPI window 58/59; apple_bus / apple_memory,
+ * 2026-11-29, the GS/OS desktop dashes).  24 bytes: see esp32_ospi_connector.sv.
+ * Written to compare with the accelerator's posted-write count (telemetry word 2):
+ * a posted bank-01 write the FPI shadows into E1 must show up as one SEL, one E1
+ * and one PUSH; a cycle missing from SEL was dropped at the /M2SEL sample (NOSEL,
+ * and LATE if /M2SEL was low again when the data was sampled), one in SEL but not
+ * in E1 lost its M2B0 (the "last !E1" capture holds it), one in E1 but not in PUSH
+ * hit a full shadow FIFO (reg 0x74 counts those too). */
+#define SLOTCAP_IDX  58
+#define SLOTCAP_LEN  24
+
+static void slotcap_read(uint8_t b[SLOTCAP_LEN])
+{
+    fpga_link_lock();
+    for (int i = 0; i < SLOTCAP_LEN; i++) {
+        fpga_reg_write(GS_REG_SEL, SLOTCAP_IDX);
+        fpga_reg_write(GS_REG_DATA, (uint8_t)i);        /* byte index */
+        b[i] = fpga_reg_read(GS_REG_DATA);
+    }
+    fpga_link_unlock();
+}
+
+static void slotcap_clear(void)
+{
+    gs_wr(SLOTCAP_IDX, 0x80);
+}
+
+#define U24(b, o) ((unsigned long)(b)[o] | ((unsigned long)(b)[(o) + 1] << 8) | ((unsigned long)(b)[(o) + 2] << 16))
+
+/* Two console lines; posted = the accelerator's posted-write count (word 2), or
+ * 0xFFFFFFFF to leave it out. Each line fits in 120 bytes. */
+void slotcap_format(const uint8_t b[SLOTCAP_LEN], uint32_t posted, char *l1, size_t n1, char *l2, size_t n2)
+{
+    unsigned long sel = U24(b, 0), e1 = U24(b, 3), push = U24(b, 6), nosel = U24(b, 9), late = U24(b, 12);
+    if (posted != 0xFFFFFFFFu)
+        snprintf(l1, n1, "SLOTCAP WR 2000-9FFF: SEL %lu E1 %lu PUSH %lu NOSEL %lu LATE %lu | POSTED %lu",
+                 sel, e1, push, nosel, late, (unsigned long)posted);
+    else
+        snprintf(l1, n1, "SLOTCAP WR 2000-9FFF: SEL %lu E1 %lu PUSH %lu NOSEL %lu LATE %lu", sel, e1, push, nosel, late);
+    /* captures: {valid, m2b0, aux, LINEAR, /M2SEL@data, M2B0@data, 0, 0} data addr ;
+     *           {valid, m2b0_r, /M2SEL@data, M2B0@data, 0000} data addr */
+    char c1[48], c2[48];
+    if (b[15] & 0x80)
+        snprintf(c1, sizeof(c1), "%02X%02X=%02X m2b0=%u aux=%u lin=%u @data m2sel_n=%u m2b0=%u",
+                 b[18], b[17], b[16], (b[15] >> 6) & 1, (b[15] >> 5) & 1, (b[15] >> 4) & 1, (b[15] >> 3) & 1, (b[15] >> 2) & 1);
+    else
+        snprintf(c1, sizeof(c1), "none");
+    if (b[19] & 0x80)
+        snprintf(c2, sizeof(c2), "%02X%02X=%02X m2b0=%u @data m2sel_n=%u m2b0=%u",
+                 b[22], b[21], b[20], (b[19] >> 6) & 1, (b[19] >> 5) & 1, (b[19] >> 4) & 1);
+    else
+        snprintf(c2, sizeof(c2), "none");
+    snprintf(l2, n2, "SLOTCAP LAST !E1 6000-9FFF: %s | LAST NOSEL: %s | TEXT SS %02X", c1, c2, b[23]);
+}
+
+/* for viddbg_log() (telnet `z` / CLI viddbg): the block into the console log */
+void slotcap_log(void)
+{
+    uint8_t b[SLOTCAP_LEN];
+    char l1[128], l2[128];
+    if (!fpga_link_ok()) return;
+    slotcap_read(b);
+    slotcap_format(b, gs_accel_word(2), l1, sizeof(l1), l2, sizeof(l2));
+    osd_log("%s", l1);
+    osd_log("%s", l2);
+}
+
+static void slotcap_cmd(int fd, bool clear)
+{
+    uint8_t b[SLOTCAP_LEN];
+    char l1[128], l2[128];
+    if (clear) { slotcap_clear(); tn_puts(fd, "slot-capture counters cleared\r\n"); }
+    slotcap_read(b);
+    slotcap_format(b, gs_accel_word(2), l1, sizeof(l1), l2, sizeof(l2));
+    tn_puts(fd, l1); tn_puts(fd, "\r\n");
+    tn_puts(fd, l2); tn_puts(fd, "\r\n");
+}
+
+/* ---- `screen`: the IIgs text page as the card holds it -------------------
+ * The text page ($0400-$07FF, or $0800-$0BFF with PAGE2 and not 80STORE) lives
+ * in the HyperRAM/DDR3 video shadow's flat region: word = addr >> 1, byte lanes
+ * {even main, even aux, odd main, odd aux} (apple_memory.sv write_byte_en), read
+ * through the debug reader (regs 0x34-0x3B, GO auto-increments the word).  40
+ * columns from the main lane; 80 columns (COL80, window 58 byte 23 bit 4)
+ * interleave the aux lane at the even screen columns.  Screen codes are shown
+ * as plain ASCII: inverse ($00-$3F) and flashing ($40-$7F) as their uppercase /
+ * symbol character, normal ($80-$FF) as ASCII; mousetext comes out as letters. */
+static char screen_char(uint8_t code)
+{
+    unsigned c = code & 0x7F;
+    if (code < 0x80) {              /* inverse or flashing: uppercase + symbols only */
+        c &= 0x3F;
+        if (c < 0x20) c += 0x40;
+    } else if (c < 0x20) {
+        c += 0x40;                  /* $80-$9F: control codes, shown as @A-Z[\]^_ */
+    }
+    return (c < 0x20 || c > 0x7E) ? ' ' : (char)c;
+}
+
+static bool dbgmem_word(uint32_t *out)       /* GO at the current address, then the word; auto-incs */
+{
+    uint8_t busy = 1, st = 0, d[4];
+    a2spi_reg_write(0x37, 1);
+    for (int t = 0; t < 200 && busy; t++)
+        a2spi_reg_read_status(0x37, &busy, &st);
+    if (busy) return false;
+    for (int i = 0; i < 4; i++) a2spi_reg_read_status((uint8_t)(0x38 + i), &d[i], &st);
+    *out = (uint32_t)d[0] | ((uint32_t)d[1] << 8) | ((uint32_t)d[2] << 16) | ((uint32_t)d[3] << 24);
+    return true;
+}
+
+static void screen_cmd(int fd)
+{
+    uint8_t ss = fpga_reg_read(0x70);            /* {use_vgc,SHRG,LINEAR,STORE80,PAGE2,MIXED,HIRES,TEXT} */
+    gs_wr(SLOTCAP_IDX, 23);                      /* window 58 byte 23 = {0,0,ALTCHAR,COL80,STORE80,PAGE2,MIXED,TEXT} */
+    uint8_t ts = gs_rd(SLOTCAP_IDX);
+    bool col80 = (ts & 0x10) != 0;
+    bool page2 = (ss & 0x08) && !(ss & 0x10);    /* PAGE2 selects $0800 only without 80STORE */
+    unsigned base = page2 ? 0x0800 : 0x0400;
+    tn_printf(fd, "SCREEN %s text page %u (ss %02X: %s%s%s%s%s, text ss %02X)\r\n", col80 ? "80-col" : "40-col", page2 ? 2 : 1, ss,
+              (ss & 0x01) ? "TEXT" : "GRAPHICS", (ss & 0x02) ? " MIXED" : "", (ss & 0x04) ? " HIRES" : "",
+              (ss & 0x40) ? " SHR" : "", (ss & 0x80) ? " (VGC on)" : "", ts);
+    char line[88];
+    fpga_link_lock();
+    for (int r = 0; r < 24; r++) {
+        unsigned a = base + (r & 7) * 0x80 + (r >> 3) * 0x28;
+        uint32_t w = a >> 1;
+        a2spi_reg_write(0x34, w & 0xFF);
+        a2spi_reg_write(0x35, (w >> 8) & 0xFF);
+        a2spi_reg_write(0x36, (w >> 16) & 0x1F);
+        int n = 0;
+        line[n++] = '|';
+        for (int k = 0; k < 20; k++) {
+            uint32_t v;
+            if (!dbgmem_word(&v)) { fpga_link_unlock(); tn_printf(fd, "screen: debug reader timeout at row %d\r\n", r); return; }
+            uint8_t em = v & 0xFF, ea = (v >> 8) & 0xFF, om = (v >> 16) & 0xFF, oa = (v >> 24) & 0xFF;
+            if (col80) {
+                line[n++] = screen_char(ea); line[n++] = screen_char(em);
+                line[n++] = screen_char(oa); line[n++] = screen_char(om);
+            } else {
+                line[n++] = screen_char(em); line[n++] = screen_char(om);
+            }
+        }
+        line[n++] = '|'; line[n++] = '\r'; line[n++] = '\n'; line[n] = 0;
+        tn_send(fd, line, n);
+    }
+    fpga_link_unlock();
+}
+
 static void tn_exec_line(int fd, char *line)
 {
     char *tok[6];
@@ -359,7 +512,7 @@ static void tn_exec_line(int fd, char *line)
     if (nt == 0)
         return;
     if (!strcmp(tok[0], "help") || !strcmp(tok[0], "?")) {
-        tn_puts(fd, "spireg <reg> [val] | gs | gs set <idx> <val> | gs arm|listen|off|auto|mode <0-3>|hold <ms>|autotrig on|off|clear|freeze|run|trig|untrig | gs trace | gs events|evclear | gs type [-p <ms>] <text> | gs kbd [flush] | ble [pair|cancel|list|connect <n>|forget|radio on|off] | usb [retry on|off | probe <lba> [read]] | meminfo | fusb [reg [val]]\r\n");
+        tn_puts(fd, "spireg <reg> [val] | screen | slotcap [clear] | gs | gs set <idx> <val> | gs arm|listen|off|auto|mode <0-3>|hold <ms>|autotrig on|off|clear|freeze|run|trig|untrig | gs trace | gs events|evclear | gs type [-p <ms>] <text> | gs kbd [flush] | ble [pair|cancel|list|connect <n>|forget|radio on|off] | usb [retry on|off | probe <lba> [read]] | meminfo | fusb [reg [val]]\r\n");
         return;
     }
     if (!strcmp(tok[0], "fusb")) {     /* raw FUSB302B register access (bench) */
@@ -429,6 +582,14 @@ static void tn_exec_line(int fd, char *line)
             fpga_reg_write((uint8_t)reg, (uint8_t)val);
             tn_printf(fd, "reg[0x%02X] <= 0x%02X\r\n", reg, val);
         }
+        return;
+    }
+    if (!strcmp(tok[0], "screen")) {
+        screen_cmd(fd);
+        return;
+    }
+    if (!strcmp(tok[0], "slotcap")) {
+        slotcap_cmd(fd, nt >= 2 && !strcmp(tok[1], "clear"));
         return;
     }
     if (!strcmp(tok[0], "gs")) {

@@ -46,7 +46,7 @@ keys: c=console m=menu p=pd d=census x=regs z=viddbg e=eq +/-=eqstep l=lanes
 | `p` | USB-C PD / DP Alt Mode status (CC orientation, HPD, SRC/DFP, mux enable) |
 | `d` | Adapter lane census: pin-assignment decode of the last Discover Modes ACK |
 | `x` | TUSB1046 mux register dump (the AUX snooper view) |
-| `z` | **Video/DOC debug block**: FPGA regs 0x70–0x78 plus the indexed DOC window. Serviced by the main loop, so the printout follows a moment later. Output: `VIDDBG MODE/FB/OVFL/RD`, on the a2p25 `DOC TIMEOUTS … LATMAX …` and `DOC/FRAME REQ … MEMRD … LATE …`, then `VGC HSYNC … STALE …  SHADOW DROPS …` |
+| `z` | **Video/DOC debug block**: FPGA regs 0x70–0x78 plus the indexed DOC window. Serviced by the main loop, so the printout follows a moment later. Output: `VIDDBG MODE/FB/OVFL/RD`, on the a2p25 `DOC TIMEOUTS … LATMAX …` and `DOC/FRAME REQ … MEMRD … LATE …`, then `VGC HSYNC … STALE …  SHADOW DROPS …`, then (a2mega, 2026-11-29) the two `SLOTCAP` lines of window 58 (line-mode `slotcap`) |
 | `u` | Raw FUSB302B status snapshot |
 | `t` | PD event trace |
 | `i` | Responders on the DP I2C bus (mux, PD PHY, DP130) |
@@ -79,6 +79,32 @@ step, **FPGA reload**, repeated). Commands:
 
 ```
 spireg <reg 0..126> [val]    read or write an FPGA OSPI register (hex ok: 0x75)
+screen                       the IIgs text page as the card holds it, 24 lines
+                             of ASCII between `|` bars, read out of the video
+                             shadow (HyperRAM on the 1.0a5 spine cores, DDR3 on
+                             the others) through the debug reader regs
+                             0x34-0x3B: flat region, word = address >> 1, lanes
+                             {even main, even aux, odd main, odd aux}. 40 columns
+                             from the main lane; 80 columns (COL80, window 58
+                             byte 23 bit 4) with the aux lane at the even screen
+                             columns. Page 2 ($0800) when PAGE2 is on without
+                             80STORE. Screen codes come out plain: inverse
+                             ($00-$3F) and flashing ($40-$7F) as their uppercase
+                             / symbol character, normal ($80-$FF) as ASCII,
+                             control codes as @A-Z[\]^_, mousetext as letters.
+                             The header gives reg 0x70 decoded, so a SHR or
+                             hires screen is named as such (the text page is
+                             dumped all the same). An agent reads what the IIgs
+                             shows (Monitor output, a BASIC prompt, the launcher)
+                             instead of decoding bytes; with `gs type` the bench
+                             runs from the console alone (2026-11-29).
+slotcap [clear]              the slot-capture instrumentation (window 58/59,
+                             cores from 2026-11-29): counters of the slot write
+                             cycles in $2000-$9FFF as apple_bus / apple_memory
+                             sample them, beside the accelerator's posted-write
+                             count (telemetry word 2); `clear` zeroes the
+                             counters first. Two lines, see the window table
+                             below. Also printed by `z`.
 gs | gs set <idx> <val> | gs arm|listen|off|auto|mode <0-3>|hold <ms>
    |autotrig on|off|clear|freeze|run|trig|untrig | gs trace | gs events|evclear
                              IIgs CPU-socket module (a2mega 138B only)
@@ -218,6 +244,7 @@ the DOC telemetry; `z` reads it for you, or by hand in `:` mode:
 | 54 | Audio CDC: largest consumed step, high byte |
 | 55 | Audio control read-back: bit 0 = mailbox path selected (a2p25 from the 2026-11-18 filter build: mailbox always, bit 0 read back but ignored, 48-51 read 0), bit 1 = counters held clear, bits 3:2 = Mockingboard gain select (shift 3 + value; power-up 2 = << 5). **Writing** this index sets the control byte (see below) |
 | 56, 57 | **Keyboard injection** (a2mega accelerator cores from 2026-11-29): both read `{full, offered, 0, count[4:0]}` of the 16-deep key queue; **writing 56 pushes a key** (7-bit code, bit 7 is set on the way to the core), **writing 0x80 to 57 flushes** the queue. `gs type` / `gs kbd` drive these |
+| 58, 59 | **Slot-capture instrumentation** (a2mega cores from 2026-11-29 evening, `apple_bus.sv` / `apple_memory.sv`): a 24-byte sub-window. **Write 58 = byte index 0-23, write 0x80 to 58 = clear the counters; read 58 = the byte, read 59 = the index.** Bytes 0-2 `SEL`: write cycles in $2000-$9FFF with M2SEL asserted at the address sample (everything apple_memory decodes); 3-5 `E1`: of those, qualified E1 (M2B0 or aux); 6-8 `PUSH`: of those, entered the shadow-write FIFO (E1 − PUSH = FIFO-full drops, reg 0x74); 9-11 `NOSEL`: write cycles in $2000-$9FFF with /M2SEL high at the address sample (dropped before apple_memory); 12-14 `LATE`: of those, /M2SEL low again at the data sample (M2SEL arrived after the address sample); 15-18 the last write in $6000-$9FFF seen with M2SEL but not qualified E1 (`{valid, m2b0, aux, LINEARIZE, /M2SEL@data, M2B0@data, 0, 0}`, data, addr lo, addr hi: a posted bank-01 write whose M2B0 the Q3-fall sample missed lands here); 19-22 the last NOSEL write (`{valid, m2b0_r, /M2SEL@data, M2B0@data, 0000}`, data, addr lo, addr hi); 23 text soft switches `{0, 0, ALTCHAR, COL80, STORE80, PAGE2, MIXED, TEXT}` (for `screen`). Counters are 24-bit, wrap, power-up reset only (an Apple /RES keeps them). Reading: a posted bank-01 write the FPI shadows into E1 must appear once in SEL, E1 and PUSH; compare with the accelerator's posted-write count (telemetry word 2). `slotcap` prints the block; `z` appends it to the video block |
 
 ```
 : spireg 0x5F 46

@@ -17,6 +17,11 @@ void telnetd_init(void);
  * or with no client. */
 void telnetd_console_tee(const char *line);
 
+/* Slot-capture instrumentation block (OSPI window 58/59, 2026-11-29) into the
+ * console log, two lines; called by viddbg_log() after the 0x70-0x78 block.
+ * Needs the FPGA link; a no-op without it. */
+void slotcap_log(void);
+
 #ifdef __cplusplus
 }
 #endif
