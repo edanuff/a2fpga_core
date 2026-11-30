@@ -14,8 +14,9 @@
 // - Uthernet2 (W5100) backing-store host link (XFER SPACE 3, doorbell 0x7A)
 // - Disk track / HDD block BSRAM buffers (XFER SPACE 4 / 5) exposed to the
 //   DiskII / HDD cards over mem_port_if
-// - OSD text page (XFER SPACE 1, write-only) with a clk_pixel read port for
-//   the osd_text_overlay renderer
+// - OSD text page (XFER SPACE 1, write-only) with a read port for its
+//   consumer: osd_text_bank_writer (video-bank cores, clk) or the
+//   osd_text_overlay renderer (clk_pixel)
 // - F18A GPU interface (f18a_gpu_if)
 //
 // See boards/a2mega/docs/ESP32_OSPI_DESIGN.md and ESP32_ENHANCED_PORT.md for
@@ -151,7 +152,8 @@ module esp32_ospi_connector #(
     // OSD text page read port (osd_clk domain, quasi-static content)
     input  wire        osd_clk_i,
     input  wire [10:0] osd_addr_i,
-    output reg  [7:0]  osd_data_o
+    output reg  [7:0]  osd_data_o,
+    output wire        osd_wr_o            // clk: pulse per ESP32 write into the page
 );
 
     // =========================================================================
@@ -719,7 +721,7 @@ module esp32_ospi_connector #(
 
     // Space 1: OSD text page (2KB, 40x24 Apple II screen codes at y*40+x).
     // Port A: ESP32 XFER writes (write-only — XFER reads of SPACE 1 return
-    // 0xFF because port B is dedicated to the clk_pixel OSD renderer).
+    // 0xFF because port B is dedicated to the page's consumer).
     reg [7:0] osd_vram [0:2047] /* synthesis syn_ramstyle = "block_ram" */;
 
     // Space 2 (text VRAM bank 1) is unimplemented — reads return 0xFF.
@@ -1314,13 +1316,14 @@ module esp32_ospi_connector #(
     end endgenerate
 
     // OSD text page port A: ESP32 writes only (reads come back 0xFF; port B
-    // belongs to the clk_pixel OSD renderer)
+    // belongs to the page's consumer)
     always @(posedge clk) begin
         if (osd_wr_en)
             osd_vram[mem_wr_addr[10:0]] <= mem_wr_data;
     end
+    assign osd_wr_o = osd_wr_en;
 
-    // OSD text page port B: registered read for the OSD renderer
+    // OSD text page port B: registered read for the page's consumer
     always @(posedge osd_clk_i) begin
         osd_data_o <= osd_vram[osd_addr_i];
     end

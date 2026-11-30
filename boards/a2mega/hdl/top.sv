@@ -593,7 +593,24 @@ module top #(
 
     // Video
 
+    // The ESP32's menu/console text. On the PSRAM-spine cores it is the
+    // a2fpga video-bank OSD: the ESP32's video_control_if drives the shared
+    // renderer (forced text mode, video bank 1) and osd_text_bank_writer
+    // keeps text bank 1 of the shadow equal to the ESP32's page. The DDR3
+    // cores, and a spine core built with A2MEGA_OSD_OVERLAY (bring-up
+    // fallback: readable without PSRAM, bus clocks or a released Apple II),
+    // paint the page over the scan-out with osd_text_overlay instead. Never
+    // both. See boards/a2mega/docs/ESP32_ENHANCED_PORT.md.
+`ifdef A2MEGA_PSRAM_SPINE
+`ifndef A2MEGA_OSD_OVERLAY
+`define A2MEGA_OSD_VIDEO_BANK
+`endif
+`endif
+
     video_control_if video_control_if();
+`ifndef A2MEGA_OSD_VIDEO_BANK
+    // Overlay build: the renderer never sees the ESP32 (it drives
+    // esp_video_control_if, whose enable only gates the overlay)
     assign video_control_if.enable = 1'b0;
     assign video_control_if.TEXT_MODE = 1'b0;
     assign video_control_if.MIXED_MODE = 1'b0;
@@ -609,6 +626,7 @@ module top #(
     assign video_control_if.MONOCHROME_MODE = 1'b0;
     assign video_control_if.MONOCHROME_DHIRES_MODE = 1'b0;
     assign video_control_if.SHRG_MODE = 1'b0;
+`endif
 
     wire [8:0] scanline_w;
     wire hsync_w;
@@ -746,10 +764,12 @@ module top #(
     );
 
     // Framebuffer output mux — select apple or vgc based on SHRG_MODE
-    // Latched at frame boundary for clean transitions
+    // Latched at frame boundary for clean transitions. Through the
+    // video_control_if override: the ESP32's text renders into the APPLE
+    // plane, also when the machine is in SHR.
     reg use_vgc_r;
     always @(posedge clk_logic_w) begin
-        if (vsync_w) use_vgc_r <= a2mem_if.SHRG_MODE;
+        if (vsync_w) use_vgc_r <= video_control_if.shrg_mode(a2mem_if.SHRG_MODE);
     end
 
     wire fb_we_mux_w          = use_vgc_r ? vgc_fb_we_w    : fb_we_w;
@@ -871,12 +891,48 @@ module top #(
     wire        dbg_mem_rd_w;
     wire [20:0] dbg_mem_port_addr_w;
 
+`ifdef A2MEGA_OSD_VIDEO_BANK
+    // The port is shared with the OSD text bank writer (the ESP32's page ->
+    // shadow text bank 1, whole words). Lowest priority on purpose: it only
+    // takes idle slots, and a slot write never waits longer for it than it
+    // already does for an FB burst. The reader wins a same-cycle collision.
+    wire [10:0] osd_vram_addr_w;
+    wire [7:0]  osd_vram_data_w;
+    wire        osd_wr_w;            // from esp32_ospi: the page was written
+    wire        osd_bank_wr_w;
+    wire [20:0] osd_bank_addr_w;
+    wire [31:0] osd_bank_data_w;
+
+    osd_text_bank_writer #(
+        .TEXT_BANK_WORD_BASE(SHADOW_WORD_BASE + 21'h008000)
+    ) u_osd_text_bank (
+        .clk    (clk_logic_w),
+        .rst_n  (device_reset_n_w),
+        .dirty_i  (osd_wr_w),
+        .enable_i (video_control_if.enable),
+        .vram_addr_o (osd_vram_addr_w),
+        .vram_data_i (osd_vram_data_w),
+        .mem_wr_o        (osd_bank_wr_w),
+        .mem_addr_o      (osd_bank_addr_w),
+        .mem_data_o      (osd_bank_data_w),
+        .mem_available_i (ddr3_mem_ports[DBG_MEM_PORT].available && !dbg_mem_rd_w),
+        .busy_o ()
+    );
+
+    assign ddr3_mem_ports[DBG_MEM_PORT].rd      = dbg_mem_rd_w;
+    assign ddr3_mem_ports[DBG_MEM_PORT].wr      = osd_bank_wr_w;
+    assign ddr3_mem_ports[DBG_MEM_PORT].addr    = dbg_mem_rd_w ? dbg_mem_port_addr_w : osd_bank_addr_w;
+    assign ddr3_mem_ports[DBG_MEM_PORT].data    = osd_bank_data_w;
+    assign ddr3_mem_ports[DBG_MEM_PORT].byte_en = 4'b1111;
+    assign ddr3_mem_ports[DBG_MEM_PORT].burst   = 1'b0;
+`else
     assign ddr3_mem_ports[DBG_MEM_PORT].rd      = dbg_mem_rd_w;
     assign ddr3_mem_ports[DBG_MEM_PORT].wr      = 1'b0;
     assign ddr3_mem_ports[DBG_MEM_PORT].addr    = dbg_mem_port_addr_w;
     assign ddr3_mem_ports[DBG_MEM_PORT].data    = 32'd0;
     assign ddr3_mem_ports[DBG_MEM_PORT].byte_en = 4'b1111;
     assign ddr3_mem_ports[DBG_MEM_PORT].burst   = 1'b0;
+`endif
 
     ddr3_debug_reader u_ddr3_dbg_reader (
         .clk    (clk_logic_w),
@@ -1235,7 +1291,7 @@ module top #(
     // Uses {GSP, BORDER_COLOR} as 5-bit index into 32-entry palette,
     // same as apple_video_fb.sv: entries 0-15 = Apple II, 16-31 = IIgs
     wire border_gsp_w = a2bus_if.sw_gs;
-    wire [4:0] border_idx_w = {border_gsp_w, a2mem_if.BORDER_COLOR};
+    wire [4:0] border_idx_w = {border_gsp_w, video_control_if.border_color(a2mem_if.BORDER_COLOR)};
     wire [11:0] border_palette_w [0:31];
     assign border_palette_w = '{
         12'h000, 12'h924, 12'h42a, 12'hd4e,   // Apple II  0-3
@@ -1949,13 +2005,26 @@ module top #(
     // =========================================================================
     // OSD text overlay — ESP32 menu/console text page (clk_pixel domain)
     // =========================================================================
-    // Painted over the framebuffer output (opaque when enabled), upstream of
-    // the DebugOverlay. The text page BSRAM lives in the ESP32 OSPI connector
-    // (XFER SPACE 1); its port B is clocked here in clk_pixel.
+    // Overlay builds only (see the Video section): painted over the
+    // framebuffer output (opaque when enabled), upstream of the DebugOverlay.
+    // The text page BSRAM lives in the ESP32 OSPI connector (XFER SPACE 1);
+    // its port B is clocked here in clk_pixel.
 
+    wire [23:0] osd_rgb_w;
+
+`ifdef A2MEGA_OSD_VIDEO_BANK
+    // Video-bank OSD: nothing is painted here. The two register stages the
+    // overlay had in the pixel path stay, so the picture keeps its place
+    // against the scanline stage, the DebugOverlay and the sync signals.
+    reg [23:0] fb_rgb_osd_r, fb_rgb_osd2_r;
+    always @(posedge clk_pixel_w) begin
+        fb_rgb_osd_r  <= fb_rgb_w;
+        fb_rgb_osd2_r <= fb_rgb_osd_r;
+    end
+    assign osd_rgb_w = fb_rgb_osd2_r;
+`else
     wire [10:0] osd_vram_addr_w;
     wire [7:0]  osd_vram_data_w;
-    wire [23:0] osd_rgb_w;
 
     // ESP32-controlled video interface (declared here because the OSD enable
     // is consumed in this section; driven by esp32_ospi_connector below)
@@ -1999,6 +2068,7 @@ module top #(
         .g_o        (osd_rgb_w[15:8]),
         .b_o        (osd_rgb_w[7:0])
     );
+`endif
 
     // =========================================================================
     // Scanline effect — ONE place, on the video+OSD composite, scale-aware
@@ -2244,8 +2314,9 @@ module top #(
     // (live-debugged failure). Matched 2FF-vs-2FF paths sample mid-window.
 
     // ESP32 control interfaces. The F18A GPU interface is a placeholder (the
-    // SuperSprite has its own tied-off instance); esp_video_control_if.enable
-    // gates the OSD text overlay.
+    // SuperSprite has its own tied-off instance). The video control interface
+    // is the renderer's own on the video-bank cores; on overlay builds it is
+    // esp_video_control_if, whose enable only gates the OSD text overlay.
     f18a_gpu_if esp_f18a_gpu_if();
 
     // =========================================================================
@@ -2305,7 +2376,11 @@ module top #(
 
         .slotmaker_config_if(slotmaker_config_if),
         .f18a_gpu_if(esp_f18a_gpu_if),
+`ifdef A2MEGA_OSD_VIDEO_BANK
+        .video_control_if(video_control_if),
+`else
         .video_control_if(esp_video_control_if),
+`endif
         .volumes(volumes),
         .hdd_volumes(hdd_volumes),
         .a2bus_control_if(a2bus_control_if),
@@ -2385,7 +2460,13 @@ module top #(
         .scratch_o(),
         .mcu_ready_o(),
 
+`ifdef A2MEGA_OSD_VIDEO_BANK
+        .osd_clk_i(clk_logic_w),
+        .osd_wr_o(osd_wr_w),
+`else
         .osd_clk_i(clk_pixel_w),
+        .osd_wr_o(),
+`endif
         .osd_addr_i(osd_vram_addr_w),
         .osd_data_o(osd_vram_data_w)
     );
