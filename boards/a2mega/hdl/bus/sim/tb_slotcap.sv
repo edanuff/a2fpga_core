@@ -38,7 +38,7 @@ module tb_slotcap;
     logic sw_evt = 0, sw_pw = 0; logic [23:0] sw_addr = '0; logic [7:0] sw_data = '0;
     wire cap_evt, cap_e1; wire [15:0] cap_addr; wire [7:0] cap_data;
     wire [23:0] chk_match, chk_miss, chk_miss_to, chk_dmism, chk_extra;
-    wire [63:0] chk_miss_rec; wire [31:0] chk_dmism_rec, chk_extra_rec; wire [3:0] chk_level; wire chk_trig;
+    wire [63:0] chk_miss_rec; wire [31:0] chk_dmism_rec, chk_extra_rec, chk_bmism_rec; wire [23:0] chk_bmism; wire [3:0] chk_level; wire chk_trig;
     wire [1:0] raw_at_data;
     wire [7:0] text_ss, drop_cnt, rd_state;
 
@@ -71,7 +71,8 @@ module tb_slotcap;
         .clk(clk), .rst_n(rst_n), .clr_i(slotcap_clr), .cap_evt_i(cap_evt), .cap_e1_i(cap_e1), .cap_addr_i(cap_addr), .cap_data_i(cap_data),
         .cap_rw_n_i(a2bus_if.rw_n), .cap_m2sel_n_i(a2bus_if.m2sel_n), .cap_m2b0_i(a2bus_if.m2b0),
         .match_cnt_o(chk_match), .miss_cnt_o(chk_miss), .miss_to_cnt_o(chk_miss_to), .dmism_cnt_o(chk_dmism), .extra_cnt_o(chk_extra),
-        .miss_rec_o(chk_miss_rec), .dmism_rec_o(chk_dmism_rec), .extra_rec_o(chk_extra_rec), .tl_trig_o(chk_trig), .fifo_level_o(chk_level));
+        .miss_rec_o(chk_miss_rec), .dmism_rec_o(chk_dmism_rec), .extra_rec_o(chk_extra_rec), .bmism_cnt_o(chk_bmism), .bmism_rec_o(chk_bmism_rec),
+        .tl_trig_o(chk_trig), .fifo_level_o(chk_level));
 
     // ---- free-running slot clocks: PHI1/PHI0, 7M, Q3 (its first fall at Q3_FALL ns into PHI1)
     localparam real Q3_FALL = 280.0;
@@ -245,6 +246,15 @@ module tb_slotcap;
         slot_write(16'h7808, 8'hDD, 40.0, 2.0*T_PHASE - 20.0, Q3_FALL - 70.0, Q3_FALL + 70.0);
         c_addr_move = 1'b0;
         expect_u("T15 ADDR_MOVED", addr_moved_cnt, 1); expect_u("T15 last latched", addr_moved_last[15:0], 16'h7808); expect_u("T15 last pins", addr_moved_last[31:16], 16'h7809);
+        $display("---- T16 M2B0 read 0 on a posted bank-01 $6000-$9FFF write: the capture drops it; the check says BANK_MISMATCH, NOE1_HI counts it");
+        clear();
+        post(24'h017809, 8'hDD, 1);
+        slot_write(16'h7809, 8'hDD, 40.0, 2.0*T_PHASE - 20.0, Q3_FALL + 150.0, Q3_FALL + 290.0);
+        expect_u("T16 BANK_MISMATCH", chk_bmism, 1); expect_u("T16 MISS", chk_miss, 0); expect_u("T16 EXTRA", chk_extra, 0);
+        expect_u("T16 bmism rec addr", chk_bmism_rec[15:0], 16'h7809); expect_u("T16 bmism rec posted e1", chk_bmism_rec[30], 1); expect_u("T16 bmism rec captured e1", chk_bmism_rec[29], 0);
+        expect_u("T16 NOE1_HI", noe1_hi_cnt, 1); expect_u("T16 PUSH", push_cnt, 0);
+        if (tl_fail == 512'd0) begin errors++; $display("ERROR T16 timeline not frozen at the BANK_MISMATCH"); end
+        show_tl("bank", tl_fail);
         if (errors == 0) $display("PASS"); else $display("FAIL: %0d errors", errors);
         $finish;
     end

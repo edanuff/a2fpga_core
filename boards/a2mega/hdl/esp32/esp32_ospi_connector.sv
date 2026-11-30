@@ -131,7 +131,7 @@ module esp32_ospi_connector #(
     // a write of 56 pushes a key byte, a write of 57 with bit 7 set flushes the
     // queue, a read of either returns kbd_stat_i.  Tie kbd_stat_i low without it.
     // Slot-capture instrumentation (apple_bus / apple_memory, 2026-11-29):
-    // 150 quasi-static bytes read through window index 58 (R = the byte at the index; W = the
+    // 157 quasi-static bytes read through window index 58 (R = the byte at the index; W = the
     // index 0-127, or 0x80 = clear the counters and captures) and 59 (W = the index, all 8 bits,
     // for bytes 128 and up; R = the index).
     //   0-2  sel   writes $2000-$9FFF, M2SEL asserted (apple_memory)
@@ -159,7 +159,9 @@ module esp32_ospi_connector #(
     //        (a timeout MISS: the second half = {0,0,0, 0x80|0x40})
     //  141-144 last DATA_MISMATCH {addr lo, hi, posted data, captured data}; 145-148 last EXTRA {addr lo, hi, data, flags}
     //  149    the check's FIFO level (socket writes waiting for their capture)
-    input  wire [1199:0] dbg_slotcap_i,
+    //  150-152 BANK_MISMATCH: posted to 01/E1 and captured as not-E1 (or the reverse); 153-156 last {addr lo, hi, data,
+    //        flags {valid, posted e1, captured e1, 00000}}
+    input  wire [1255:0] dbg_slotcap_i,
     output wire         slotcap_clr_o,       // one clk
     output wire        kbd_push_o,          // one clk: queue reg_wdata (kbd_data_o)
     output wire [7:0]  kbd_data_o,
@@ -446,7 +448,7 @@ module esp32_ospi_connector #(
     // of latency is invisible to the firmware.
     reg [7:0] slotcap_byte_r;
     always @(posedge clk)
-        slotcap_byte_r <= (slotcap_idx_r < 8'd150) ? dbg_slotcap_i[8*slotcap_idx_r +: 8] : 8'h00;
+        slotcap_byte_r <= (slotcap_idx_r < 8'd157) ? dbg_slotcap_i[8*slotcap_idx_r +: 8] : 8'h00;
     wire [7:0] slotcap_byte_w = slotcap_byte_r;
     wire rst_reg_wr_w = reg_wr_req && reg_idx == REG_A2_RST_RELEASE;
     // hardware arm: at the machine's own reset end (por_done), or - ARM_EARLY - already

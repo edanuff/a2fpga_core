@@ -8,6 +8,8 @@
 // fall and compared, in order, with the slot writes apple_memory decodes:
 //   MATCH          same address, same E1 side, same data
 //   DATA_MISMATCH  same address and side, other data (a stale data sample stores the previous bus byte)
+//   BANK_MISMATCH  same address, the other side: posted to bank 01/E1, captured as not-E1 (M2B0 read 0 - the
+//                  capture then DROPS a $6000-$9FFF byte, which is the dashes' shape), or the reverse
 //   MISS           the head was never captured: a capture for a later write arrived (up to 4 heads popped
 //                  per capture), or the head is older than TIMEOUT_CLKS with no capture at all (MISS_TO)
 //   EXTRA          a capture with nothing queued (a write the socket did not issue, or a queue desync)
@@ -40,6 +42,8 @@ module slot_capture_check #(
     output reg  [23:0] miss_cnt_o,
     output reg  [23:0] miss_to_cnt_o,
     output reg  [23:0] dmism_cnt_o,
+    output reg  [23:0] bmism_cnt_o,
+    output reg  [31:0] bmism_rec_o,          // last BANK_MISMATCH: {flags {valid, posted e1, captured e1, 00000}, data, addr}
     output reg  [23:0] extra_cnt_o,
     output reg  [63:0] miss_rec_o,           // first MISS: {cap flags, cap data, cap addr, lost flags, lost data, lost addr}
     output reg  [31:0] dmism_rec_o,          // last DATA_MISMATCH: {captured data, posted data, addr}
@@ -97,12 +101,14 @@ module slot_capture_check #(
     reg [9:0]  age_r;                  // clks since the last pop or capture while the FIFO is not empty
     reg        pop_r;
     wire head_same_w = !empty_w && (head_a_w == pend_a_r) && (head_e1_w == pend_e1_r);
+    wire head_bank_w = !empty_w && (head_a_w == pend_a_r) && (head_e1_w != pend_e1_r);
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             rptr_b <= 5'd0; rptr_g <= 5'd0; wptr_g_s0 <= 5'd0; wptr_g_s1 <= 5'd0;
             pend_r <= 1'b0; pops_r <= 3'd0; age_r <= 10'd0; pop_r <= 1'b0;
             match_cnt_o <= '0; miss_cnt_o <= '0; miss_to_cnt_o <= '0; dmism_cnt_o <= '0; extra_cnt_o <= '0;
             miss_rec_o <= '0; dmism_rec_o <= '0; extra_rec_o <= '0; tl_trig_o <= 1'b0;
+            bmism_cnt_o <= '0; bmism_rec_o <= '0;
         end else begin
             wptr_g_s0 <= wptr_g; wptr_g_s1 <= wptr_g_s0;
             pop_r <= 1'b0; tl_trig_o <= 1'b0;
@@ -110,6 +116,7 @@ module slot_capture_check #(
             if (clr_i) begin
                 match_cnt_o <= '0; miss_cnt_o <= '0; miss_to_cnt_o <= '0; dmism_cnt_o <= '0; extra_cnt_o <= '0;
                 miss_rec_o <= '0; dmism_rec_o <= '0; extra_rec_o <= '0;
+                bmism_cnt_o <= '0; bmism_rec_o <= '0;
             end
             // a new capture: latch it (one at a time; a second one while pending is counted EXTRA)
             if (cap_evt_i) begin
@@ -132,6 +139,11 @@ module slot_capture_check #(
                         dmism_cnt_o <= dmism_cnt_o + 24'd1;
                         dmism_rec_o <= {pend_d_r, head_d_w, pend_a_r};
                     end
+                    pop_r <= 1'b1; pend_r <= 1'b0;
+                end else if (head_bank_w) begin
+                    bmism_cnt_o <= bmism_cnt_o + 24'd1;
+                    bmism_rec_o <= {1'b1, head_e1_w, pend_e1_r, 5'b0, head_d_w, pend_a_r};
+                    if (bmism_cnt_o == 24'd0 && miss_cnt_o == 24'd0 && miss_to_cnt_o == 24'd0) tl_trig_o <= 1'b1;   // the timeline: first fault of any of the three
                     pop_r <= 1'b1; pend_r <= 1'b0;
                 end else if (pops_r == 3'd4) begin
                     // nothing within four heads: the capture is the odd one out, keep the queue

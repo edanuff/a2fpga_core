@@ -517,10 +517,18 @@ samples loses the cycle is what this build measures:
   read), `ADDR_MOVED`, and `slot_capture_check` - the accelerator's socket
   writes (posted bank-00/01, direct E0/E1) queued at their PHI2 fall through
   an async FIFO and matched in order against apple_memory's decoded slot
-  writes: MATCH / MISS / MISS_TO / DATA_MISMATCH / EXTRA with records, the
-  first MISS freezing the 128-sample raw-pin timeline (R/W added) so the lost
-  cycle is named with its pins. NOSEL_B1 stays a count only (M2B0 is a
-  Mega-II-cycle pulse, so the class is not selective). Bench: 15 cases PASS.
+  writes: MATCH / MISS / MISS_TO / DATA_MISMATCH / BANK_MISMATCH / EXTRA
+  with records, the first fault freezing the 128-sample raw-pin timeline
+  (R/W added; M2B0 in it) so the lost cycle is named with its pins. NOSEL_B1
+  stays a count only (M2B0 is a Mega-II-cycle pulse, so the class is not
+  selective). Ed's M2B0 scope shape (a pulse on a low baseline: a true 0 is
+  U-shaped, a true 1 one solid pulse; a sample outside the whole pulse reads
+  0 for a true 1) gives the hypothesis the symptom fits best: an E1 fill byte
+  qualified E0 - and apple_memory then DROPS it, since bank 00 has nothing
+  shadowed at $6000-$9FFF (`is_unified_write` needs E1 there), leaving E1's
+  00 - which is why the main-bank read Ed proposed cannot be done on roll 1
+  (nothing is stored) and why NOE1_HI and BANK_MISMATCH are the counters
+  that decide it. Bench: 16 cases PASS.
 - **Builds of record**: roll 3 of the first farm (seed 20261129154042, sha
   `1a3b73a5…`, 0/0, clk_sym +0.011 / clk_gs +0.047) = the single-pixel
   garbage on board #2 (section 6.2 row, `clk_mem_w` on two quadrants). Final

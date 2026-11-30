@@ -337,7 +337,7 @@ static void tn_console_line(void *ctx, const char *line)
  * in E1 lost its M2B0 (the "last !E1" capture holds it), one in E1 but not in PUSH
  * hit a full shadow FIFO (reg 0x74 counts those too). */
 #define SLOTCAP_IDX  58
-#define SLOTCAP_LEN  150
+#define SLOTCAP_LEN  157
 
 static void slotcap_read(uint8_t b[SLOTCAP_LEN])
 {
@@ -425,9 +425,14 @@ void slotcap_format_tl(const uint8_t b[SLOTCAP_LEN], void (*out)(void *ctx, cons
     snprintf(l, sizeof(l), "SLOTCAP RW_LATE %lu (last %02X%02X=%02X) ADDR_MOVED %lu (last latched %02X%02X pins %02X%02X)",
              U24(b, 104), b[108], b[107], b[109], U24(b, 111), b[115], b[114], b[117], b[116]);
     out(ctx, l);
-    snprintf(l, sizeof(l), "SLOTCAP CHECK MATCH %lu MISS %lu MISS_TO %lu DATA_MISMATCH %lu EXTRA %lu fifo %u",
-             U24(b, 118), U24(b, 121), U24(b, 124), U24(b, 127), U24(b, 130), b[149] & 0x0F);
+    snprintf(l, sizeof(l), "SLOTCAP CHECK MATCH %lu MISS %lu MISS_TO %lu DATA_MISMATCH %lu BANK_MISMATCH %lu EXTRA %lu fifo %u",
+             U24(b, 118), U24(b, 121), U24(b, 124), U24(b, 127), U24(b, 150), U24(b, 130), b[149] & 0x0F);
     out(ctx, l);
+    if (b[156] & 0x80) {
+        snprintf(l, sizeof(l), "SLOTCAP LAST BANK_MISMATCH: %02X%02X=%02X posted %s, captured %s (M2B0 read %u)",
+                 b[154], b[153], b[155], (b[156] & 0x40) ? "E1" : "E0", (b[156] & 0x20) ? "E1" : "E0", (b[156] >> 5) & 1);
+        out(ctx, l);
+    }
     if (b[136] & 0x80) {
         if (b[140] & 0x40)
             snprintf(l, sizeof(l), "SLOTCAP FIRST MISS (timeout, no capture for 8 us): lost %s %02X%02X=%02X%s",

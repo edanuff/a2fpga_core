@@ -406,9 +406,9 @@ module top #(
     wire [23:0]  slotcap_rw_late_cnt_w, slotcap_addr_moved_cnt_w; // bytes 104-106, 111-113
     wire [31:0]  slotcap_rw_late_last_w, slotcap_addr_moved_last_w; // 107-110, 114-117
     // slot_capture_check (the accelerator's socket writes vs the capture): bytes 118-149
-    wire [23:0]  chk_match_w, chk_miss_w, chk_miss_to_w, chk_dmism_w, chk_extra_w;
+    wire [23:0]  chk_match_w, chk_miss_w, chk_miss_to_w, chk_dmism_w, chk_extra_w, chk_bmism_w;
     wire [63:0]  chk_miss_rec_w;
-    wire [31:0]  chk_dmism_rec_w, chk_extra_rec_w;
+    wire [31:0]  chk_dmism_rec_w, chk_extra_rec_w, chk_bmism_rec_w;
     wire [3:0]   chk_level_w;
     wire         chk_tl_trig_w;
     wire         cap_evt_w, cap_e1_w;                             // apple_memory's decoded slot writes
@@ -2347,7 +2347,7 @@ module top #(
 `else
     wire [47:0] dbg_slotcap_cal_w = 48'h0;     // DDR3 cores: no HyperRAM calibration to show
 `endif
-    wire [1199:0] dbg_slotcap_w = {4'd0, chk_level_w, chk_extra_rec_w, chk_dmism_rec_w, chk_miss_rec_w,
+    wire [1255:0] dbg_slotcap_w = {chk_bmism_rec_w, chk_bmism_w, 4'd0, chk_level_w, chk_extra_rec_w, chk_dmism_rec_w, chk_miss_rec_w,
                                    chk_extra_w, chk_dmism_w, chk_miss_to_w, chk_miss_w, chk_match_w,
                                    slotcap_addr_moved_last_w, slotcap_addr_moved_cnt_w,
                                    slotcap_rw_late_last_w, slotcap_rw_late_cnt_w,
@@ -2624,6 +2624,7 @@ module top #(
         .cap_rw_n_i(a2bus_if.rw_n), .cap_m2sel_n_i(a2bus_if.m2sel_n), .cap_m2b0_i(a2bus_if.m2b0),
         .match_cnt_o(chk_match_w), .miss_cnt_o(chk_miss_w), .miss_to_cnt_o(chk_miss_to_w), .dmism_cnt_o(chk_dmism_w), .extra_cnt_o(chk_extra_w),
         .miss_rec_o(chk_miss_rec_w), .dmism_rec_o(chk_dmism_rec_w), .extra_rec_o(chk_extra_rec_w),
+        .bmism_cnt_o(chk_bmism_w), .bmism_rec_o(chk_bmism_rec_w),
         .tl_trig_o(chk_tl_trig_w), .fifo_level_o(chk_level_w)
     );
 
@@ -2721,7 +2722,7 @@ module top #(
     assign gs_trace_w = {gs_twp_s1, gs_trace_data_w};
     assign kbd_stat_w = 8'h00;
     assign {chk_match_w, chk_miss_w, chk_miss_to_w, chk_dmism_w, chk_extra_w} = '0;
-    assign {chk_miss_rec_w, chk_dmism_rec_w, chk_extra_rec_w} = '0;
+    assign {chk_miss_rec_w, chk_dmism_rec_w, chk_extra_rec_w, chk_bmism_w, chk_bmism_rec_w} = '0;
     assign chk_level_w = 4'd0; assign chk_tl_trig_w = 1'b0;   // (no accelerator: no socket writes to check)
      // (no accelerator: no keyboard queue)
 `endif  // A2MEGA_GS_ACCEL
@@ -2730,7 +2731,7 @@ module top #(
     assign gs_trace_w = 48'd0;
     assign kbd_stat_w = 8'h00;
     assign {chk_match_w, chk_miss_w, chk_miss_to_w, chk_dmism_w, chk_extra_w} = '0;
-    assign {chk_miss_rec_w, chk_dmism_rec_w, chk_extra_rec_w} = '0;
+    assign {chk_miss_rec_w, chk_dmism_rec_w, chk_extra_rec_w, chk_bmism_w, chk_bmism_rec_w} = '0;
     assign chk_level_w = 4'd0; assign chk_tl_trig_w = 1'b0;   // (no accelerator: no socket writes to check)
 
 `endif
