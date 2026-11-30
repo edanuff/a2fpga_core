@@ -475,6 +475,15 @@ samples loses the cycle is what this build measures:
   map or a tap at the edge of the passing run rejects a roll before any
   screen is looked at. (The bench bitstreams of section 1 read the same
   values at their regs `20`/`21`; the full cores had them unconnected.)
+- **Two more counters after the first dirty transition on roll 1** (bytes
+  30-35): `NOSEL_B1` = NOSEL writes with M2B0 = 1 at the Q3 sample, and
+  `NOE1_HI` = M2SEL writes in $6000-$9FFF not qualified E1. The dirty
+  transition's four buckets were indistinguishable from the clean one's
+  (SEL/E1/PUSH/NOSEL/LATE all alike, E1 == PUSH, LATE 0, +76358 posted),
+  and its last NOSEL record was a bank-01 write (`$65A8 = 00`, M2B0 1,
+  /M2SEL high at both samples): a bank-01 $2000-$9FFF write with SHR
+  shadowing on should always carry M2SEL, so the count of that class over a
+  dirty vs a clean transition is the next discriminator.
 - **Builds of record**: roll 3 of the first farm (seed 20261129154042, sha
   `1a3b73a5…`, 0/0, clk_sym +0.011 / clk_gs +0.047) = the single-pixel
   garbage on board #2 (section 6.2 row, `clk_mem_w` on two quadrants). Final

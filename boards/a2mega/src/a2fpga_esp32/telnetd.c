@@ -337,7 +337,7 @@ static void tn_console_line(void *ctx, const char *line)
  * in E1 lost its M2B0 (the "last !E1" capture holds it), one in E1 but not in PUSH
  * hit a full shadow FIFO (reg 0x74 counts those too). */
 #define SLOTCAP_IDX  58
-#define SLOTCAP_LEN  30
+#define SLOTCAP_LEN  36
 
 static void slotcap_read(uint8_t b[SLOTCAP_LEN])
 {
@@ -376,11 +376,13 @@ void slotcap_format_cal(const uint8_t b[SLOTCAP_LEN], char *l, size_t n)
 void slotcap_format(const uint8_t b[SLOTCAP_LEN], uint32_t posted, char *l1, size_t n1, char *l2, size_t n2)
 {
     unsigned long sel = U24(b, 0), e1 = U24(b, 3), push = U24(b, 6), nosel = U24(b, 9), late = U24(b, 12);
+    unsigned long nosel_b1 = U24(b, 30), noe1_hi = U24(b, 33);   /* cores from the 2026-11-29 evening build; 0 before */
     if (posted != 0xFFFFFFFFu)
-        snprintf(l1, n1, "SLOTCAP WR 2000-9FFF: SEL %lu E1 %lu PUSH %lu NOSEL %lu LATE %lu | POSTED %lu",
-                 sel, e1, push, nosel, late, (unsigned long)posted);
+        snprintf(l1, n1, "SLOTCAP WR 2000-9FFF: SEL %lu E1 %lu PUSH %lu NOSEL %lu LATE %lu NOSEL_B1 %lu NOE1_HI %lu | POSTED %lu",
+                 sel, e1, push, nosel, late, nosel_b1, noe1_hi, (unsigned long)posted);
     else
-        snprintf(l1, n1, "SLOTCAP WR 2000-9FFF: SEL %lu E1 %lu PUSH %lu NOSEL %lu LATE %lu", sel, e1, push, nosel, late);
+        snprintf(l1, n1, "SLOTCAP WR 2000-9FFF: SEL %lu E1 %lu PUSH %lu NOSEL %lu LATE %lu NOSEL_B1 %lu NOE1_HI %lu",
+                 sel, e1, push, nosel, late, nosel_b1, noe1_hi);
     /* captures, each a little-endian 32-bit record {flags, data, addr}: bytes addr lo, addr hi,
      * data, flags.  Flags: {valid, m2b0, aux, LINEAR, /M2SEL@data, M2B0@data, 0, 0} for the
      * not-E1 write (bytes 15-18), {valid, m2b0_r, /M2SEL@data, M2B0@data, 0000} for the NOSEL
@@ -403,7 +405,7 @@ void slotcap_format(const uint8_t b[SLOTCAP_LEN], uint32_t posted, char *l1, siz
 void slotcap_log(void)
 {
     uint8_t b[SLOTCAP_LEN];
-    char l1[128], l2[128];
+    char l1[200], l2[200];
     if (!fpga_link_ok()) return;
     slotcap_read(b);
     slotcap_format(b, gs_accel_word(2), l1, sizeof(l1), l2, sizeof(l2));
@@ -416,7 +418,7 @@ void slotcap_log(void)
 static void slotcap_cmd(int fd, bool clear)
 {
     uint8_t b[SLOTCAP_LEN];
-    char l1[128], l2[128];
+    char l1[200], l2[200];
     if (clear) { slotcap_clear(); tn_puts(fd, "slot-capture counters cleared\r\n"); }
     slotcap_read(b);
     slotcap_format(b, gs_accel_word(2), l1, sizeof(l1), l2, sizeof(l2));
@@ -435,6 +437,11 @@ static void slotcap_cmd(int fd, bool clear)
  * interleave the aux lane at the even screen columns.  Screen codes are shown
  * as plain ASCII: inverse ($00-$3F) and flashing ($40-$7F) as their uppercase /
  * symbol character, normal ($80-$FF) as ASCII; mousetext comes out as letters. */
+/* top.sv SHADOW_WORD_BASE: the apple_memory port's base in the 32-bit-word map the debug
+ * reader addresses (the same on the DDR3 and HyperRAM maps; the first firmware read from
+ * word 0 and showed the framebuffer, 2026-11-29). The SHR shadow sits at +0x10000 words. */
+#define SHADOW_WORD_BASE 0x50000u
+
 static char screen_char(uint8_t code)
 {
     unsigned c = code & 0x7F;
@@ -474,7 +481,7 @@ static void screen_cmd(int fd)
     fpga_link_lock();
     for (int r = 0; r < 24; r++) {
         unsigned a = base + (r & 7) * 0x80 + (r >> 3) * 0x28;
-        uint32_t w = a >> 1;
+        uint32_t w = SHADOW_WORD_BASE + (a >> 1);     /* flat region: word = address >> 1 */
         a2spi_reg_write(0x34, w & 0xFF);
         a2spi_reg_write(0x35, (w >> 8) & 0xFF);
         a2spi_reg_write(0x36, (w >> 16) & 0x1F);

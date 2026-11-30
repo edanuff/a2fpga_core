@@ -131,8 +131,8 @@ module esp32_ospi_connector #(
     // a write of 56 pushes a key byte, a write of 57 with bit 7 set flushes the
     // queue, a read of either returns kbd_stat_i.  Tie kbd_stat_i low without it.
     // Slot-capture instrumentation (apple_bus / apple_memory, 2026-11-29):
-    // 30 quasi-static bytes read through window index 58 (W = byte index
-    // 0-29, W 0x80 = clear the counters; R = the byte), 59 R = the index.
+    // 36 quasi-static bytes read through window index 58 (W = byte index
+    // 0-35, W 0x80 = clear the counters; R = the byte), 59 R = the index.
     //   0-2  sel   writes $2000-$9FFF, M2SEL asserted (apple_memory)
     //   3-5  e1    of those, qualified E1 (M2B0 | aux)
     //   6-8  push  of those, entered the shadow-write FIFO
@@ -144,7 +144,9 @@ module esp32_ospi_connector #(
     //  24    HyperRAM {init_done, cal_ok, 0, rd_arrival[4:0]}   (the spine cores; 0 elsewhere)
     //  25    HyperRAM cal_tap (the IODELAY code chosen by the read-eye calibration)
     //  26-29 HyperRAM cal_map[31:0]: bit b = eye bin b passed (the eye width per build)
-    input  wire [239:0] dbg_slotcap_i,
+    //  30-32 nosel_b1: nosel writes with M2B0 = 1 (bank-01 writes the FPI did not tag, or whose /M2SEL was never seen)
+    //  33-35 noe1_hi: M2SEL writes in $6000-$9FFF not qualified E1 (E0 hires-2 writes + any posted write that lost its M2B0)
+    input  wire [287:0] dbg_slotcap_i,
     output wire         slotcap_clr_o,       // one clk
     output wire        kbd_push_o,          // one clk: queue reg_wdata (kbd_data_o)
     output wire [7:0]  kbd_data_o,
@@ -416,12 +418,12 @@ module esp32_ospi_connector #(
     assign kbd_push_o  = reg_wr_req && reg_idx == REG_GS_DATA && gs_sel_r == 6'd56;
     assign kbd_flush_o = reg_wr_req && reg_idx == REG_GS_DATA && gs_sel_r == 6'd57 && reg_wdata[7];
     assign kbd_data_o  = reg_wdata;
-    reg [4:0] slotcap_idx_r;
+    reg [5:0] slotcap_idx_r;
     wire slotcap_wr_w = reg_wr_req && reg_idx == REG_GS_DATA && gs_sel_r == 6'd58;
     assign slotcap_clr_o = slotcap_wr_w && reg_wdata[7];
     always @(posedge clk or negedge rst_n) begin
-        if (!rst_n) slotcap_idx_r <= 5'd0;
-        else if (slotcap_wr_w && !reg_wdata[7]) slotcap_idx_r <= reg_wdata[4:0];
+        if (!rst_n) slotcap_idx_r <= 6'd0;
+        else if (slotcap_wr_w && !reg_wdata[7]) slotcap_idx_r <= reg_wdata[5:0];
     end
     // The selected byte is registered: the 24:1 byte mux out of a 192-bit bus sat in the
     // read-data path (clk_logic -0.24 ns on the first build). The bytes are quasi-static
@@ -429,7 +431,7 @@ module esp32_ospi_connector #(
     // of latency is invisible to the firmware.
     reg [7:0] slotcap_byte_r;
     always @(posedge clk)
-        slotcap_byte_r <= (slotcap_idx_r < 5'd30) ? dbg_slotcap_i[8*slotcap_idx_r +: 8] : 8'h00;
+        slotcap_byte_r <= (slotcap_idx_r < 6'd36) ? dbg_slotcap_i[8*slotcap_idx_r +: 8] : 8'h00;
     wire [7:0] slotcap_byte_w = slotcap_byte_r;
     wire rst_reg_wr_w = reg_wr_req && reg_idx == REG_A2_RST_RELEASE;
     // hardware arm: at the machine's own reset end (por_done), or - ARM_EARLY - already
@@ -514,7 +516,7 @@ module esp32_ospi_connector #(
             6'd56, 6'd57: gs_rdata = kbd_stat_i;
             // slot-capture instrumentation (see the port comment): 58 = the selected byte, 59 = the index
             6'd58: gs_rdata = slotcap_byte_w;
-            6'd59: gs_rdata = {3'b0, slotcap_idx_r};
+            6'd59: gs_rdata = {2'b0, slotcap_idx_r};
             default: gs_rdata = 8'h00;
         endcase
     end

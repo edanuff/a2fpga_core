@@ -66,6 +66,9 @@ module apple_memory #(
     output [23:0] dbg_wr_sel_cnt_o,
     output [23:0] dbg_wr_e1_cnt_o,
     output [23:0] dbg_wr_push_cnt_o,
+    // M2SEL writes in $6000-$9FFF NOT qualified E1 (the dashed range; a posted bank-01
+    // write whose M2B0 sample failed would count here, beside the E0 hires-2 writes)
+    output [23:0] dbg_wr_noe1_hi_cnt_o,
     output [31:0] dbg_wr_noe1_last_o,
     // text-page decode help for the console's `screen`: {0, 0, ALTCHAR, COL80, STORE80, PAGE2, MIXED, TEXT}
     output [7:0]  dbg_text_ss_o
@@ -346,31 +349,36 @@ module apple_memory #(
     end
 
     // ---- slot-capture instrumentation (see the port comment)
-    reg [23:0] wr_sel_cnt_r, wr_e1_cnt_r, wr_push_cnt_r;
+    reg [23:0] wr_sel_cnt_r, wr_e1_cnt_r, wr_push_cnt_r, wr_noe1_hi_cnt_r;
     reg [31:0] wr_noe1_last_r;
     always @(posedge a2bus_if.clk_logic or negedge a2bus_if.device_reset_n) begin
         if (!a2bus_if.device_reset_n) begin
             wr_sel_cnt_r   <= 24'd0;
             wr_e1_cnt_r    <= 24'd0;
             wr_push_cnt_r  <= 24'd0;
+            wr_noe1_hi_cnt_r <= 24'd0;
             wr_noe1_last_r <= 32'd0;
         end else if (slotcap_clr_i) begin
             wr_sel_cnt_r   <= 24'd0;
             wr_e1_cnt_r    <= 24'd0;
             wr_push_cnt_r  <= 24'd0;
+            wr_noe1_hi_cnt_r <= 24'd0;
             wr_noe1_last_r <= 32'd0;
         end else if (write_strobe && bus_addr_2000_9FFF) begin
             wr_sel_cnt_r <= wr_sel_cnt_r + 24'd1;
             if (E1) wr_e1_cnt_r <= wr_e1_cnt_r + 24'd1;
             if (E1 && sw_push_w) wr_push_cnt_r <= wr_push_cnt_r + 24'd1;
-            if (!E1 && bus_addr_6000_9FFF)
+            if (!E1 && bus_addr_6000_9FFF) begin
+                wr_noe1_hi_cnt_r <= wr_noe1_hi_cnt_r + 24'd1;
                 wr_noe1_last_r <= {1'b1, a2bus_if.m2b0, aux_mem_r, a2mem_if.LINEARIZE_MODE,
                                    raw_at_data_i, 2'b0, a2bus_if.data, a2bus_if.addr};
+            end
         end
     end
     assign dbg_wr_sel_cnt_o   = wr_sel_cnt_r;
     assign dbg_wr_e1_cnt_o    = wr_e1_cnt_r;
     assign dbg_wr_push_cnt_o  = wr_push_cnt_r;
+    assign dbg_wr_noe1_hi_cnt_o = wr_noe1_hi_cnt_r;
     assign dbg_wr_noe1_last_o = wr_noe1_last_r;
     assign dbg_text_ss_o = {2'b00, a2mem_if.ALTCHAR, a2mem_if.COL80, a2mem_if.STORE80,
                             a2mem_if.PAGE2, a2mem_if.MIXED_MODE, a2mem_if.TEXT_MODE};
