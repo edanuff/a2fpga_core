@@ -33,12 +33,16 @@
 // ---------------------------------------------------------------------------
 // Video control (0x10-0x15)
 // ---------------------------------------------------------------------------
-#define A2REG_VIDEO_ENABLE  0x10  // [0] 1 = show OSD text overlay (menu/console)
-#define A2REG_VIDEO_MODE    0x11
+// 0x10 is the takeover on every core. 0x11-0x15 are the forced modes of the
+// video-bank OSD (PSRAM-spine a2mega cores: the Apple II renderer shows the
+// page); their reset values are the menu's (text, 40 columns, white on dark
+// blue, SHR off) and the firmware leaves them alone. Overlay cores ignore them.
+#define A2REG_VIDEO_ENABLE  0x10  // [0] 1 = show the OSD text page (menu/console)
+#define A2REG_VIDEO_MODE    0x11  // [0] TEXT [1] MIXED [2] PAGE2 [3] HIRES [4] AN3 [5] STORE80 [6] COL80 [7] ALTCHAR
 #define A2REG_TEXT_COLOR    0x12
 #define A2REG_BG_COLOR      0x13
 #define A2REG_BORDER_COLOR  0x14
-#define A2REG_VIDEO_FLAGS   0x15
+#define A2REG_VIDEO_FLAGS   0x15  // [0] MONO [1] MONO_DHIRES [2] SHRG
 
 // ---------------------------------------------------------------------------
 // USB HID readback (0x16-0x1B) — fed by the FPGA-fabric usb_hid_host

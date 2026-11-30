@@ -5,9 +5,14 @@
  * layout:
  *
  *   - The text page is LINEAR: 40x24 Apple II screen codes at offset
- *     y*40+x in XFER space A2SPACE_OSD (BSRAM text_vram0, read by
- *     osd_text_overlay.sv). No Apple II interleaved addressing, no even/odd
- *     byte packing, and no SDRAM write-accumulator flush constraints.
+ *     y*40+x in XFER space A2SPACE_OSD (the connector's 2 KB text RAM). No
+ *     Apple II interleaved addressing, no even/odd byte packing, and no
+ *     SDRAM write-accumulator flush constraints: the gateware does the
+ *     placement. Who shows the page is the core's business and the same
+ *     contract serves both: the PSRAM-spine a2mega cores copy it into text
+ *     bank 1 of the shadow memory for the Apple II text renderer
+ *     (osd_text_bank_writer.sv, the a2fpga video-bank OSD); the DDR3 a2mega
+ *     cores and the a2p25 paint it over the scan-out (osd_text_overlay.sv).
  *
  *   - The OSD space is write-only from the ESP32 side, so a local 960-byte
  *     shadow of the page is kept. The shadow also enables real scrolling:
