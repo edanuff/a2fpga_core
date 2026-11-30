@@ -402,9 +402,6 @@ module top #(
     wire [23:0] slotcap_sel_cnt_w, slotcap_e1_cnt_w, slotcap_push_cnt_w, slotcap_nosel_cnt_w, slotcap_late_cnt_w;
     wire [31:0] slotcap_noe1_last_w, slotcap_nosel_last_w;
     wire [7:0]  slotcap_text_ss_w;
-    wire [191:0] dbg_slotcap_w = {slotcap_text_ss_w, slotcap_nosel_last_w, slotcap_noe1_last_w,
-                                  slotcap_late_cnt_w, slotcap_nosel_cnt_w,
-                                  slotcap_push_cnt_w, slotcap_e1_cnt_w, slotcap_sel_cnt_w};
 
     apple_bus #(
         .GS(GS),
@@ -1532,6 +1529,9 @@ module top #(
 
     wire        hr_ready_w, hr_init_done_w, hr_req_w, hr_we_w, hr_rvalid_w, hr_done_w;
     wire        hr_rd_err_w, hr_cal_ok_w, hr_wbuf_we_w;
+    wire [7:0]  hr_cal_tap_w;       // read-eye calibration result, OSPI window 58 bytes 24-29
+    wire [31:0] hr_cal_map_w;
+    wire [4:0]  hr_rd_arrival_w;
     wire [20:0] hr_addr_w;
     wire [4:0]  hr_len_w;
     wire [31:0] hr_wdata_w, hr_wbuf_data_w, hr_rdata_w, hr_rd_timeouts_w;
@@ -1562,8 +1562,8 @@ module top #(
         .rvalid (hr_rvalid_w), .rdata (hr_rdata_w), .done (hr_done_w),
         .rd_err (hr_rd_err_w), .xfer_lat2x (),
         .recal (hr_recal_w), .cfg_cr0 (16'd0), .cfg_cr0_write (1'b0), .cr0_active (),
-        .dly_force (1'b0), .dly_force_code (8'd0), .dly_code (), .cal_tap (), .cal_map (),
-        .cal_ok (hr_cal_ok_w), .rd_arrival (),
+        .dly_force (1'b0), .dly_force_code (8'd0), .dly_code (), .cal_tap (hr_cal_tap_w), .cal_map (hr_cal_map_w),
+        .cal_ok (hr_cal_ok_w), .rd_arrival (hr_rd_arrival_w),
         .stat_xfers (), .stat_lat2x (), .stat_rd_timeouts (hr_rd_timeouts_w), .stat_lat_mismatch (),
         .proto_xccela (), .dev_id (), .det_fail (),
         .hr_ck (hr_ck), .hr_cs_n (hr_cs_n), .hr_rwds (hr_rwds), .hr_dq (hr_dq)
@@ -2313,6 +2313,19 @@ module top #(
     wire [47:0]  gs_trace_w;       // {frozen, 0, wptr, entry}
     wire         kbd_push_w, kbd_flush_w;   // keyboard injection for the accelerator (window 56/57)
     wire [7:0]   kbd_data_w, kbd_stat_w;
+
+    // ... plus the HyperRAM read-eye calibration (bytes 24-29: {init_done, cal_ok, 0, rd_arrival[4:0]},
+    // cal_tap, cal_map[31:0]) so every core's eye width and chosen tap are readable on first boot
+    // (a narrow map or a tap at its edge rejects a roll before any screen is looked at, 2026-11-29)
+`ifdef A2MEGA_PSRAM_SPINE
+    wire [47:0] dbg_slotcap_cal_w = {hr_cal_map_w, hr_cal_tap_w, hr_init_done_w, hr_cal_ok_w, 1'b0, hr_rd_arrival_w};
+`else
+    wire [47:0] dbg_slotcap_cal_w = 48'h0;     // DDR3 cores: no HyperRAM calibration to show
+`endif
+    wire [239:0] dbg_slotcap_w = {dbg_slotcap_cal_w,
+                                  slotcap_text_ss_w, slotcap_nosel_last_w, slotcap_noe1_last_w,
+                                  slotcap_late_cnt_w, slotcap_nosel_cnt_w,
+                                  slotcap_push_cnt_w, slotcap_e1_cnt_w, slotcap_sel_cnt_w};
 
     // Octal SPI connector instance
     esp32_ospi_connector #(

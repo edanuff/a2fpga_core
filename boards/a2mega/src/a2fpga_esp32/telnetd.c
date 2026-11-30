@@ -337,7 +337,7 @@ static void tn_console_line(void *ctx, const char *line)
  * in E1 lost its M2B0 (the "last !E1" capture holds it), one in E1 but not in PUSH
  * hit a full shadow FIFO (reg 0x74 counts those too). */
 #define SLOTCAP_IDX  58
-#define SLOTCAP_LEN  24
+#define SLOTCAP_LEN  30
 
 static void slotcap_read(uint8_t b[SLOTCAP_LEN])
 {
@@ -356,6 +356,20 @@ static void slotcap_clear(void)
 }
 
 #define U24(b, o) ((unsigned long)(b)[o] | ((unsigned long)(b)[(o) + 1] << 8) | ((unsigned long)(b)[(o) + 2] << 16))
+
+/* The HyperRAM read-eye calibration (window 58 bytes 24-29, the 1.0a5 spine cores): one line.
+ * A narrow map or a tap at the edge of the passing run rejects a build before any screen is
+ * looked at (2026-11-29: a roll with single-bit errors in the shadow read clean on every counter). */
+void slotcap_format_cal(const uint8_t b[SLOTCAP_LEN], char *l, size_t n)
+{
+    uint32_t map = (uint32_t)b[26] | ((uint32_t)b[27] << 8) | ((uint32_t)b[28] << 16) | ((uint32_t)b[29] << 24);
+    int bins = 0, lo = -1, hi = -1;
+    for (int i = 0; i < 32; i++) if (map & (1u << i)) { bins++; if (lo < 0) lo = i; hi = i; }
+    snprintf(l, n, "PSRAM CAL init_done %u cal_ok %u tap %u (0x%02X) map %08lX: %d bins%s arrival %u/%u",
+             (b[24] >> 7) & 1, (b[24] >> 6) & 1, b[25], b[25], (unsigned long)map, bins,
+             bins ? "" : " (NO EYE)", (b[24] >> 1) & 0x0F, b[24] & 1);
+    if (bins) { size_t k = strlen(l); snprintf(l + k, n - k, " bins %d-%d", lo, hi); }
+}
 
 /* Two console lines; posted = the accelerator's posted-write count (word 2), or
  * 0xFFFFFFFF to leave it out. Each line fits in 120 bytes. */
@@ -395,6 +409,8 @@ void slotcap_log(void)
     slotcap_format(b, gs_accel_word(2), l1, sizeof(l1), l2, sizeof(l2));
     osd_log("%s", l1);
     osd_log("%s", l2);
+    slotcap_format_cal(b, l1, sizeof(l1));
+    osd_log("%s", l1);
 }
 
 static void slotcap_cmd(int fd, bool clear)
@@ -406,6 +422,8 @@ static void slotcap_cmd(int fd, bool clear)
     slotcap_format(b, gs_accel_word(2), l1, sizeof(l1), l2, sizeof(l2));
     tn_puts(fd, l1); tn_puts(fd, "\r\n");
     tn_puts(fd, l2); tn_puts(fd, "\r\n");
+    slotcap_format_cal(b, l1, sizeof(l1));
+    tn_puts(fd, l1); tn_puts(fd, "\r\n");
 }
 
 /* ---- `screen`: the IIgs text page as the card holds it -------------------

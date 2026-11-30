@@ -372,7 +372,7 @@ module top (
         .gs_tele_i(gs_tele_w), .gs_trace_idx_o(gs_trace_idx_w), .gs_trig_addr_o(gs_trig_addr_w),
         .gs_trace_i(gs_trace_w),
         .kbd_push_o(), .kbd_data_o(), .kbd_flush_o(), .kbd_stat_i(8'h00),   // (keyboard injection: the full core's top only)
-        .dbg_slotcap_i(192'h0), .slotcap_clr_o(),                            // (slot-capture counters: the full core's top only)
+        .dbg_slotcap_i(240'h0), .slotcap_clr_o(),                            // (slot-capture counters: the full core's top only)
         .dbg_mem_addr_o(), .dbg_mem_go_o(), .dbg_mem_busy_i(1'b0), .dbg_mem_data_i(32'h0),
         .w5100_host_wr(), .w5100_host_addr(), .w5100_host_wdata(), .w5100_host_rdata(8'h00),
         .w5100_cmd_pending(4'h0), .w5100_cmd_clr(),

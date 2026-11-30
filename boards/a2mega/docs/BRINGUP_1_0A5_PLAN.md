@@ -466,6 +466,15 @@ samples loses the cycle is what this build measures:
   b105_2t/b105_2a fast runs at exactly 60000 steps (60050, 60100 and 61000
   steps passed). The compare now waits for eight consecutive idle clocks and
   checks in that clock.
+- **HyperRAM calibration readout** (added after the roll-3 verdict below, at
+  the parent session's request): `top.sv` now connects `hyperram_ctrl`'s
+  `cal_tap`, `cal_map` and `rd_arrival`, and window 58 bytes 24-29 carry
+  `{init_done, cal_ok, 0, rd_arrival[4:0]}`, `cal_tap`, `cal_map[31:0]`;
+  `slotcap` and `z` print them as `PSRAM CAL … map … N bins lo-hi`. Every
+  core's read-eye width and chosen tap are readable on first boot; a narrow
+  map or a tap at the edge of the passing run rejects a roll before any
+  screen is looked at. (The bench bitstreams of section 1 read the same
+  values at their regs `20`/`21`; the full cores had them unconnected.)
 - **Scripts**: `tools/bench/console.py` (line-mode driver, importable),
   `tools/bench/slotcap_bench.py` (`fill` = the 2026-11-29 posted-write loop
   with 0xAAAA, `mix` = the loop with an E1 read and an I/O read per pair of
