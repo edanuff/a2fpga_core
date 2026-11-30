@@ -127,7 +127,9 @@ Bench (`boards/a2mega/hdl/esp32/sim/run_osd_text_bank_sim.sh`, real
 framebuffer and DOC load running): 30 000 slot writes at 1 MHz, shadow FIFO peak
 1 of 16 and reg 0x74 = 0 both with the copier idle and with the ESP32 repainting
 the page 100 times without pause; at 1.125 MHz peak 2–3 in both. A full page is
-in bank 1 0.46 ms after the XFER starts.
+in bank 1 0.46 ms after the XFER starts. The same script's `hr` suite runs the
+copier and the debug reader on port 6 over the real `hyperram_ctrl` and PHY
+against the APS6408L model (pin timing, contention, device contents).
 
 What the video-bank path needs that the overlay did not:
 1. a working PSRAM. Whole-word writes keep it independent of the byte-mask
