@@ -612,6 +612,25 @@ samples loses the cycle is what this build measures:
   alone; the first farm's dotted roll had both), so the first-boot eye
   readout and a dot-free dump are the gate before any transition is read.
   Resources 36175 LUT / 30907 REG against 11bec917's 33807 / 28530.
+  **On the board (2026-11-30 07:40): gate FAILED by eye.** Ed's screencaps:
+  the sprinkled single-pixel noise on every SHR screen as on the afternoon's
+  roll 3, and on the 40-column boot text the characters doubled within each
+  byte pair ("AAppeeIIgg") with stray inverse blocks - adjacent bytes of a
+  DDR pair holding the same value, a PHY-level launch or capture fault worse
+  than roll 3's two bits (the ESP32's OSD text is clean, but it is painted
+  over the scan-out from block RAM and says nothing about the PSRAM). The
+  eye readout at the same moment: init_done 1, cal_ok 1, tap 152 (156
+  before the IIgs came on), 21-22 bins (9-29) - a full-width, centred eye
+  while the data is this bad: **the calibration pattern is blind to this
+  fault and cannot serve as the gate** until it is made to catch it (a
+  pattern whose two bytes per DDR pair differ, read back and compared
+  byte-wise). Second data point for the quadrant rule: both cores with
+  `clk_mem_w` on PBR0 + PBR1 corrupted the PSRAM (roll 3 of the first farm,
+  this one), every PBR1-only core was clean. No transition was read; the
+  board went back to 11bec917. The instrument run needs a core whose
+  HyperRAM controller stays in PBR1, which this source's size does not give
+  the placer room for: either the floorplan constraint (needs the quadrant
+  coordinates from the IDE's floorplanner) or an instrument small enough.
 - **Scripts**: `tools/bench/console.py` (line-mode driver, importable),
   `tools/bench/slotcap_bench.py` (`fill` = the 2026-11-29 posted-write loop
   with 0xAAAA, `mix` = the loop with an E1 read and an I/O read per pair of
