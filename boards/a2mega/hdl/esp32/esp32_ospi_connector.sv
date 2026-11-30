@@ -138,8 +138,8 @@ module esp32_ospi_connector #(
     //   6-8  push  of those, entered the shadow-write FIFO
     //   9-11 nosel writes $2000-$9FFF with /M2SEL high at the address sample (apple_bus)
     //  12-14 late  of those, /M2SEL low again at the data sample
-    //  15-18 last write $6000-$9FFF seen but not E1: flags, data, addr lo, addr hi
-    //  19-22 last nosel write: flags, data, addr lo, addr hi
+    //  15-18 last write $6000-$9FFF seen but not E1: addr lo, addr hi, data, flags
+    //  19-22 last nosel write: addr lo, addr hi, data, flags   (32-bit {flags, data, addr}, little-endian)
     //  23    text soft switches {0,0,ALTCHAR,COL80,STORE80,PAGE2,MIXED,TEXT}
     input  wire [191:0] dbg_slotcap_i,
     output wire         slotcap_clr_o,       // one clk

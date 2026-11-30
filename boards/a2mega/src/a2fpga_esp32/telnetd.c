@@ -367,17 +367,19 @@ void slotcap_format(const uint8_t b[SLOTCAP_LEN], uint32_t posted, char *l1, siz
                  sel, e1, push, nosel, late, (unsigned long)posted);
     else
         snprintf(l1, n1, "SLOTCAP WR 2000-9FFF: SEL %lu E1 %lu PUSH %lu NOSEL %lu LATE %lu", sel, e1, push, nosel, late);
-    /* captures: {valid, m2b0, aux, LINEAR, /M2SEL@data, M2B0@data, 0, 0} data addr ;
-     *           {valid, m2b0_r, /M2SEL@data, M2B0@data, 0000} data addr */
-    char c1[48], c2[48];
-    if (b[15] & 0x80)
+    /* captures, each a little-endian 32-bit record {flags, data, addr}: bytes addr lo, addr hi,
+     * data, flags.  Flags: {valid, m2b0, aux, LINEAR, /M2SEL@data, M2B0@data, 0, 0} for the
+     * not-E1 write (bytes 15-18), {valid, m2b0_r, /M2SEL@data, M2B0@data, 0000} for the NOSEL
+     * write (bytes 19-22). (The first firmware printed them the other way round, 2026-11-29.) */
+    char c1[56], c2[56];
+    if (b[18] & 0x80)
         snprintf(c1, sizeof(c1), "%02X%02X=%02X m2b0=%u aux=%u lin=%u @data m2sel_n=%u m2b0=%u",
-                 b[18], b[17], b[16], (b[15] >> 6) & 1, (b[15] >> 5) & 1, (b[15] >> 4) & 1, (b[15] >> 3) & 1, (b[15] >> 2) & 1);
+                 b[16], b[15], b[17], (b[18] >> 6) & 1, (b[18] >> 5) & 1, (b[18] >> 4) & 1, (b[18] >> 3) & 1, (b[18] >> 2) & 1);
     else
         snprintf(c1, sizeof(c1), "none");
-    if (b[19] & 0x80)
+    if (b[22] & 0x80)
         snprintf(c2, sizeof(c2), "%02X%02X=%02X m2b0=%u @data m2sel_n=%u m2b0=%u",
-                 b[22], b[21], b[20], (b[19] >> 6) & 1, (b[19] >> 5) & 1, (b[19] >> 4) & 1);
+                 b[20], b[19], b[21], (b[22] >> 6) & 1, (b[22] >> 5) & 1, (b[22] >> 4) & 1);
     else
         snprintf(c2, sizeof(c2), "none");
     snprintf(l2, n2, "SLOTCAP LAST !E1 6000-9FFF: %s | LAST NOSEL: %s | TEXT SS %02X", c1, c2, b[23]);
