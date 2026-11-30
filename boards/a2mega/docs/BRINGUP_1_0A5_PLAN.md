@@ -603,6 +603,15 @@ samples loses the cycle is what this build measures:
   PnR CPU 30 m) is the committed candidate**, to be judged by its own eye
   readout on first boot; the +0.5 ns bar on clk_gs/clk_sym/clk_pix/clk100 is
   structural work on those cones, not a re-roll.
+- **Build of record for the instrument run**: farm of 23:05 on the cut
+  instrument, roll 1 (seed 20261129230546, sha `96d46f81…`, PnR CPU 10 m):
+  0 setup / 0 hold, clk_logic +0.225, clk_mem +0.616, clk_mem_90 +0.455,
+  clk_sym +0.177, clk_pix +0.353, clk100 +0.326, clk_gs +0.010 ns; roll 2
+  also 0/0 (clk_mem +0.137, clk_gs +0.049), roll 3 12 violations. All three
+  place `clk_mem_w` on PBR0 + PBR1 (11bec917 and the 17:08 farm had PBR1
+  alone; the first farm's dotted roll had both), so the first-boot eye
+  readout and a dot-free dump are the gate before any transition is read.
+  Resources 36175 LUT / 30907 REG against 11bec917's 33807 / 28530.
 - **Scripts**: `tools/bench/console.py` (line-mode driver, importable),
   `tools/bench/slotcap_bench.py` (`fill` = the 2026-11-29 posted-write loop
   with 0xAAAA, `mix` = the loop with an E1 read and an I/O read per pair of
