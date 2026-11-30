@@ -1,6 +1,6 @@
 # Gotchas & Hard-Won Lessons
 
-> Status (2026-11-13): current (two Gowin synthesis entries added). The Ensoniq-on-DDR3 entry below was rewritten; everything
+> Status (2026-11-30): current (2026-11-13: two Gowin synthesis entries; 2026-11-30: the OSD is the video bank, and what an MCU write stream costs a shared memory). The Ensoniq-on-DDR3 entry below was rewritten; everything
 > else was reviewed against the code in the 2026-10 audit and stands.
 
 Non-obvious traps that have each cost real debugging time. Read the relevant section before
@@ -228,3 +228,39 @@ without the port. Constrain V19 `PULL_MODE=NONE`; never put a weak pull on an
 FPGA input that shares a resistor-divided node with other logic. Verified the
 same evening with `PULL_MODE=NONE`: window reg 0x2F reads 0x8F with the IIgs on
 and 0x88 with it off. See `boards/a2mega/docs/BRINGUP_1_0A5_PLAN.md` §6.1.
+
+## The OSD is the video bank, not a second renderer; and MCU writes are not slow (2026-11-30)
+
+The a2fpga OSD architecture: the MCU's text lives in a second text bank of the
+shadow memory and `video_control_if.enable` makes the one shared renderer read
+it with forced modes. Do not add a renderer for MCU text. The a2mega's
+2026-07-04 ESP32 port did (`osd_text_overlay`, "needs no arbiter changes"): a
+second font ROM, a pixel-clock path that does not close on the 60K, and MCU
+text that looked fine on a core whose PSRAM writes were corrupt. Unwound on the
+PSRAM-spine cores 2026-11-30; see `boards/a2mega/docs/ESP32_ENHANCED_PORT.md`.
+
+Two facts decided how the write side had to look, and they apply to any MCU
+writer on a shared memory:
+
+- **An MCU write stream arrives at link rate with no back-pressure.** The
+  a2mega link is one byte per SCLK (13.5 clk at 4 MHz) and the firmware
+  repaints the whole 960-byte page on every scroll; a single-word PSRAM write
+  is ~14 clk through `hyperram_ports`. Byte writes straight into a port would
+  take the whole memory for 240 µs per scroll. Buffer the stream (here: the
+  page's own block RAM, copied out as whole words on the lowest-priority port
+  whenever it has changed), or pace it with a FIFO sized for the longest
+  starvation of the port it drains into.
+- **`hyperram_ports` does not re-pick a port in the cycle its pop lands** (the
+  guard that stops a finished request being issued twice). A port with
+  back-to-back requests therefore alternates with whatever else is pending,
+  whatever the priorities: while framebuffer fetches are pending the shadow
+  write port moves one write per ~40 clk (14 + a 25 clk burst), against one
+  slot write per 53 clk at 1 MHz. In the bench
+  (`boards/a2mega/hdl/esp32/sim/run_osd_text_bank_sim.sh`: behavioural
+  controller, synthetic load of 40 fetch bursts per line, a wide write per
+  128 clk, DOC and renderer reads) the shadow FIFO peaks at 1 of 16 at 1 MHz,
+  3 at 1.125 MHz and overflows at 1.2 MHz, copier or no copier. A simulation
+  figure, not a hardware one, but it is the shape of the margin behind reg
+  0x74 staying at 0; keep it in mind before adding a client above the
+  framebuffer ports.
+
