@@ -5,34 +5,34 @@
 1. PnR Messages
 
   <Report Title>: PnR Report
-  <Design File>: /private/tmp/claude-501/-Users-edanuff-GitHub-a2fpga-core--claude-worktrees-a2mega-text-video-bank-9b6d08/36876d5a-323b-4d79-ac18-4d2b50500890/scratchpad/farm1/roll_2/boards/a2mega/impl/gwsynthesis/a2mega_138B_1_0a5_psram_accel_rb.vg
-  <Physical Constraints File>: /private/tmp/claude-501/-Users-edanuff-GitHub-a2fpga-core--claude-worktrees-a2mega-text-video-bank-9b6d08/36876d5a-323b-4d79-ac18-4d2b50500890/scratchpad/farm1/roll_2/boards/a2mega/hdl/a2mega_138b_1_0a5_psram_accel.cst
-  <Timing Constraints File>: /private/tmp/claude-501/-Users-edanuff-GitHub-a2fpga-core--claude-worktrees-a2mega-text-video-bank-9b6d08/36876d5a-323b-4d79-ac18-4d2b50500890/scratchpad/farm1/roll_2/boards/a2mega/hdl/a2mega_138b_psram_accel_rb.sdc
+  <Design File>: /private/tmp/claude-501/-Users-edanuff-GitHub-a2fpga-core--claude-worktrees-a2mega-text-video-bank-9b6d08/36876d5a-323b-4d79-ac18-4d2b50500890/scratchpad/farm2/roll_3/boards/a2mega/impl/gwsynthesis/a2mega_138B_1_0a5_psram_accel_rb.vg
+  <Physical Constraints File>: /private/tmp/claude-501/-Users-edanuff-GitHub-a2fpga-core--claude-worktrees-a2mega-text-video-bank-9b6d08/36876d5a-323b-4d79-ac18-4d2b50500890/scratchpad/farm2/roll_3/boards/a2mega/hdl/a2mega_138b_1_0a5_psram_accel.cst
+  <Timing Constraints File>: /private/tmp/claude-501/-Users-edanuff-GitHub-a2fpga-core--claude-worktrees-a2mega-text-video-bank-9b6d08/36876d5a-323b-4d79-ac18-4d2b50500890/scratchpad/farm2/roll_3/boards/a2mega/hdl/a2mega_138b_psram_accel_rb.sdc
   <Tool Version>: V1.9.12.01
   <Part Number>: GW5AST-LV138PG484AC1/I0
   <Device>: GW5AST-138
   <Device Version>: B
-  <Created Time>:Mon Nov 30 09:29:52 2026
+  <Created Time>:Mon Nov 30 14:28:42 2026
 
 
 2. PnR Details
 
   Running placement:
-    Placement Phase 0: CPU time = 0h 0m 59s, Elapsed time = 0h 1m 14s
-    Placement Phase 1: CPU time = 0h 0m 5s, Elapsed time = 0h 0m 7s
-    Placement Phase 2: CPU time = 0h 1m 52s, Elapsed time = 0h 2m 18s
-    Placement Phase 3: CPU time = 0h 7m 27s, Elapsed time = 0h 8m 38s
-    Total Placement: CPU time = 0h 10m 23s, Elapsed time = 0h 12m 17s
+    Placement Phase 0: CPU time = 0h 0m 51s, Elapsed time = 0h 6m 2s
+    Placement Phase 1: CPU time = 0h 0m 5s, Elapsed time = 0h 0m 28s
+    Placement Phase 2: CPU time = 0h 1m 34s, Elapsed time = 0h 7m 11s
+    Placement Phase 3: CPU time = 0h 4m 39s, Elapsed time = 0h 29m 32s
+    Total Placement: CPU time = 0h 7m 8s, Elapsed time = 0h 43m 13s
  Running routing:
-    Routing Phase 0: CPU time = 0h 0m 2s, Elapsed time = 0h 0m 2s
-    Routing Phase 1: CPU time = 0h 27m 28s, Elapsed time = 0h 31m 49s
-    Routing Phase 2: CPU time = 0h 0m 2s, Elapsed time = 0h 0m 2s
+    Routing Phase 0: CPU time = 0h 0m 0.472s, Elapsed time = 0h 0m 0.474s
+    Routing Phase 1: CPU time = 0h 4m 38s, Elapsed time = 0h 4m 39s
+    Routing Phase 2: CPU time = 0h 0m 0.448s, Elapsed time = 0h 0m 0.449s
     Routing Phase 3: CPU time = 0h 0m 0s, Elapsed time = 0h 0m 0s
-    Total Routing: CPU time = 0h 27m 32s, Elapsed time = 0h 31m 53s
+    Total Routing: CPU time = 0h 4m 39s, Elapsed time = 0h 4m 40s
  Generate output files:
-    CPU time = 0h 0m 34s, Elapsed time = 0h 0m 39s
+    CPU time = 0h 0m 8s, Elapsed time = 0h 0m 13s
 
- Total Time and Memory Usage: CPU time = 0h 38m 29s, Elapsed time = 0h 44m 48s, Peak memory usage = 1736MB
+ Total Time and Memory Usage: CPU time = 0h 11m 55s, Elapsed time = 0h 48m 7s, Peak memory usage = 1596MB
 
 
 3. Resource Usage Summary
@@ -40,15 +40,15 @@
   --------------------------------------------------------------------------------
   Resources                   | Usage                               | Utilization
   --------------------------------------------------------------------------------
-  Logic                       | 33835/138240                        |  25%
-    --LUT,ALU,ROM16           | 33835(30213 LUT, 3598 ALU, 24 ROM16)| -
+  Logic                       | 33426/138240                        |  25%
+    --LUT,ALU,ROM16           | 33426(29790 LUT, 3612 ALU, 24 ROM16)| -
     --SSRAM(RAM16)            | 0                                   | -
-  Register                    | 28544/139095                        |  21%
+  Register                    | 28558/139095                        |  21%
     --Logic Register as Latch | 0/138240                            |  0%
-    --Logic Register as FF    | 28544/138240                        |  21%
+    --Logic Register as FF    | 28558/138240                        |  21%
     --I/O Register as Latch   | 0/855                               |  0%
     --I/O Register as FF      | 0/855                               |  0%
-  CLS                         | 30217/69120                         |  44%
+  CLS                         | 30043/69120                         |  44%
   I/O Port                    | 170/297                             |  58%
   I/O Buf                     | 157                                 | -
     --Input Buf               | 40                                  | -
@@ -69,8 +69,8 @@
     --DPX9B                   | 2
     --pROM                    | 7
     --pROMX9                  | 24
-  DSP                         | 5.5/298                             | 2%
-    --MULT12X12               | 11
+  DSP                         | 6.5/298                             | 3%
+    --MULT12X12               | 13
   GTR12_QUAD                  | 1/2                                 | 50%
   GTR12_UPAR                  | 1/1                                 | 100%
   ================================================================================
@@ -122,7 +122,7 @@
   u_board_plls/clk_pixel_pll_w| PRIMARY        |  PBR0
   clk_d          | LW             |  -
   a2bus_if.device_reset_n| LW             |  -
-  n1292_7        | LW             |  -
+  n1290_7        | LW             |  -
   ddr3_ip_rst_w  | LW             |  -
   hr_rst_sync_r[2]| LW             |  -
   i_dp/afe_drp_clk| LW             |  -
