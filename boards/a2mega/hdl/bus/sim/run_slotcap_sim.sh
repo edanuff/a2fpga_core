@@ -10,7 +10,7 @@ verilator --binary --timing -Wno-fatal -Wno-lint -Wno-style -Wno-MULTIDRIVEN -O2
     --top-module tb_slotcap --Mdir "$OUT/obj" -o Vtb_slotcap \
     "$REPO/hdl/bus/a2bus_if.sv" "$REPO/hdl/memory/a2mem_if.sv" "$REPO/hdl/memory/mem_port_if.sv" \
     "$REPO/hdl/bus/a2bus_timing.sv" "$REPO/hdl/bus/gs_detector.sv" "$REPO/hdl/support/cdc.sv" "$REPO/hdl/support/cdc_2ff.sv" \
-    "$REPO/boards/a2mega/hdl/bus/apple_bus.sv" "$REPO/boards/a2mega/hdl/memory/apple_memory.sv" "$HERE/tb_slotcap.sv" \
+    "$REPO/boards/a2mega/hdl/bus/apple_bus.sv" "$REPO/boards/a2mega/hdl/bus/slot_capture_check.sv" "$REPO/boards/a2mega/hdl/memory/apple_memory.sv" "$HERE/tb_slotcap.sv" \
     > "$OUT/verilate.log" 2>&1 || { echo "verilator FAILED - $OUT/verilate.log"; grep -E "%Error" "$OUT/verilate.log" | head -20; exit 1; }
 "$OUT/obj/Vtb_slotcap" | tee "$OUT/sim.log"
 grep -q "^PASS" "$OUT/sim.log"

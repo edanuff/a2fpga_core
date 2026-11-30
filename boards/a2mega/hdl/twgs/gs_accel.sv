@@ -171,6 +171,13 @@ module gs_accel #(
     output logic [4:0]  tele_flags_o,    // 5'b00111 with a telemetry word; with a trace entry (TRACE, indices 32 to 63)
                                          // its {VDA, VPA, VP, /IRQ, R/W}
     output logic [1:0]  trace_stat_o,    // (TRACE) {the ring stands still, the trigger fired}
+    // Socket write cycles for the slot-capture check (clk domain, 2026-11-29): one clk at the
+    // PHI2 fall of a posted write (the broker's buffer, sock_wr_pw_o = 1) or of a direct write
+    // to bank E0/E1 (sock_wr_pw_o = 0); the address and the byte written.
+    output logic        sock_wr_evt_o,
+    output logic        sock_wr_pw_o,
+    output logic [23:0] sock_wr_addr_o,
+    output logic [7:0]  sock_wr_data_o,
     output logic [31:0] tele_word_o      // 0 steps, 1 socket cycles for the core, 2 posted writes, 3 clks waited for
                                          // the write buffer, 4 local reads in place, 5 local reads that waited,
                                          // 6 {verify_count, 8'h00, mode}, 7 {8'h00, verify_addr},
@@ -296,6 +303,23 @@ module gs_accel #(
     logic [7:0]  r_shadow, r_cyareg, r_sltromsel, r_statereg, r_misc;
     logic [7:0]  tr_d_f;
     logic        tr_irq_f;
+    logic        brk_pw_done;
+    logic [23:0] brk_pw_addr;
+    logic [7:0]  brk_pw_data;
+    // the socket write cycles the slot capture should see (see the port comment)
+    logic        sw_we_n_q;                      // R/W of the cycle on the bus, from its issue
+    always_ff @(posedge clk) if (issue_evt) sw_we_n_q <= phy_we_n;
+    wire sw_direct_w = fall_evt & ~sw_we_n_q & (last_addr_o[23:17] == 7'h70) & enabled & running;
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            sock_wr_evt_o <= 1'b0; sock_wr_pw_o <= 1'b0; sock_wr_addr_o <= '0; sock_wr_data_o <= '0;
+        end else begin
+            sock_wr_evt_o  <= brk_pw_done | sw_direct_w;
+            sock_wr_pw_o   <= brk_pw_done;
+            sock_wr_addr_o <= brk_pw_done ? brk_pw_addr : last_addr_o;
+            sock_wr_data_o <= brk_pw_done ? brk_pw_data : tr_d_f;
+        end
+    end
 
     gs_accel_broker #(.STEP_CLKS(STEP_CLKS), .ADDR_CLKS(ADDR_CLKS), .SLOW_CLKS(SLOW_CLKS), .DATA_LATE(1'b1), .RA_COPIES(8), .CE_COPIES(4),
                       .NEAR(1'b1), .NEAR_AW(NEAR_AW), .NEAR_KW(NEAR_KW), .ROM3(ROM3), .FAR_CLKS(2), .WEN_ONE(1'b1),
@@ -324,6 +348,7 @@ module gs_accel #(
         .nm_dwen_o(nm_dwen), .nm_lfill_o(nm_lfill), .lm_risrom_o(lm_risrom),
         .lm_rexp_o(lm_rexp), .lm_rwait_i(x_rwait), .lm_wbusy_i(x_wbusy),
         .fast_o(brk_fast), .step_evt_o(), .sock_evt_o(), .sock_idle_o(), .pw_busy_o(),
+        .pw_done_o(brk_pw_done), .pw_addr_o(brk_pw_addr), .pw_data_o(brk_pw_data),
         .verify_miss_o(), .verify_addr_o(verify_addr), .verify_count_o(verify_count_o),
         .verify_any_o(vm_evt), .verify_rcount_o(verify_rcount), .verify_laddr_o(verify_laddr),
         .verify_card_o(vm_card), .verify_sock_o(vm_sock), .verify_phys_o(vm_phys), .verify_src_o(vm_src),

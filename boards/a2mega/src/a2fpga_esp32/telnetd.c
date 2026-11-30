@@ -337,14 +337,18 @@ static void tn_console_line(void *ctx, const char *line)
  * in E1 lost its M2B0 (the "last !E1" capture holds it), one in E1 but not in PUSH
  * hit a full shadow FIFO (reg 0x74 counts those too). */
 #define SLOTCAP_IDX  58
-#define SLOTCAP_LEN  88
+#define SLOTCAP_LEN  150
 
 static void slotcap_read(uint8_t b[SLOTCAP_LEN])
 {
     fpga_link_lock();
     for (int i = 0; i < SLOTCAP_LEN; i++) {
+        /* the index goes in through window 59 (all 8 bits; cores from the 2026-11-29 night build), and
+         * through 58 as well for the earlier cores of the day (58 takes 0-127; bit 7 there = clear) */
+        fpga_reg_write(GS_REG_SEL, SLOTCAP_IDX + 1);
+        fpga_reg_write(GS_REG_DATA, (uint8_t)i);
+        if (i < 128) { fpga_reg_write(GS_REG_SEL, SLOTCAP_IDX); fpga_reg_write(GS_REG_DATA, (uint8_t)i); }
         fpga_reg_write(GS_REG_SEL, SLOTCAP_IDX);
-        fpga_reg_write(GS_REG_DATA, (uint8_t)i);        /* byte index */
         b[i] = fpga_reg_read(GS_REG_DATA);
     }
     fpga_link_unlock();
@@ -401,11 +405,13 @@ void slotcap_format(const uint8_t b[SLOTCAP_LEN], uint32_t posted, char *l1, siz
     snprintf(l2, n2, "SLOTCAP LAST !E1 6000-9FFF: %s | LAST NOSEL: %s | TEXT SS %02X", c1, c2, b[23]);
 }
 
-/* The first NOSEL cycle with M2B0 = 1 after a clear (bytes 36-39) and the raw-pin timelines of
- * that cycle (40-63) and of the first captured bank-01 write (64-87): three 64-char rows each,
- * one clk_logic (18.5 ns) per column, oldest left, the DATA_COUNT clk at the right; the address
- * sample sits ~23 columns left of the right end (ADDR_COUNT 18 clks into PHI1 + the synchroniser).
- * Lines: the record, then PHI0 / M2B0 / M2SELn for FAIL and REF. */
+/* The first NOSEL cycle with M2B0 = 1 after a clear (bytes 36-39); RW_LATE / ADDR_MOVED (104-117);
+ * the posted-vs-captured check (118-149): MATCH / MISS / MISS_TO / DATA_MISMATCH / EXTRA, the first
+ * MISS record, the last DATA_MISMATCH and EXTRA records, the FIFO level; then the raw-pin timeline
+ * frozen at the first MISS (40-103): four 128-column rows (R/W, PHI0, M2B0, /M2SEL), one clk_logic
+ * (18.5 ns) per column, oldest left, the clk of the MISS at the right - a MISS found by the next
+ * capture has the lost cycle about one bus cycle (53 columns) left of the right end; a timeout MISS
+ * fires 8 us after it, so its row shows the idle bus. */
 void slotcap_format_tl(const uint8_t b[SLOTCAP_LEN], void (*out)(void *ctx, const char *line), void *ctx)
 {
     char l[200];
@@ -416,18 +422,36 @@ void slotcap_format_tl(const uint8_t b[SLOTCAP_LEN], void (*out)(void *ctx, cons
     else
         snprintf(l, sizeof(l), "SLOTCAP FIRST NOSEL_B1: none since the clear");
     out(ctx, l);
-    static const char *nm[3] = { "M2SELn", "M2B0  ", "PHI0  " };
-    for (int t = 0; t < 2; t++) {           /* 0 = fail (40-63), 1 = ref (64-87) */
-        const uint8_t *tl = b + 40 + 24 * t;
-        bool any = false;
-        for (int i = 0; i < 24; i++) any |= tl[i] != 0;
-        if (!any) { snprintf(l, sizeof(l), "SLOTCAP TL %s: not captured since the clear", t ? "REF " : "FAIL"); out(ctx, l); continue; }
-        for (int w = 2; w >= 0; w--) {       /* PHI0, M2B0, M2SELn: bytes w*8..w*8+7, bit 63 (oldest) first */
-            int n = snprintf(l, sizeof(l), "SLOTCAP TL %s %s ", t ? "REF " : "FAIL", nm[w]);
-            for (int i = 63; i >= 0; i--) l[n++] = (tl[w * 8 + (i >> 3)] >> (i & 7)) & 1 ? '1' : '0';
-            l[n] = 0;
-            out(ctx, l);
-        }
+    snprintf(l, sizeof(l), "SLOTCAP RW_LATE %lu (last %02X%02X=%02X) ADDR_MOVED %lu (last latched %02X%02X pins %02X%02X)",
+             U24(b, 104), b[108], b[107], b[109], U24(b, 111), b[115], b[114], b[117], b[116]);
+    out(ctx, l);
+    snprintf(l, sizeof(l), "SLOTCAP CHECK MATCH %lu MISS %lu MISS_TO %lu DATA_MISMATCH %lu EXTRA %lu fifo %u",
+             U24(b, 118), U24(b, 121), U24(b, 124), U24(b, 127), U24(b, 130), b[149] & 0x0F);
+    out(ctx, l);
+    if (b[136] & 0x80) {
+        if (b[140] & 0x40)
+            snprintf(l, sizeof(l), "SLOTCAP FIRST MISS (timeout, no capture for 8 us): lost %s %02X%02X=%02X%s",
+                     (b[136] & 0x40) ? "E1" : "E0", b[134], b[133], b[135], (b[136] & 0x20) ? " posted" : " direct");
+        else
+            snprintf(l, sizeof(l), "SLOTCAP FIRST MISS: lost %s %02X%02X=%02X%s; the capture then held %s %02X%02X=%02X rw_n=%u m2sel_n=%u m2b0=%u",
+                     (b[136] & 0x40) ? "E1" : "E0", b[134], b[133], b[135], (b[136] & 0x20) ? " posted" : " direct",
+                     (b[140] & 0x40) ? "E1" : "E0", b[138], b[137], b[139], (b[140] >> 5) & 1, (b[140] >> 4) & 1, (b[140] >> 3) & 1);
+    } else
+        snprintf(l, sizeof(l), "SLOTCAP FIRST MISS: none since the clear");
+    out(ctx, l);
+    snprintf(l, sizeof(l), "SLOTCAP LAST DATA_MISMATCH %02X%02X posted %02X captured %02X | LAST EXTRA %02X%02X=%02X flags %02X",
+             b[142], b[141], b[143], b[144], b[146], b[145], b[147], b[148]);
+    out(ctx, l);
+    static const char *nm[4] = { "M2SELn", "M2B0  ", "PHI0  ", "RWn   " };
+    const uint8_t *tl = b + 40;
+    bool any = false;
+    for (int i = 0; i < 64; i++) any |= tl[i] != 0;
+    if (!any) { out(ctx, "SLOTCAP TL: not frozen since the clear (no MISS)"); return; }
+    for (int w = 3; w >= 0; w--) {       /* RWn, PHI0, M2B0, M2SELn: 16 bytes each, bit 127 (oldest) first */
+        int n = snprintf(l, sizeof(l), "SLOTCAP TL %s ", nm[w]);
+        for (int i = 127; i >= 0; i--) l[n++] = (tl[w * 16 + (i >> 3)] >> (i & 7)) & 1 ? '1' : '0';
+        l[n] = 0;
+        out(ctx, l);
     }
 }
 

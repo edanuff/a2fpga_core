@@ -103,14 +103,21 @@ module apple_bus #(
     // last NOSEL record fell in (2026-11-29 evening)
     output [23:0] dbg_wr_nosel_b1_cnt_o,
     // the FIRST nosel cycle with M2B0 = 1 after a clear: its record {valid, m2b0_r, /M2SEL@data,
-    // M2B0@data, 4'b0, data, addr} and a timeline of the raw pins across that bus cycle - 64
-    // clk_logic samples ending at DATA_COUNT, bit 0 = newest (the DATA_COUNT clk), bit 63 = oldest,
-    // {/M2SEL, M2B0, PHI0} 64 bits each.
-    // Reference: the same timeline for the first captured bank-01 write (/M2SEL low, M2B0 = 1)
-    // after a clear. Shows where /M2SEL actually asserted relative to ADDR_COUNT and DATA_COUNT.
+    // M2B0@data, 4'b0, data, addr} (a count only otherwise: M2B0 is a Mega-II-cycle pulse, so the
+    // class is not selective for bank-01 writes)
     output [31:0]  dbg_nosel_b1_first_o,
-    output [191:0] dbg_tl_fail_o,      // {phi0[63:0], m2b0[63:0], m2sel_n[63:0]}
-    output [191:0] dbg_tl_ref_o,
+    // the raw-pin timeline: 128 clk_logic samples (2.37 us, two bus cycles) of {R/W, PHI0, M2B0, /M2SEL}
+    // ending at the clk tl_trig_i fires (the slot-capture check's first MISS), bit 0 = newest; frozen until a clear
+    input          tl_trig_i,
+    output [511:0] dbg_tl_fail_o,      // {rw_n[127:0], phi0[127:0], m2b0[127:0], m2sel_n[127:0]}
+    // RW_LATE: in-range cycles with /M2SEL low at the address sample where R/W read HIGH there (latched as a
+    // read: in no counter) and LOW at the data sample; count + last {valid, 7'b0, data, addr}
+    output [23:0]  dbg_rw_late_cnt_o,
+    output [31:0]  dbg_rw_late_last_o,
+    // ADDR_MOVED: qualified writes whose address pins at the data sample differ from the latched address;
+    // count + last {addr at the data sample, latched addr}
+    output [23:0]  dbg_addr_moved_cnt_o,
+    output [31:0]  dbg_addr_moved_last_o,
     // last nosel cycle: {valid, m2b0_r, /M2SEL@data, M2B0@data, 4'b0, data, addr}
     output [31:0] dbg_wr_nosel_last_o,
     output [1:0]  dbg_raw_at_data_o
@@ -301,43 +308,51 @@ module apple_bus #(
             wr_nosel_last_r <= {1'b1, m2b0_r, a2_m2sel_n, a2_mb20, 4'b0, a2_d_i, addr_r};
         end
     end
-    // ---- raw-pin timeline (see the port comment)
-    reg [63:0] tl_m2sel_r = 64'd0, tl_m2b0_r = 64'd0, tl_phi0_r = 64'd0;
-    reg [63:0] tlf_m2sel_r = 64'd0, tlf_m2b0_r = 64'd0, tlf_phi0_r = 64'd0;
-    reg [63:0] tlr_m2sel_r = 64'd0, tlr_m2b0_r = 64'd0, tlr_phi0_r = 64'd0;
-    reg [31:0] nosel_b1_first_r = 32'd0;
-    reg        tlf_valid_r = 1'b0, tlr_valid_r = 1'b0;
-    wire tl_fail_w = a2_data_in_valid_w && a2_gs && wr_2000_9fff_w &&  m2sel_n_r && m2b0_r;
-    wire tl_ref_w  = a2_data_in_valid_w && a2_gs && wr_2000_9fff_w && !m2sel_n_r && m2b0_r;
+    // ---- raw-pin timeline (see the port comment), RW_LATE, ADDR_MOVED
+    reg [127:0] tl_m2sel_r = '0, tl_m2b0_r = '0, tl_phi0_r = '0, tl_rw_r = '0;
+    reg [127:0] tlf_m2sel_r = '0, tlf_m2b0_r = '0, tlf_phi0_r = '0, tlf_rw_r = '0;
+    reg [31:0]  nosel_b1_first_r = 32'd0;
+    reg         tlf_valid_r = 1'b0;
+    reg [23:0]  rw_late_cnt_r = 24'd0, addr_moved_cnt_r = 24'd0;
+    reg [31:0]  rw_late_last_r = 32'd0, addr_moved_last_r = 32'd0;
+    wire tl_nosel_b1_w = a2_data_in_valid_w && a2_gs && wr_2000_9fff_w && m2sel_n_r && m2b0_r;
+    wire in_range_w    = (addr_r[15:10] inside {6'b000001, 6'b000010}) || (addr_r[15:13] inside {3'b001, 3'b010, 3'b011, 3'b100});
     always @(posedge a2bus_if.clk_logic) begin
-        tl_m2sel_r <= {tl_m2sel_r[62:0], a2_m2sel_n};
-        tl_m2b0_r  <= {tl_m2b0_r[62:0],  a2_mb20};
-        tl_phi0_r  <= {tl_phi0_r[62:0],  a2bus_if.phi0};
+        tl_m2sel_r <= {tl_m2sel_r[126:0], a2_m2sel_n};
+        tl_m2b0_r  <= {tl_m2b0_r[126:0],  a2_mb20};
+        tl_phi0_r  <= {tl_phi0_r[126:0],  a2bus_if.phi0};
+        tl_rw_r    <= {tl_rw_r[126:0],    a2_rw_n_i};
     end
     always @(posedge a2bus_if.clk_logic or negedge device_reset_n_i) begin
         if (!device_reset_n_i) begin
-            tlf_valid_r <= 1'b0; tlr_valid_r <= 1'b0; nosel_b1_first_r <= 32'd0;
+            tlf_valid_r <= 1'b0; nosel_b1_first_r <= 32'd0;
+            rw_late_cnt_r <= 24'd0; addr_moved_cnt_r <= 24'd0; rw_late_last_r <= 32'd0; addr_moved_last_r <= 32'd0;
         end else if (slotcap_clr_i) begin
-            tlf_valid_r <= 1'b0; tlr_valid_r <= 1'b0; nosel_b1_first_r <= 32'd0;
+            tlf_valid_r <= 1'b0; nosel_b1_first_r <= 32'd0;
+            rw_late_cnt_r <= 24'd0; addr_moved_cnt_r <= 24'd0; rw_late_last_r <= 32'd0; addr_moved_last_r <= 32'd0;
         end else begin
-            if (tl_fail_w && !tlf_valid_r) begin
-                tlf_valid_r <= 1'b1;
+            if (tl_nosel_b1_w && !nosel_b1_first_r[31])
                 nosel_b1_first_r <= {1'b1, m2b0_r, a2_m2sel_n, a2_mb20, 4'b0, a2_d_i, addr_r};
-                tlf_m2sel_r <= {tl_m2sel_r[62:0], a2_m2sel_n};
-                tlf_m2b0_r  <= {tl_m2b0_r[62:0],  a2_mb20};
-                tlf_phi0_r  <= {tl_phi0_r[62:0],  a2bus_if.phi0};
+            if (tl_trig_i && !tlf_valid_r) begin
+                tlf_valid_r <= 1'b1;
+                tlf_m2sel_r <= tl_m2sel_r; tlf_m2b0_r <= tl_m2b0_r; tlf_phi0_r <= tl_phi0_r; tlf_rw_r <= tl_rw_r;
             end
-            if (tl_ref_w && !tlr_valid_r) begin
-                tlr_valid_r <= 1'b1;
-                tlr_m2sel_r <= {tl_m2sel_r[62:0], a2_m2sel_n};
-                tlr_m2b0_r  <= {tl_m2b0_r[62:0],  a2_mb20};
-                tlr_phi0_r  <= {tl_phi0_r[62:0],  a2bus_if.phi0};
+            if (a2_data_in_valid_w && a2_gs && in_range_w && !m2sel_n_r) begin
+                if (rw_n_r && !a2_rw_n_i) begin
+                    rw_late_cnt_r  <= rw_late_cnt_r + 24'd1;
+                    rw_late_last_r <= {1'b1, 7'b0, a2_d_i, addr_r};
+                end
+                if (!rw_n_r && (a2_a_i != addr_r)) begin
+                    addr_moved_cnt_r  <= addr_moved_cnt_r + 24'd1;
+                    addr_moved_last_r <= {a2_a_i, addr_r};
+                end
             end
         end
     end
     assign dbg_nosel_b1_first_o = nosel_b1_first_r;
-    assign dbg_tl_fail_o = tlf_valid_r ? {tlf_phi0_r, tlf_m2b0_r, tlf_m2sel_r} : 192'd0;
-    assign dbg_tl_ref_o  = tlr_valid_r ? {tlr_phi0_r, tlr_m2b0_r, tlr_m2sel_r} : 192'd0;
+    assign dbg_tl_fail_o = tlf_valid_r ? {tlf_rw_r, tlf_phi0_r, tlf_m2b0_r, tlf_m2sel_r} : 512'd0;
+    assign dbg_rw_late_cnt_o = rw_late_cnt_r;      assign dbg_rw_late_last_o = rw_late_last_r;
+    assign dbg_addr_moved_cnt_o = addr_moved_cnt_r; assign dbg_addr_moved_last_o = addr_moved_last_r;
 
     assign dbg_wr_nosel_cnt_o  = wr_nosel_cnt_r;
     assign dbg_wr_late_cnt_o   = wr_late_cnt_r;

@@ -131,8 +131,9 @@ module esp32_ospi_connector #(
     // a write of 56 pushes a key byte, a write of 57 with bit 7 set flushes the
     // queue, a read of either returns kbd_stat_i.  Tie kbd_stat_i low without it.
     // Slot-capture instrumentation (apple_bus / apple_memory, 2026-11-29):
-    // 88 quasi-static bytes read through window index 58 (W = byte index
-    // 0-87, W 0x80 = clear the counters and captures; R = the byte), 59 R = the index.
+    // 150 quasi-static bytes read through window index 58 (R = the byte at the index; W = the
+    // index 0-127, or 0x80 = clear the counters and captures) and 59 (W = the index, all 8 bits,
+    // for bytes 128 and up; R = the index).
     //   0-2  sel   writes $2000-$9FFF, M2SEL asserted (apple_memory)
     //   3-5  e1    of those, qualified E1 (M2B0 | aux)
     //   6-8  push  of those, entered the shadow-write FIFO
@@ -147,10 +148,18 @@ module esp32_ospi_connector #(
     //  30-32 nosel_b1: nosel writes with M2B0 = 1 (bank-01 writes the FPI did not tag, or whose /M2SEL was never seen)
     //  33-35 noe1_hi: M2SEL writes in $6000-$9FFF not qualified E1 (E0 hires-2 writes + any posted write that lost its M2B0)
     //  36-39 the FIRST nosel_b1 cycle after a clear: addr lo, addr hi, data, flags {valid, m2b0_r, /M2SEL@data, M2B0@data, 0000}
-    //  40-63 its raw-pin timeline: /M2SEL[63:0] (40-47), M2B0[63:0] (48-55), PHI0[63:0] (56-63); one clk_logic per bit,
-    //        bit 0 = the DATA_COUNT clk (newest), bit 63 the oldest; all zero until it fires
-    //  64-87 the same timeline for the first captured bank-01 write (/M2SEL low, M2B0 1) after a clear: the reference
-    input  wire [703:0] dbg_slotcap_i,
+    //  40-103 raw-pin timeline frozen at the slot-capture check's first MISS: /M2SEL (40-55), M2B0 (56-71), PHI0 (72-87),
+    //        R/W (88-103), 128 samples each, one clk_logic per bit, bit 0 = the clk of the MISS (newest), 127 = 2.37 us back
+    //  104-106 RW_LATE count, 107-110 last {addr lo, addr hi, data, valid<<7}: /M2SEL low, R/W high at the address sample
+    //        and low at the data sample (a write latched as a read: in no other counter)
+    //  111-113 ADDR_MOVED count, 114-117 last {latched addr lo, hi, addr pins at the data sample lo, hi}
+    //  118-120 MATCH, 121-123 MISS, 124-126 MISS_TO, 127-129 DATA_MISMATCH, 130-132 EXTRA (slot_capture_check)
+    //  133-140 first MISS: the lost socket write {addr lo, hi, data, flags {valid, e1, posted, 00000}} then what the
+    //        capture had decoded at that moment {addr lo, hi, data, flags {valid, e1, rw_n, m2sel_n, m2b0, 000}}
+    //        (a timeout MISS: the second half = {0,0,0, 0x80|0x40})
+    //  141-144 last DATA_MISMATCH {addr lo, hi, posted data, captured data}; 145-148 last EXTRA {addr lo, hi, data, flags}
+    //  149    the check's FIFO level (socket writes waiting for their capture)
+    input  wire [1199:0] dbg_slotcap_i,
     output wire         slotcap_clr_o,       // one clk
     output wire        kbd_push_o,          // one clk: queue reg_wdata (kbd_data_o)
     output wire [7:0]  kbd_data_o,
@@ -422,12 +431,14 @@ module esp32_ospi_connector #(
     assign kbd_push_o  = reg_wr_req && reg_idx == REG_GS_DATA && gs_sel_r == 6'd56;
     assign kbd_flush_o = reg_wr_req && reg_idx == REG_GS_DATA && gs_sel_r == 6'd57 && reg_wdata[7];
     assign kbd_data_o  = reg_wdata;
-    reg [6:0] slotcap_idx_r;
-    wire slotcap_wr_w = reg_wr_req && reg_idx == REG_GS_DATA && gs_sel_r == 6'd58;
+    reg [7:0] slotcap_idx_r;
+    wire slotcap_wr_w  = reg_wr_req && reg_idx == REG_GS_DATA && gs_sel_r == 6'd58;
+    wire slotcap_wr2_w = reg_wr_req && reg_idx == REG_GS_DATA && gs_sel_r == 6'd59;
     assign slotcap_clr_o = slotcap_wr_w && reg_wdata[7];
     always @(posedge clk or negedge rst_n) begin
-        if (!rst_n) slotcap_idx_r <= 7'd0;
-        else if (slotcap_wr_w && !reg_wdata[7]) slotcap_idx_r <= reg_wdata[6:0];
+        if (!rst_n) slotcap_idx_r <= 8'd0;
+        else if (slotcap_wr2_w) slotcap_idx_r <= reg_wdata;
+        else if (slotcap_wr_w && !reg_wdata[7]) slotcap_idx_r <= {1'b0, reg_wdata[6:0]};
     end
     // The selected byte is registered: the 24:1 byte mux out of a 192-bit bus sat in the
     // read-data path (clk_logic -0.24 ns on the first build). The bytes are quasi-static
@@ -435,7 +446,7 @@ module esp32_ospi_connector #(
     // of latency is invisible to the firmware.
     reg [7:0] slotcap_byte_r;
     always @(posedge clk)
-        slotcap_byte_r <= (slotcap_idx_r < 7'd88) ? dbg_slotcap_i[8*slotcap_idx_r +: 8] : 8'h00;
+        slotcap_byte_r <= (slotcap_idx_r < 8'd150) ? dbg_slotcap_i[8*slotcap_idx_r +: 8] : 8'h00;
     wire [7:0] slotcap_byte_w = slotcap_byte_r;
     wire rst_reg_wr_w = reg_wr_req && reg_idx == REG_A2_RST_RELEASE;
     // hardware arm: at the machine's own reset end (por_done), or - ARM_EARLY - already
@@ -520,7 +531,7 @@ module esp32_ospi_connector #(
             6'd56, 6'd57: gs_rdata = kbd_stat_i;
             // slot-capture instrumentation (see the port comment): 58 = the selected byte, 59 = the index
             6'd58: gs_rdata = slotcap_byte_w;
-            6'd59: gs_rdata = {1'b0, slotcap_idx_r};
+            6'd59: gs_rdata = slotcap_idx_r;
             default: gs_rdata = 8'h00;
         endcase
     end

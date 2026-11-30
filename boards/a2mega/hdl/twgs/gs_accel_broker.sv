@@ -393,6 +393,9 @@ module gs_accel_broker #(
     output logic        sock_evt_o,      // a non-idle socket cycle completed
     output logic        sock_idle_o,     // the cycle the PHY issued last is an idle cycle
     output logic        pw_busy_o,       // a posted write is waiting or on the bus
+    output logic        pw_done_o,       // one clk: the posted write's cycle ended on the bus (its PHI2 fall);
+    output logic [23:0] pw_addr_o,       //   pw_addr_o / pw_data_o are that write's (slot-capture check, 2026-11-29)
+    output logic [7:0]  pw_data_o,
     output logic        verify_miss_o,   // native, card memory of record: local byte != socket byte
     output logic [23:0] verify_addr_o,   // address of the last mismatch
     output logic [15:0] verify_count_o,
@@ -1761,5 +1764,8 @@ module gs_accel_broker #(
     assign sock_evt_o  = cyc_stb;
     assign sock_idle_o = fl_busy & (fl_kind == K_IDLE);
     assign pw_busy_o   = pw_valid;
+    assign pw_done_o   = pw_done;
+    assign pw_addr_o   = pw_addr;
+    assign pw_data_o   = pw_data;
 
 endmodule

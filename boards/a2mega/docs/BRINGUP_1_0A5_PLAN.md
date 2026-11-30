@@ -497,6 +497,30 @@ samples loses the cycle is what this build measures:
   today), a plain bank-00 write; PASS. It also measured the address sample
   at ~400 ns of raw PHI1 time (ADDR_COUNT 18 clks + the two-clk
   synchroniser), the data sample at ~810 ns.
+- **The dirty transition's verdict so far and the instruments it asked for**
+  (first dirty transition on roll 1, 20:1x): 11 posted 0xDD writes of 76358
+  lost, all single bytes in rows 186-199, both parities, no lane pattern;
+  SEL/E1/PUSH/NOSEL/LATE statistically the same as the clean transition's,
+  E1 == PUSH, reg 0x74 = 0, and **LATE = 0 over 3.3 M in-range writes: no
+  write cycle had /M2SEL high at the address sample and low at the data
+  sample, so sampling /M2SEL later would have recovered nothing** (Ed's
+  simple hypothesis for /M2SEL is answered by the counters). The lost cycles
+  never reached SEL, so they are NOSEL cycles (/M2SEL high at both samples)
+  or were not seen as write cycles at all (R/W or the address missed), or
+  were captured with stale data (the dump cannot tell a missed 0xDD from a
+  captured 0x00). Against the IIgs tech note's Figure 2 (/M2SEL guaranteed
+  only while PH0 is high), the capture's address/R/W//M2SEL sample sits
+  ~400 ns of raw time into PH1 - in the PH0-low half, where the figure
+  draws the /M2SEL fall - and the data sample ~810 ns (both measured by the
+  bench; the "419 ns" in the DATA_COUNT comment is the Gaylor figure it was
+  tuned from). The build after it carries: `RW_LATE` (a write latched as a
+  read), `ADDR_MOVED`, and `slot_capture_check` - the accelerator's socket
+  writes (posted bank-00/01, direct E0/E1) queued at their PHI2 fall through
+  an async FIFO and matched in order against apple_memory's decoded slot
+  writes: MATCH / MISS / MISS_TO / DATA_MISMATCH / EXTRA with records, the
+  first MISS freezing the 128-sample raw-pin timeline (R/W added) so the lost
+  cycle is named with its pins. NOSEL_B1 stays a count only (M2B0 is a
+  Mega-II-cycle pulse, so the class is not selective). Bench: 15 cases PASS.
 - **Builds of record**: roll 3 of the first farm (seed 20261129154042, sha
   `1a3b73a5…`, 0/0, clk_sym +0.011 / clk_gs +0.047) = the single-pixel
   garbage on board #2 (section 6.2 row, `clk_mem_w` on two quadrants). Final
