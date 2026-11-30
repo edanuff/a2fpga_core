@@ -1,6 +1,6 @@
 # a2mega ESP32 Co-Processor — Enhanced Feature-Set Port
 
-> Status (2026-10-25): the port is live on both ESP32 boards (a2mega 1.0a3, a2p25 displayport1; verified on the IIgs); the firmware is `boards/a2mega/src/a2fpga_esp32/`. The register table in this document predates the 2026-10-22 merge, which remapped the DOC telemetry to window registers 40–45 and moved CORE_BUILD from 0x3F to 0x7E; `a2fpga_regs.h` in the firmware tree is the authoritative map until this table is re-synced. The hardware-differences table was updated for board 1.0a3 on 2026-10-25. 2026-11-30: on the PSRAM-spine cores (1.0a5) the menu/console text goes through the Apple II text renderer by the video-bank mechanism, as on the Enhanced board; the overlay renderer stays on the DDR3 cores and the a2p25 (section "OSD menu rendering"; simulated and built, not yet seen on a board).
+> Status (2026-10-25): the port is live on both ESP32 boards (a2mega 1.0a3, a2p25 displayport1; verified on the IIgs); the firmware is `boards/a2mega/src/a2fpga_esp32/`. The register table in this document predates the 2026-10-22 merge, which remapped the DOC telemetry to window registers 40–45 and moved CORE_BUILD from 0x3F to 0x7E; `a2fpga_regs.h` in the firmware tree is the authoritative map until this table is re-synced. The hardware-differences table was updated for board 1.0a3 on 2026-10-25. 2026-11-30: on the PSRAM-spine cores (1.0a5) the menu/console text goes through the Apple II text renderer as its video bank 1, read from the OSD block RAM; the overlay renderer stays on the DDR3 cores and the a2p25 (section "OSD menu rendering"; simulated and built, not yet seen on a board).
 
 Port of the a2n20v2-Enhanced BL616 feature set (on-screen menu, disk-image
 serving, slot reconfiguration, Apple II reset hold, Uthernet II networking,
@@ -16,7 +16,7 @@ branch work (FPGA-fabric `usb_hid_host` core).
 | Storage           | USB MSC stick (SD fallback tunnel) | **LittleFS on the ESP32 flash** (images by FTP) and USB mass storage on the ESP32's USB port; no SD card on this board |
 | Networking        | USB Ethernet (CDC-ECM/RTL8152)     | **WiFi STA** (raw-frame bridge with MAC NAT) **or a CDC-ECM/NCM USB-Ethernet adapter on USB1** (`usbeth.c`, 2026-11-17; the wire wins when it has carrier) |
 | Track/block buffers | SDRAM windows (0x200000/0x204000) | **BSRAM** buffers inside the OSPI connector spaces |
-| Menu/console text | SDRAM OSD text page (0x020800), shown by the Apple II renderer through video bank 1 | Text RAM (SPACE 1, linear) as the ESP32's write buffer. **PSRAM-spine cores (1.0a5):** copied by gateware into text bank 1 of the PSRAM shadow and shown by the same Apple II renderer through video bank 1. **DDR3 cores (1.0a3, 1.0a2x) and a2p25:** painted over the scan-out by a pixel-domain overlay renderer |
+| Menu/console text | SDRAM OSD text page (0x020800), shown by the Apple II renderer through video bank 1 | OSD text RAM (SPACE 1, 2 KB block RAM, ESP32 writes linear). **PSRAM-spine cores (1.0a5):** laid out as Apple text page 1 and shown by the same Apple II renderer as its video bank 1 (the bank-1 fetches read the block RAM, not the PSRAM). **DDR3 cores (1.0a3, 1.0a2x) and a2p25:** painted over the scan-out by a pixel-domain overlay renderer |
 | FPGA self-update  | Bit-banged JTAG→W25Q64, GW2AR      | ESP32 JTAG pins (IO40/41/42/45) → GW5AT SPI flash (chip specifics TBV on hardware) |
 | MCU self-update   | Staged flash install               | Arduino OTA partition or UF2/USB-CDC reflash (ESP32 is reflashable over its own USB-C) |
 
@@ -64,7 +64,7 @@ register.
 | Space | Contents | Size | Backing |
 |-------|----------|------|---------|
 | 0 | Test memory | 64B | FFs (kept off BSRAM — the device is near its BSRAM limit) |
-| 1 | OSD text page — 40×24 Apple II screen codes, linear `y*40+x` | 2KB | BSRAM, write-only from the ESP32; port B feeds `osd_text_bank_writer` (video-bank cores) or `osd_text_overlay` |
+| 1 | OSD text page — 40×24 Apple II screen codes, linear `y*40+x`; addr[10] = aux half (80 columns) | 2KB | one BSRAM (`osd_text_vram`, 2048 × 8), write-only from the ESP32; its read port feeds `osd_text_bank_mux` (video-bank cores, Apple layout) or `osd_text_overlay` (linear) |
 | 2 | Unimplemented (reads return 0xFF) | — | — |
 | 3 | W5100 address space (0x0000-0x7FFF) | 32KB | Uthernet2 card port B |
 | 4 | Disk II track buffers; addr[13]=drive, 8KB window each (track = 0x1A00 bytes used) | 16KB | 4 byte-lane BSRAMs: byte port (ESP32) + 32-bit byte-enable port (DiskII) |
@@ -76,17 +76,21 @@ at offset 0 instead of SDRAM SPACE 1 absolute addresses).
 
 ## OSD menu rendering
 
-The a2fpga OSD is the **video-bank mechanism**: the MCU's text lives in a second
-text bank of the shadow memory, and `video_control_if.enable` (reg 0x10) makes the
-shared renderer read that bank with forced modes. The Enhanced board does exactly
-that (its BL616 writes the SDRAM text page). The ESP32's side of the contract is
-the same on every core and never forks:
+The a2fpga OSD is the **video-bank mechanism**: `video_control_if.enable` (reg
+0x10) makes the shared Apple II renderer fetch its text from video bank 1 with
+forced modes, so the MCU's text gets everything the renderer does (colours, 40 or
+80 columns, inverse and flash). On the Enhanced board bank 1 is a second text page
+in the SDRAM shadow, written by the BL616. The ESP32's side of the contract is the
+same on every a2mega core and never forks:
 
-- the ESP32 writes 40×24 Apple II screen codes into SPACE 1, linear `y*40+x`;
+- the ESP32 writes Apple II screen codes into SPACE 1 at linear addresses:
+  `y*40+x` for the 40-column page, `1024 + y*40+x` for the aux half of each cell
+  (the extra column of 80-column text: screen column `2x` = aux, `2x+1` = main);
 - reg 0x10 VIDEO_ENABLE takes the screen (0 = Apple II, 1 = menu/console);
 - regs 0x11–0x15 hold the forced modes. Their reset values are the menu's (TEXT,
   AN3, 40 columns, page 1, text colour 15, background and border 2, SHR and mono
-  off) and the firmware leaves them alone.
+  off) and today's firmware leaves them alone. COL80 (reg 0x11 bit 6) shows the
+  aux half.
 
 Which gateware shows the page depends on the core.
 
@@ -96,46 +100,36 @@ Which gateware shows the page depends on the core.
   enable set the renderer latches bank 1 and the forced modes at vsync, the VGC
   stops, and the framebuffer source mux and the border follow the override
   (`top.sv`, as `boards/a2n20v2-Enhanced/hdl/top.sv` does).
-- `osd_text_bank_writer.sv` keeps **text bank 1** of the shadow equal to the
-  ESP32's page: shadow words `0x8000 + addr[15:1]`, i.e. absolute PSRAM words
-  0x58200–0x583FF for $0400–$07FF. Whenever SPACE 1 has been written (and once
-  after reset, and when the takeover rises) it walks the 480 character pairs and
-  writes each as one whole word `{A0, char[x+1], A0, char[x]}` at the Apple II
-  address of its row. A write during a pass re-arms it, so the last pass always
-  copies the final page.
-- The copier is a client of the arbiter's lowest port, [6], shared with the
-  debug reader (the reader wins a collision). No change to `hyperram_ports`.
-- `apple_memory.sv`: no Apple II write can land in bank 1 (text write addresses
-  have bit 15 clear, the unified region starts at 0x10000). During SHR it
-  answers the text renderer with dummies; bank-1 requests are real reads.
-- Not supported by the 40×24 page: COL80 (the aux lanes hold blanks) and PAGE2.
+- **Bank 1 is the OSD block RAM, not the PSRAM.** `osd_text_vram.sv` (inside the
+  connector, `OSD_APPLE_LAYOUT = 1`) places each linear write at the Apple II
+  text-page address of its cell, byte address `{A[9:0], aux}` with `A = (y&7)*$80
+  + (y>>3)*$28 + x`. `osd_text_bank_mux.sv` sits between the renderer and
+  `apple_memory`: a bank-1 fetch is four byte reads of that RAM, returned in the
+  shadow's lane order `{aux A+1, main A+1, aux A, main A}` (6 clk, against 20 or
+  more for a shadow fetch); a bank-0 fetch goes to `apple_memory` unchanged, which
+  therefore only ever sees bank 0.
+- The RAM is kept **byte-wide**, 2048 × 8 = one SDPB x8 block. A 512 × 32
+  organisation would read a word at once, but the `Convert_SDP32_36_to_SDP16_18`
+  option (on in every a2fpga project, see the note in `osd_text_vram.sv`) splits
+  every x32/x36 SDP primitive into two blocks.
+- The ESP32 never touches the PSRAM: no arbiter port, no back-pressure question
+  (a page repaint is 960 bytes at one byte per SCLK with no flow control in the
+  XFER protocol, faster than single-word PSRAM writes), and no effect on the
+  shadow write FIFO.
+- Bank 1 holds text page 1 only; PAGE2, hires or mixed modes forced on bank 1
+  read the same page.
 
-Why the text RAM stays as a buffer instead of the ESP32 writing the PSRAM
-directly: a repaint is 960 bytes at one byte per SCLK (13.5 clk at 4 MHz) with no
-back-pressure in the XFER protocol, and `fpga_screen.c` repaints the whole page on
-every scroll. A single-word PSRAM write is ~14 clk through the arbiter, so byte
-writes at link rate would take the whole memory for 240 µs per scroll, paired
-writes half of it, and at 8 MHz neither fits. Buffered, the copy takes only idle
-slots and cannot overflow.
-
-What it costs the Apple's slot writes: nothing measurable. Port 6 is picked only
-when no other port has a request; its ~14 clk write then runs to completion, which
-an 8-word framebuffer burst (~25 clk) on port 5 already does forty times per
-displayed source line.
-Bench (`boards/a2mega/hdl/esp32/sim/run_osd_text_bank_sim.sh`, real
-`apple_memory` + `hyperram_ports` + `apple_video_gen` over a behavioural memory,
-framebuffer and DOC load running): 30 000 slot writes at 1 MHz, shadow FIFO peak
-1 of 16 and reg 0x74 = 0 both with the copier idle and with the ESP32 repainting
-the page 100 times without pause; at 1.125 MHz peak 2–3 in both. A full page is
-in bank 1 0.46 ms after the XFER starts. The same script's `hr` suite runs the
-copier and the debug reader on port 6 over the real `hyperram_ctrl` and PHY
-against the APS6408L model (pin timing, contention, device contents).
+Bench (`boards/a2mega/hdl/esp32/sim/run_osd_text_bank_sim.sh`: real
+`osd_text_vram`, `osd_text_bank_mux`, `apple_memory`, `hyperram_ports` and
+`apple_video_gen` over a behavioural memory, framebuffer and DOC load running):
+the renderer's words and every pixel of a frame match the page in 40 and 80
+columns and in forced colours, with the takeover off (the Apple's text) and on,
+over SHR too; no shadow read is issued during a bank-1 frame; 30 000 slot writes
+at 1 MHz with the ESP32 repainting 100 times leave the shadow FIFO at a peak of
+1 of 16 and reg 0x74 at 0, as without the ESP32.
 
 What the video-bank path needs that the overlay did not:
-1. a working PSRAM. Whole-word writes keep it independent of the byte-mask
-   (RWDS) timing: on the cores found 2026-11-29/30 whose `clk_mem` landed on
-   two clock quadrants, masked writes were corrupt while whole-word writes and
-   the calibration passed.
+1. the framebuffer, hence a working PSRAM (the overlay painted after it).
 2. Apple II bus clocks (the scan timer). Card on USB power with the Apple off:
    no menu on the monitor; the telnet mirror and the DebugOverlay still work.
 3. the Apple II out of reset. `scan_timer`, `apple_video_gen` and the
@@ -147,35 +141,41 @@ What the video-bank path needs that the overlay did not:
    border); the overlay was white on black. Regs 0x12–0x14 change them.
 
 `` `define A2MEGA_OSD_OVERLAY `` in a spine core's defines file builds the
-overlay below instead (bring-up fallback for a board whose PSRAM or bus timing
-is not up). It replaces the video-bank path; the two are never both in a core.
+overlay below instead (bring-up fallback for a board whose bus timing is not
+up). It replaces the video-bank path; the two are never both in a core.
 
 ### DDR3 cores (a2mega 1.0a3 / 1.0a2x) and a2p25: pixel-domain overlay
 
-- `osd_text_overlay.sv` (clk_pixel, modeled on DebugOverlay) renders the grid
-  over the framebuffer output using its own copy of the Apple video ROM
-  (`video.hex`), at the Apple display's scale and rectangle.
-- Reg 0x10 VIDEO_ENABLE gates the overlay; regs 0x11–0x15 have no effect.
-  Inverse/flash screen codes behave as on a real Apple II.
+- `osd_text_overlay.sv` (clk_pixel, modeled on DebugOverlay) renders the 40×24
+  page (linear layout, `OSD_APPLE_LAYOUT = 0`) over the framebuffer output using
+  its own copy of the Apple video ROM (`video.hex`), at the Apple display's scale
+  and rectangle.
+- Reg 0x10 VIDEO_ENABLE gates the overlay; regs 0x11–0x15 and the aux half have
+  no effect. Inverse/flash screen codes behave as on a real Apple II.
 - Visible whatever the Apple II or the memory is doing. Costs a second font ROM
   (one block RAM) and a clk_pixel path from the text RAM into it that does not
   close on the 60K (`BRINGUP_1_0A5_PLAN.md`).
 
-The same copier works on the DDR3 arbiter's port 6 and in the a2p25's top (same
-`mem_port_if` contract); moving those cores is four edits each and has not been
-built.
+Moving those cores to the video bank is the same few edits in each top
+(`OSD_APPLE_LAYOUT`, the mux, the control interface, the framebuffer-source and
+border overrides); not done.
 
 ### Decision record, 2026-11-30
 
 The 2026-07-04 port (db231cbd) added the overlay renderer because the shadow sat
 behind the DDR3 arbiter and "needs no DDR3 arbiter changes". That was a departure
-from the a2fpga OSD architecture: a second text renderer, a second font ROM, and
-MCU text that does not exercise the video path (it stayed readable on a core
-whose PSRAM writes were corrupt and misled a hardware debug session). Unwound on
-the PSRAM-spine cores on 2026-11-30 once it was shown that the arbiter takes the
-ESP32 as a writer without a new port and without delaying slot writes
-(assessment: buffered copy on port 6, above). The overlay source is kept, out of
-the build, behind `A2MEGA_OSD_OVERLAY`.
+from the a2fpga OSD architecture: a second text renderer and a second font ROM,
+and the renderer's features (colours, 80 columns) lost to the MCU text. Options
+weighed (Ed, 2026-11-30): leave the overlay; the hybrid, OSD text in its own
+block RAM read through the renderer; or the ESP32 writing the PSRAM shadow
+directly, as the PicoSoC and the Enhanced do (one memory for OSD and Apple
+displays, and the way to ESP32-owned DHR/SHR screens later). Chosen for now: the
+hybrid with a read mux. A first version copied the block RAM into the PSRAM
+shadow for back-pressure reasons; the mux reads it directly instead, so the ESP32
+never reaches the arbiter. The direct-to-PSRAM path stays the option for graphics
+banks (it needs an accumulator + FIFO port with a drained flag the firmware polls,
+and bank bits in `apple_memory`'s unified region). The overlay source is kept,
+out of the spine builds, behind `A2MEGA_OSD_OVERLAY`.
 
 ## Reset hold
 

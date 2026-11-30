@@ -231,25 +231,28 @@ and 0x88 with it off. See `boards/a2mega/docs/BRINGUP_1_0A5_PLAN.md` §6.1.
 
 ## The OSD is the video bank, not a second renderer; and MCU writes are not slow (2026-11-30)
 
-The a2fpga OSD architecture: the MCU's text lives in a second text bank of the
-shadow memory and `video_control_if.enable` makes the one shared renderer read
-it with forced modes. Do not add a renderer for MCU text. The a2mega's
-2026-07-04 ESP32 port did (`osd_text_overlay`, "needs no arbiter changes"): a
-second font ROM, a pixel-clock path that does not close on the 60K, and MCU
-text that looked fine on a core whose PSRAM writes were corrupt. Unwound on the
-PSRAM-spine cores 2026-11-30; see `boards/a2mega/docs/ESP32_ENHANCED_PORT.md`.
+The a2fpga OSD architecture: the MCU's text is a second text bank (video bank
+1) and `video_control_if.enable` makes the one shared renderer read it with
+forced modes, so it gets the renderer's colours and 80 columns. Do not add a
+renderer for MCU text. The a2mega's 2026-07-04 ESP32 port did
+(`osd_text_overlay`, "needs no arbiter changes"): a second font ROM, a
+pixel-clock path that does not close on the 60K, and the renderer's features
+lost. Unwound on the PSRAM-spine cores 2026-11-30 (bank 1 read from the OSD
+block RAM); see `boards/a2mega/docs/ESP32_ENHANCED_PORT.md`.
 
-Two facts decided how the write side had to look, and they apply to any MCU
+Two facts came out of deciding where bank 1 lives, and they apply to any MCU
 writer on a shared memory:
 
 - **An MCU write stream arrives at link rate with no back-pressure.** The
   a2mega link is one byte per SCLK (13.5 clk at 4 MHz) and the firmware
   repaints the whole 960-byte page on every scroll; a single-word PSRAM write
   is ~14 clk through `hyperram_ports`. Byte writes straight into a port would
-  take the whole memory for 240 µs per scroll. Buffer the stream (here: the
-  page's own block RAM, copied out as whole words on the lowest-priority port
-  whenever it has changed), or pace it with a FIFO sized for the longest
-  starvation of the port it drains into.
+  take the whole memory for 240 µs per scroll. Either keep the MCU's data out
+  of the shared memory (the a2mega now reads its OSD page from block RAM as
+  video bank 1), or pace the stream: accumulator + FIFO sized for the longest
+  starvation of its port, plus a drained flag the firmware polls between
+  bursts. The Enhanced's 32-word FIFO has no such flag and no full check; it
+  survives because its link delivers a word only every ~86 clk.
 - **`hyperram_ports` does not re-pick a port in the cycle its pop lands** (the
   guard that stops a finished request being issued twice). A port with
   back-to-back requests therefore alternates with whatever else is pending,
@@ -259,7 +262,8 @@ writer on a shared memory:
   (`boards/a2mega/hdl/esp32/sim/run_osd_text_bank_sim.sh`: behavioural
   controller, synthetic load of 40 fetch bursts per line, a wide write per
   128 clk, DOC and renderer reads) the shadow FIFO peaks at 1 of 16 at 1 MHz,
-  3 at 1.125 MHz and overflows at 1.2 MHz, copier or no copier. A simulation
+  3 at 1.125 MHz and overflows at 1.2 MHz (measured in the first version of
+  that bench, before the OSD stopped using the arbiter). A simulation
   figure, not a hardware one, but it is the shape of the margin behind reg
   0x74 staying at 0; keep it in mind before adding a client above the
   framebuffer ports.

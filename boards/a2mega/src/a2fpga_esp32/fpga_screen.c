@@ -9,10 +9,12 @@
  *     Apple II interleaved addressing, no even/odd byte packing, and no
  *     SDRAM write-accumulator flush constraints: the gateware does the
  *     placement. Who shows the page is the core's business and the same
- *     contract serves both: the PSRAM-spine a2mega cores copy it into text
- *     bank 1 of the shadow memory for the Apple II text renderer
- *     (osd_text_bank_writer.sv, the a2fpga video-bank OSD); the DDR3 a2mega
- *     cores and the a2p25 paint it over the scan-out (osd_text_overlay.sv).
+ *     contract serves both: the PSRAM-spine a2mega cores lay it out as Apple
+ *     II text page 1 and the Apple II text renderer reads it as its video
+ *     bank 1 (osd_text_vram.sv / osd_text_bank_mux.sv, the a2fpga video-bank
+ *     OSD); the DDR3 a2mega cores and the a2p25 paint it over the scan-out
+ *     (osd_text_overlay.sv). Addresses 1024 + y*40+x are the aux half of each
+ *     cell for 80 columns (video-bank cores, with COL80 forced); unused here.
  *
  *   - The OSD space is write-only from the ESP32 side, so a local 960-byte
  *     shadow of the page is kept. The shadow also enables real scrolling:

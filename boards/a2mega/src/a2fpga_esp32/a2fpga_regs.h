@@ -155,8 +155,9 @@
 // XFER memory spaces (reg 0x7F portal)
 // ---------------------------------------------------------------------------
 #define A2SPACE_TEST        0   // 64B test memory
-#define A2SPACE_OSD         1   // 2KB OSD text page, 40x24 screen codes at y*40+x
-                                // (write-only from the ESP32 side)
+#define A2SPACE_OSD         1   // 2KB OSD text page, 40x24 screen codes at y*40+x;
+                                // 1024 + y*40+x = aux half of each cell (80 columns,
+                                // video-bank cores only). Write-only from the ESP32 side
 #define A2SPACE_VRAM1       2   // unimplemented (reads return 0xFF)
 #define A2SPACE_W5100       3   // 32KB W5100 address space (0x0000-0x7FFF)
 #define A2SPACE_DISK        4   // 16KB: 2 x 8KB Disk II track windows
