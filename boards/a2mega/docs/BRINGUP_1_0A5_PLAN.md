@@ -645,6 +645,20 @@ samples loses the cycle is what this build measures:
   masked writes (each pattern word written in two half-masked writes and
   compared byte-wise), or at least a RWDS-path check; and roll 3's DQ6/DQ7
   lane-0 pattern was the same family one path over (the DQ data ODDR's D0).
+  (Correction after re-reading `cal_pattern`: its words have differing
+  adjacent bytes, so full-word transfers ARE checked by the calibration and
+  are sound on this build; what it never exercises is the byte mask. The
+  mask's path is the data's at every stage - `c_be0`/`c_w0` registered on
+  clk at the request, one 36-bit `{be, word}` entry re-registered on
+  clk_mem, `wr_m0/m1` beside `wr_b0/b1`, `p_rwds_r/f` beside `p_dq_r/f`,
+  ODDRs on the same clk_mem - and constrained alike; what neither has is a
+  constraint at the pins against CK: no generated clock on `hr_ck`, no
+  `set_output_delay` on `hr_dq`/`hr_rwds`, so a placement that skews the
+  RWDS launch against the DQ launch raises no violation. Next build's gate:
+  a masked-write calibration phase (one-hot masks at both byte positions
+  over a known background, neighbours required untouched, its own bit
+  beside cal_ok) and, with the APS6408L CK-to-DQ/RWDS numbers, output
+  delays on DQ and RWDS relative to a generated hr_ck clock.)
 - **Scripts**: `tools/bench/console.py` (line-mode driver, importable),
   `tools/bench/slotcap_bench.py` (`fill` = the 2026-11-29 posted-write loop
   with 0xAAAA, `mix` = the loop with an E1 read and an I/O read per pair of
