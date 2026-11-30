@@ -15,8 +15,9 @@
 // - Disk track / HDD block BSRAM buffers (XFER SPACE 4 / 5) exposed to the
 //   DiskII / HDD cards over mem_port_if
 // - OSD text page (XFER SPACE 1, write-only) with a read port for its
-//   consumer: osd_text_bank_writer (video-bank cores, clk) or the
-//   osd_text_overlay renderer (clk_pixel)
+//   consumer: the osd_text_overlay renderer (clk_pixel) or, laid out as
+//   Apple II text page 1 (OSD_APPLE_LAYOUT), the Apple II renderer through
+//   osd_text_bank_mux (clk_logic). See osd_text_vram.sv.
 // - F18A GPU interface (f18a_gpu_if)
 //
 // See boards/a2mega/docs/ESP32_OSPI_DESIGN.md and ESP32_ENHANCED_PORT.md for
@@ -41,7 +42,11 @@ module esp32_ospi_connector #(
     // that only a link bring-up loop ever touched; the ESP32 firmware does
     // not use it (RESOURCE_AUDIT 7.3). 0 = not built; reads return 0xFF
     // like the other unimplemented space.
-    parameter TEST_MEM = 1
+    parameter TEST_MEM = 1,
+    // OSD text page layout (osd_text_vram.sv): 0 = linear y*40+x for the
+    // overlay renderer; 1 = Apple II text page 1, the renderer's video
+    // bank 1 on the video-bank cores. The ESP32's writes are the same.
+    parameter OSD_APPLE_LAYOUT = 0
 )(
     input  wire        clk,
     input  wire        rst_n,
@@ -152,8 +157,7 @@ module esp32_ospi_connector #(
     // OSD text page read port (osd_clk domain, quasi-static content)
     input  wire        osd_clk_i,
     input  wire [10:0] osd_addr_i,
-    output reg  [7:0]  osd_data_o,
-    output wire        osd_wr_o            // clk: pulse per ESP32 write into the page
+    output wire [7:0]  osd_data_o
 );
 
     // =========================================================================
@@ -719,10 +723,9 @@ module esp32_ospi_connector #(
     // BSRAM; the device is close to its BSRAM limit). TEST_MEM=0 drops it.
     reg [7:0] mem0 [0:63];
 
-    // Space 1: OSD text page (2KB, 40x24 Apple II screen codes at y*40+x).
-    // Port A: ESP32 XFER writes (write-only — XFER reads of SPACE 1 return
-    // 0xFF because port B is dedicated to the page's consumer).
-    reg [7:0] osd_vram [0:2047] /* synthesis syn_ramstyle = "block_ram" */;
+    // Space 1: OSD text page (2KB, 40x24 Apple II screen codes at y*40+x,
+    // aux half at +1024), osd_text_vram below. Write-only — XFER reads of
+    // SPACE 1 return 0xFF because the read port is dedicated to its consumer.
 
     // Space 2 (text VRAM bank 1) is unimplemented — reads return 0xFF.
 
@@ -1315,18 +1318,19 @@ module esp32_ospi_connector #(
         end
     end endgenerate
 
-    // OSD text page port A: ESP32 writes only (reads come back 0xFF; port B
+    // OSD text page: ESP32 writes only (reads come back 0xFF; the read port
     // belongs to the page's consumer)
-    always @(posedge clk) begin
-        if (osd_wr_en)
-            osd_vram[mem_wr_addr[10:0]] <= mem_wr_data;
-    end
-    assign osd_wr_o = osd_wr_en;
-
-    // OSD text page port B: registered read for the page's consumer
-    always @(posedge osd_clk_i) begin
-        osd_data_o <= osd_vram[osd_addr_i];
-    end
+    osd_text_vram #(
+        .APPLE_LAYOUT(OSD_APPLE_LAYOUT)
+    ) osd_vram (
+        .clk     (clk),
+        .we_i    (osd_wr_en),
+        .waddr_i (mem_wr_addr[10:0]),
+        .wdata_i (mem_wr_data),
+        .rclk    (osd_clk_i),
+        .raddr_i (osd_addr_i),
+        .rdata_o (osd_data_o)
+    );
 
     // =========================================================================
     // Memory Read Logic — separate registered reads for BRAM inference

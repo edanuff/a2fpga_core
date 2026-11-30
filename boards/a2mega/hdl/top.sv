@@ -455,6 +455,21 @@ module top #(
 
     // Memory
 
+    // The ESP32's menu/console text. On the PSRAM-spine cores it is the
+    // a2fpga video-bank OSD: the ESP32's video_control_if drives the shared
+    // renderer (forced text mode, video bank 1) and the renderer's bank-1
+    // fetches are answered from the OSD text page RAM (laid out as Apple II
+    // text page 1) by osd_text_bank_mux. The DDR3 cores, and a spine core
+    // built with A2MEGA_OSD_OVERLAY (bring-up fallback: readable without
+    // bus clocks or a released Apple II), paint the page over the scan-out
+    // with osd_text_overlay instead. Never both. See
+    // boards/a2mega/docs/ESP32_ENHANCED_PORT.md.
+`ifdef A2MEGA_PSRAM_SPINE
+`ifndef A2MEGA_OSD_OVERLAY
+`define A2MEGA_OSD_VIDEO_BANK
+`endif
+`endif
+
     a2mem_if a2mem_if();
 
     wire [15:0] video_address_w;
@@ -462,6 +477,14 @@ module top #(
     wire video_rd_w;
     wire [31:0] video_data_w;
     wire video_ready_w;
+`ifdef A2MEGA_OSD_VIDEO_BANK
+    // apple_memory's side of osd_text_bank_mux (bank 0 only)
+    wire        shadow_video_rd_w;
+    wire [31:0] shadow_video_data_w;
+    wire        shadow_video_ready_w;
+    wire [10:0] osd_vram_addr_w;
+    wire [7:0]  osd_vram_data_w;
+`endif
 
     // Diagnostic: capture first shadow memory read response
     reg [31:0] shadow_read_capture_r;
@@ -556,10 +579,17 @@ module top #(
         .video_mem_if(ddr3_mem_ports[SHADOW_READ_PORT]),
 
         .video_address_i(video_address_w),
+`ifdef A2MEGA_OSD_VIDEO_BANK
+        .video_bank_i(1'b0),
+        .video_rd_i(shadow_video_rd_w),
+        .video_data_o(shadow_video_data_w),
+        .video_ready_o(shadow_video_ready_w),
+`else
         .video_bank_i(video_bank_w),
         .video_rd_i(video_rd_w),
         .video_data_o(video_data_w),
         .video_ready_o(video_ready_w),
+`endif
 
         .vgc_active_i(vgc_active_w),
         .vgc_address_i(vgc_address_w),
@@ -572,6 +602,25 @@ module top #(
     );
 
     wire [7:0] shadow_dbg_rd_state_w;
+
+`ifdef A2MEGA_OSD_VIDEO_BANK
+    // Video bank 1 = the OSD text page RAM (in esp32_ospi_connector, read
+    // port on clk_logic); bank 0 = the shadow memory
+    osd_text_bank_mux u_osd_text_bank (
+        .clk         (clk_logic_w),
+        .rst_n       (device_reset_n_w),
+        .gen_addr_i  (video_address_w),
+        .gen_bank_i  (video_bank_w),
+        .gen_rd_i    (video_rd_w),
+        .gen_data_o  (video_data_w),
+        .gen_ready_o (video_ready_w),
+        .mem_rd_o    (shadow_video_rd_w),
+        .mem_data_i  (shadow_video_data_w),
+        .mem_ready_i (shadow_video_ready_w),
+        .vram_addr_o (osd_vram_addr_w),
+        .vram_data_i (osd_vram_data_w)
+    );
+`endif
 
     // Slots
 
@@ -593,20 +642,7 @@ module top #(
 
     // Video
 
-    // The ESP32's menu/console text. On the PSRAM-spine cores it is the
-    // a2fpga video-bank OSD: the ESP32's video_control_if drives the shared
-    // renderer (forced text mode, video bank 1) and osd_text_bank_writer
-    // keeps text bank 1 of the shadow equal to the ESP32's page. The DDR3
-    // cores, and a spine core built with A2MEGA_OSD_OVERLAY (bring-up
-    // fallback: readable without PSRAM, bus clocks or a released Apple II),
-    // paint the page over the scan-out with osd_text_overlay instead. Never
-    // both. See boards/a2mega/docs/ESP32_ENHANCED_PORT.md.
-`ifdef A2MEGA_PSRAM_SPINE
-`ifndef A2MEGA_OSD_OVERLAY
-`define A2MEGA_OSD_VIDEO_BANK
-`endif
-`endif
-
+    // (A2MEGA_OSD_VIDEO_BANK: see the Memory section)
     video_control_if video_control_if();
 `ifndef A2MEGA_OSD_VIDEO_BANK
     // Overlay build: the renderer never sees the ESP32 (it drives
@@ -891,48 +927,12 @@ module top #(
     wire        dbg_mem_rd_w;
     wire [20:0] dbg_mem_port_addr_w;
 
-`ifdef A2MEGA_OSD_VIDEO_BANK
-    // The port is shared with the OSD text bank writer (the ESP32's page ->
-    // shadow text bank 1, whole words). Lowest priority on purpose: it only
-    // takes idle slots, and a slot write never waits longer for it than it
-    // already does for an FB burst. The reader wins a same-cycle collision.
-    wire [10:0] osd_vram_addr_w;
-    wire [7:0]  osd_vram_data_w;
-    wire        osd_wr_w;            // from esp32_ospi: the page was written
-    wire        osd_bank_wr_w;
-    wire [20:0] osd_bank_addr_w;
-    wire [31:0] osd_bank_data_w;
-
-    osd_text_bank_writer #(
-        .TEXT_BANK_WORD_BASE(SHADOW_WORD_BASE + 21'h008000)
-    ) u_osd_text_bank (
-        .clk    (clk_logic_w),
-        .rst_n  (device_reset_n_w),
-        .dirty_i  (osd_wr_w),
-        .enable_i (video_control_if.enable),
-        .vram_addr_o (osd_vram_addr_w),
-        .vram_data_i (osd_vram_data_w),
-        .mem_wr_o        (osd_bank_wr_w),
-        .mem_addr_o      (osd_bank_addr_w),
-        .mem_data_o      (osd_bank_data_w),
-        .mem_available_i (ddr3_mem_ports[DBG_MEM_PORT].available && !dbg_mem_rd_w),
-        .busy_o ()
-    );
-
-    assign ddr3_mem_ports[DBG_MEM_PORT].rd      = dbg_mem_rd_w;
-    assign ddr3_mem_ports[DBG_MEM_PORT].wr      = osd_bank_wr_w;
-    assign ddr3_mem_ports[DBG_MEM_PORT].addr    = dbg_mem_rd_w ? dbg_mem_port_addr_w : osd_bank_addr_w;
-    assign ddr3_mem_ports[DBG_MEM_PORT].data    = osd_bank_data_w;
-    assign ddr3_mem_ports[DBG_MEM_PORT].byte_en = 4'b1111;
-    assign ddr3_mem_ports[DBG_MEM_PORT].burst   = 1'b0;
-`else
     assign ddr3_mem_ports[DBG_MEM_PORT].rd      = dbg_mem_rd_w;
     assign ddr3_mem_ports[DBG_MEM_PORT].wr      = 1'b0;
     assign ddr3_mem_ports[DBG_MEM_PORT].addr    = dbg_mem_port_addr_w;
     assign ddr3_mem_ports[DBG_MEM_PORT].data    = 32'd0;
     assign ddr3_mem_ports[DBG_MEM_PORT].byte_en = 4'b1111;
     assign ddr3_mem_ports[DBG_MEM_PORT].burst   = 1'b0;
-`endif
 
     ddr3_debug_reader u_ddr3_dbg_reader (
         .clk    (clk_logic_w),
@@ -2365,7 +2365,12 @@ module top #(
         .USE_CRC(0),
         .IDLE_TO_CYC(5_400_000),  // ~100ms at 54MHz
         .CLOCK_SPEED_HZ(CLOCK_SPEED_HZ),
-        .EVT_LOG(`A2_INSTR_EVENT_LOG)   // a2mega_profile.vh (1 under GS_SOCKET)
+        .EVT_LOG(`A2_INSTR_EVENT_LOG),  // a2mega_profile.vh (1 under GS_SOCKET)
+`ifdef A2MEGA_OSD_VIDEO_BANK
+        .OSD_APPLE_LAYOUT(1)            // text page = the renderer's video bank 1
+`else
+        .OSD_APPLE_LAYOUT(0)
+`endif
     ) esp32_ospi (
         .clk(clk_logic_w),
         .rst_n(device_reset_n_w),
@@ -2462,10 +2467,8 @@ module top #(
 
 `ifdef A2MEGA_OSD_VIDEO_BANK
         .osd_clk_i(clk_logic_w),
-        .osd_wr_o(osd_wr_w),
 `else
         .osd_clk_i(clk_pixel_w),
-        .osd_wr_o(),
 `endif
         .osd_addr_i(osd_vram_addr_w),
         .osd_data_o(osd_vram_data_w)

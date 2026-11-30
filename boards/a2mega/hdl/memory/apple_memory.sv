@@ -261,12 +261,12 @@ module apple_memory #(
     wire [3:0]  unified_byte_en    = 4'(1 << unified_byte);
 
     // Mux between text (flat shadow) and unified ($2000+) addressing.
-    // Text bank 1 (the MCU's OSD text, read when video_bank_i = 1: shadow
-    // words 21'h8000 + addr[15:1]) is NOT written here and cannot be: a
-    // text write address has bit 15 clear and the unified region starts at
-    // 21'h10000, so no Apple II write lands in bank 1. Its writer is the
-    // board's (a2mega PSRAM cores: osd_text_bank_writer on the debug port).
-    // A board that leaves video_bank_i at 0 never reads it.
+    // NOTE: the text WRITE path never encodes a video bank, while the text
+    // READ path muxes on video_bank_i. On a2mega video_bank_i is constant 0:
+    // the OSD's bank-1 fetches are answered from its block RAM by
+    // osd_text_bank_mux in top.sv and never reach this module. A board that
+    // routes bank-1 reads here must add bank encoding first, or they hit
+    // unwritten memory.
     wire [20:0] write_addr = is_text_write ?
         {6'b0, a2bus_if.addr[15:1]} : unified_write_addr;
     wire [3:0]  write_byte_en = is_text_write ?
@@ -488,14 +488,11 @@ module apple_memory #(
     // dummy data: wedge-safe, zero port traffic, invisible (not displayed).
     // vgc requests issued around an SHR exit complete for real — also
     // wedge-safe, at the cost of one stray read at the transition.
-    // Bank-1 requests are the MCU's OSD text, shown INSTEAD of SHR (the
-    // video-control override turns the VGC off): always real reads.
-    wire vid_dummy_w      = vgc_active_i && !vid_req_bank_r;
-    wire vid_dummy_fire_w = (rd_state_r == RD_IDLE) && vid_req_r && vid_dummy_w;
+    wire vid_dummy_fire_w = (rd_state_r == RD_IDLE) && vid_req_r && vgc_active_i;
 
     // Grant selection: FSM idle, video client first (matches the
     // apple_memory_sdram arbiter)
-    wire grant_vid_w = (rd_state_r == RD_IDLE) && vid_req_r && !vid_dummy_w;
+    wire grant_vid_w = (rd_state_r == RD_IDLE) && vid_req_r && !vgc_active_i;
     wire grant_vgc_w = (rd_state_r == RD_IDLE) && !grant_vid_w && vgc_req_r;
 
     // Issue DDR3 read (text non-burst or unified burst on cache miss);
@@ -529,7 +526,7 @@ module apple_memory #(
     // nearly always and the prefetch never issues (live-measured: starved
     // counter saturated at 255/frame with the prefetch nominally in place).
     wire issue_pf_burst = (rd_state_r == RD_IDLE) && !vgc_req_r &&
-                          (!vid_req_r || vid_dummy_w) &&
+                          (!vid_req_r || vgc_active_i) &&
                           pf_want_r && pf_ok_r && video_mem_if.available;
 
     wire [11:0] issue_group_w = issue_vgc_burst ? vgc_group_w : vid_group_w;

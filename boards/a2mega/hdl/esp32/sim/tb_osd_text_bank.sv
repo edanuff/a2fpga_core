@@ -1,26 +1,33 @@
 //
 // The ESP32's menu/console text through the Apple II text renderer by the
-// video-bank mechanism (a2mega PSRAM-spine cores).
+// video-bank mechanism (a2mega PSRAM-spine cores): video bank 1 is the OSD
+// text page RAM, answered by osd_text_bank_mux; bank 0 is the shadow memory.
 //
-// Real RTL: osd_text_bank_writer, ddr3_debug_reader, apple_memory (a2mega),
-// hyperram_ports_if / hyperram_ports with the a2mega 7-port map, and
-// apple_video_gen with a video_control_if carrying the connector's reset
-// defaults. Around them: a model of the connector's text RAM (XFER SPACE 1),
-// an Apple II bus driver, framebuffer / DOC load generators, the scan timing
-// of scan_timer + framebuffer_writer, and hr_ctrl_model as the memory.
+// Real RTL: osd_text_vram (APPLE_LAYOUT 1), osd_text_bank_mux, apple_memory
+// (a2mega), hyperram_ports_if / hyperram_ports with the a2mega 7-port map,
+// ddr3_debug_reader on port 6 as in top.sv, and apple_video_gen with a
+// video_control_if carrying the connector's registers. Around them: an
+// Apple II bus driver, the ESP32's XFER writes at link rate, framebuffer /
+// DOC load on the other ports, the scan timing of scan_timer +
+// framebuffer_writer, and hr_ctrl_model as the memory.
 //
-// Cases (every one ends in a full compare of the memory with a software
-// model of the Apple's writes and of the ESP32's page):
-//   1  the Apple writes its text screen; first copier pass after reset
-//   2  the ESP32 writes a full 960-byte page at link rate
+// Cases:
+//   1  the Apple writes its text screen (bank 0, through the shadow)
+//   2  the ESP32 writes a 960-byte page at link rate: the RAM holds it in
+//      Apple text layout; writes past row 23 are dropped
 //   3  takeover off: the renderer fetches bank 0 and shows the Apple's text
-//   4  takeover on: the renderer fetches bank 1 and shows the ESP32's text
-//   5  single-character and partial-row writes (putchar / flush_line)
-//   6  SHR on: bank-1 fetches stay real reads, bank-0 fetches are dummies
-//   7  slot write storm, copier idle (control)
-//   8  slot write storm while the ESP32 repaints the page without pause
-//   9  the same at 1.1 times the Apple's bus rate, without and with the ESP32
-//  10  debug reader on the shared port during a copy
+//      in the Apple's colours
+//   4  takeover on: bank 1 from the RAM, the ESP32's text in the forced
+//      colours, and NO shadow read issued for the whole frame
+//   5  other forced colours
+//   6  80 columns: the ESP32 writes the aux half, COL80 forced
+//   7  single characters and partial rows, shown on the next frame
+//   8  SHR on: bank 1 still served from the RAM; bank 0 back to dummies
+//   9  slot write storm at 1 MHz while the ESP32 repaints: shadow FIFO,
+//      drops, and the memory never sees an OSD access
+//  10  debug reads on port 6 while the menu is up
+// Every case ends with a compare of the Apple's shadow against a software
+// model; nothing may ever be written in the bank-1 half of the shadow.
 //
 // Run: boards/a2mega/hdl/esp32/sim/run_osd_text_bank_sim.sh
 //
@@ -31,18 +38,16 @@ module tb_osd_text_bank;
     localparam [20:0] FB_WORD_BASE      = 21'h000000;
     localparam [20:0] SHADOW_WORD_BASE  = 21'h050000;
     localparam [20:0] ENSONIQ_WORD_BASE = 21'h080000;
-    localparam [20:0] BANK1_BASE        = SHADOW_WORD_BASE + 21'h008000;
     localparam [20:0] UNIFIED_BASE      = SHADOW_WORD_BASE + 21'h010000;
 
     localparam LINE_CLKS = 3432;    // 63.5 us at 54 MHz
     localparam BUS_CLKS  = 54;      // 1 MHz bus cycle
     localparam ESP_CLKS  = 14;      // one byte per SCLK at 4 MHz (13.5 clk)
-    localparam FAST_CLKS = 48;      // margin case: slot writes at 1.125 MHz
 
     logic clk = 1'b0;
     always #9.259 clk = ~clk;
-    logic rst_n = 1'b0;             // device reset
-    logic sys_rst_n = 1'b0;         // device reset & Apple /RESET
+    logic rst_n = 1'b0;
+    logic sys_rst_n = 1'b0;
 
     integer errors = 0, checks = 0;
     task automatic fail(input string msg);
@@ -61,7 +66,7 @@ module tb_osd_text_bank;
     a2mem_if a2mem ();
     logic [15:0] bus_addr = 16'h0;
     logic [7:0]  bus_data = 8'h0;
-    logic        bus_rw_n = 1'b1, bus_m2b0 = 1'b0, bus_strobe = 1'b0, bus_phi1_pe = 1'b0;
+    logic        bus_rw_n = 1'b1, bus_m2b0 = 1'b0, bus_strobe = 1'b0;
     assign a2bus.clk_logic      = clk;
     assign a2bus.system_reset_n = sys_rst_n;
     assign a2bus.device_reset_n = rst_n;
@@ -71,15 +76,16 @@ module tb_osd_text_bank;
     assign a2bus.m2sel_n        = 1'b0;
     assign a2bus.m2b0           = bus_m2b0;
     assign a2bus.data_in_strobe = bus_strobe;
-    assign a2bus.phi1_posedge   = bus_phi1_pe;
+    assign a2bus.phi1_posedge   = 1'b0;
     assign a2bus.sw_gs          = 1'b1;
 
     // ---------------------------------------------------------------------
-    // Video control: the connector's reset defaults (esp32_ospi_connector
-    // video_mode_r = TEXT | AN3, colours 15 / 2 / 2, flags 0) + reg 0x10
+    // Video control: esp32_ospi_connector regs 0x10-0x15 (reset values:
+    // TEXT | AN3, colours 15 / 2 / 2, flags 0)
     // ---------------------------------------------------------------------
     video_control_if vctl ();
-    logic osd_en = 1'b0;
+    logic       osd_en = 1'b0, osd_col80 = 1'b0;
+    logic [3:0] osd_fg = 4'd15, osd_bg = 4'd2;
     assign vctl.enable                 = osd_en;
     assign vctl.TEXT_MODE              = 1'b1;
     assign vctl.MIXED_MODE             = 1'b0;
@@ -87,10 +93,10 @@ module tb_osd_text_bank;
     assign vctl.HIRES_MODE             = 1'b0;
     assign vctl.AN3                    = 1'b1;
     assign vctl.STORE80                = 1'b0;
-    assign vctl.COL80                  = 1'b0;
+    assign vctl.COL80                  = osd_col80;
     assign vctl.ALTCHAR                = 1'b0;
-    assign vctl.TEXT_COLOR             = 4'd15;
-    assign vctl.BACKGROUND_COLOR       = 4'd2;
+    assign vctl.TEXT_COLOR             = osd_fg;
+    assign vctl.BACKGROUND_COLOR       = osd_bg;
     assign vctl.BORDER_COLOR           = 4'd2;
     assign vctl.MONOCHROME_MODE        = 1'b0;
     assign vctl.MONOCHROME_DHIRES_MODE = 1'b0;
@@ -137,21 +143,39 @@ module tb_osd_text_bank;
     );
 
     // ---------------------------------------------------------------------
-    // Shadow memory + renderer
+    // Renderer -> osd_text_bank_mux -> apple_memory / OSD text RAM
     // ---------------------------------------------------------------------
     wire [15:0] vaddr;
-    wire        vbank, vrd, vready;
-    wire [31:0] vdata;
+    wire        vbank, vrd, vready, m_rd, m_ready;
+    wire [31:0] vdata, m_data;
     wire [7:0]  shadow_drop;
+    wire [10:0] osd_ra;
+    wire [7:0]  osd_rq;
 
     apple_memory #(.VGC_MEMORY(1)) u_mem (
         .a2bus_if (a2bus), .a2mem_if (a2mem),
         .main_mem_if (ports[2]), .video_mem_if (ports[1]),
-        .video_address_i (vaddr), .video_bank_i (vbank), .video_rd_i (vrd),
-        .video_data_o (vdata), .video_ready_o (vready),
+        .video_address_i (vaddr), .video_bank_i (1'b0), .video_rd_i (m_rd),
+        .video_data_o (m_data), .video_ready_o (m_ready),
         .vgc_active_i (a2mem.SHRG_MODE),          // as vgc_gen drives it
         .vgc_address_i (13'd0), .vgc_rd_i (1'b0), .vgc_data_o (), .vgc_ready_o (),
         .dbg_shadow_drop_o (shadow_drop), .dbg_rd_state_o ()
+    );
+
+    osd_text_bank_mux u_mux (
+        .clk (clk), .rst_n (rst_n),
+        .gen_addr_i (vaddr), .gen_bank_i (vbank), .gen_rd_i (vrd),
+        .gen_data_o (vdata), .gen_ready_o (vready),
+        .mem_rd_o (m_rd), .mem_data_i (m_data), .mem_ready_i (m_ready),
+        .vram_addr_o (osd_ra), .vram_data_i (osd_rq)
+    );
+
+    logic        osd_we = 1'b0;
+    logic [10:0] osd_wa = 11'd0;
+    logic [7:0]  osd_wd = 8'd0;
+    osd_text_vram #(.APPLE_LAYOUT(1)) u_vram (
+        .clk (clk), .we_i (osd_we), .waddr_i (osd_wa), .wdata_i (osd_wd),
+        .rclk (clk), .raddr_i (osd_ra), .rdata_o (osd_rq)
     );
 
     pixel_stream_if ps ();
@@ -187,61 +211,25 @@ module tb_osd_text_bank;
     assign ps.scanline     = scanline;
 
     // ---------------------------------------------------------------------
-    // The connector's text RAM (XFER SPACE 1) and its write strobe
-    // ---------------------------------------------------------------------
-    reg  [7:0]  osd_vram [0:2047];
-    reg  [7:0]  osd_q;
-    wire [10:0] osd_a;
-    logic       osd_we = 1'b0;
-    logic [10:0] osd_wa = 11'd0;
-    logic [7:0]  osd_wd = 8'd0;
-    initial for (int i = 0; i < 2048; i++) osd_vram[i] = 8'h00;
-    always @(posedge clk) begin
-        if (osd_we) osd_vram[osd_wa] <= osd_wd;
-        osd_q <= osd_vram[osd_a];
-    end
-
-    // ---------------------------------------------------------------------
-    // Port 6: debug reader + OSD text bank writer, wired as in top.sv
+    // Port 6: the debug reader, as in top.sv
     // ---------------------------------------------------------------------
     logic [20:0] dbg_addr = 21'd0;
     logic        dbg_go = 1'b0;
     wire         dbg_busy, dbg_rd;
     wire  [31:0] dbg_data;
     wire  [20:0] dbg_port_addr;
-    wire         osd_bank_wr, osd_busy;
-    wire  [20:0] osd_bank_addr;
-    wire  [31:0] osd_bank_data;
-
     ddr3_debug_reader u_dbg (
         .clk (clk), .rst_n (rst_n),
         .mem_rd_o (dbg_rd), .mem_addr_o (dbg_port_addr),
         .mem_available_i (ports[6].available), .mem_ready_i (ports[6].ready), .mem_q_i (ports[6].q),
         .addr_i (dbg_addr), .req_i (dbg_go), .busy_o (dbg_busy), .data_o (dbg_data)
     );
-
-    osd_text_bank_writer #(
-        .TEXT_BANK_WORD_BASE (BANK1_BASE)
-    ) u_osd (
-        .clk (clk), .rst_n (rst_n),
-        .dirty_i (osd_we), .enable_i (osd_en),
-        .vram_addr_o (osd_a), .vram_data_i (osd_q),
-        .mem_wr_o (osd_bank_wr), .mem_addr_o (osd_bank_addr), .mem_data_o (osd_bank_data),
-        .mem_available_i (ports[6].available && !dbg_rd),
-        .busy_o (osd_busy)
-    );
-
-    assign ports[6].rd      = dbg_rd;
-    assign ports[6].wr      = osd_bank_wr;
-    assign ports[6].addr    = dbg_rd ? dbg_port_addr : osd_bank_addr;
-    assign ports[6].data    = osd_bank_data;
-    assign ports[6].byte_en = 4'b1111;
-    assign ports[6].burst   = 1'b0;
+    assign ports[6].rd = dbg_rd;  assign ports[6].wr = 1'b0;   assign ports[6].burst = 1'b0;
+    assign ports[6].addr = dbg_port_addr; assign ports[6].data = 32'd0; assign ports[6].byte_en = 4'hF;
 
     // ---------------------------------------------------------------------
     // Load on the other ports: DOC reads [0], FB wide writes [4], FB line
-    // fetches [5] (40 bursts of 8 back to back per line). GLU [3] idle: a
-    // bus cycle writes the shadow or the sound RAM, not both.
+    // fetches [5] (40 bursts of 8 per line). GLU [3] idle.
     // ---------------------------------------------------------------------
     logic        load_on = 1'b0;
     logic        doc_rd = 1'b0, fbw_wr = 1'b0, fbr_rd = 1'b0;
@@ -287,12 +275,14 @@ module tb_osd_text_bank;
     // ---------------------------------------------------------------------
     // Software models
     // ---------------------------------------------------------------------
-    // The Apple's shadow as apple_memory lays it out (text flat, hires main
-    // and aux non-linearised), per byte
+    // The Apple's shadow as apple_memory lays it out, per byte
     bit [31:0] a2_exp  [0:(1<<21)-1];
     bit [3:0]  a2_mask [0:(1<<21)-1];
-    // The ESP32's page as the firmware holds it (fpga_screen.c s_shadow)
+    // The ESP32's pages as the firmware holds them: main y*40+x, aux likewise
     bit [7:0]  page [0:959];
+    bit [7:0]  apage [0:959];
+    // The text RAM as it must be: Apple layout {A[9:0], aux}
+    bit [7:0]  vram_exp [0:2047];
     bit [7:0]  rom  [0:4095];
     initial $readmemh("video.hex", rom);
 
@@ -300,8 +290,10 @@ module tb_osd_text_bank;
         row_addr = 16'h0400 + 16'((row & 7) * 128) + 16'((row >> 3) * 40);
     endfunction
 
-    function automatic [31:0] page_word(input int row, input int col);   // col even
-        page_word = {8'hA0, page[row * 40 + col + 1], 8'hA0, page[row * 40 + col]};
+    // The renderer word at Apple address pair (row, col even)
+    function automatic [31:0] page_word(input int row, input int col);
+        int i = row * 40 + col;
+        page_word = {apage[i + 1], page[i + 1], apage[i], page[i]};
     endfunction
 
     task automatic a2_model(input [15:0] a, input [7:0] d, input bit e1);
@@ -320,15 +312,13 @@ module tb_osd_text_bank;
         a2_mask[w][lane]       = 1'b1;
     endtask
 
-    // A screen code that does not flash (the pixel compare is static)
     function automatic [7:0] no_flash(input [7:0] c);
         no_flash = (c[7:6] == 2'b01) ? {1'b1, c[6:0]} : c;
     endfunction
 
-    // Memory compare: every byte the Apple wrote, the whole of text bank 1
-    // against the ESP32's page, and nothing else written in the bank-1 half
+    // Shadow: every byte the Apple wrote, nothing ever written in bank 1
     task automatic check_mem(input string what);
-        int bad_a2 = 0, bad_b1 = 0, bad_stray = 0;
+        int bad_a2 = 0, bad_b1 = 0;
         for (int w = int'(SHADOW_WORD_BASE); w < int'(UNIFIED_BASE) + 21'h4000; w++)
             for (int l = 0; l < 4; l++)
                 if (a2_mask[w][l] && u_hr.mem[w][l*8 +: 8] !== a2_exp[w][l*8 +: 8]) begin
@@ -337,29 +327,28 @@ module tb_osd_text_bank;
                         $display("  a2 word %05x lane %0d: mem %02x want %02x", w, l,
                                  u_hr.mem[w][l*8 +: 8], a2_exp[w][l*8 +: 8]);
                 end
-        for (int r = 0; r < 24; r++)
-            for (int c = 0; c < 40; c += 2) begin
-                int w = int'(BANK1_BASE) + int'(row_addr(r) >> 1) + c / 2;
-                if (u_hr.mem[w] !== page_word(r, c)) begin
-                    bad_b1++;
-                    if (bad_b1 <= 3)
-                        $display("  bank 1 row %0d col %0d (word %05x): mem %08x want %08x",
-                                 r, c, w, u_hr.mem[w], page_word(r, c));
-                end
-            end
-        for (int w = int'(BANK1_BASE); w < int'(UNIFIED_BASE); w++)
-            if (u_hr.written[w] && !(w >= int'(BANK1_BASE) + 'h200 && w < int'(BANK1_BASE) + 'h400))
-                bad_stray++;
-        check(bad_a2 == 0,    $sformatf("%s: %0d Apple shadow bytes wrong", what, bad_a2));
-        check(bad_b1 == 0,    $sformatf("%s: %0d bank-1 text words wrong", what, bad_b1));
-        check(bad_stray == 0, $sformatf("%s: %0d writes in bank 1 outside the text page", what, bad_stray));
+        for (int w = int'(SHADOW_WORD_BASE) + 'h8000; w < int'(UNIFIED_BASE); w++)
+            if (u_hr.written[w]) bad_b1++;
+        check(bad_a2 == 0, $sformatf("%s: %0d Apple shadow bytes wrong", what, bad_a2));
+        check(bad_b1 == 0, $sformatf("%s: %0d shadow words written in bank 1", what, bad_b1));
         check(shadow_drop == 8'd0, $sformatf("%s: shadow FIFO drops = %0d", what, shadow_drop));
     endtask
 
+    // The text RAM against its model, every byte
+    task automatic check_vram(input string what);
+        int bad = 0;
+        for (int i = 0; i < 2048; i++)
+            if (u_vram.mem[i] !== vram_exp[i]) begin
+                bad++;
+                if (bad <= 3) $display("  vram %03x: %02x want %02x", i, u_vram.mem[i], vram_exp[i]);
+            end
+        check(bad == 0, $sformatf("%s: %0d text RAM bytes wrong", what, bad));
+    endtask
+
     // ---------------------------------------------------------------------
-    // Arbiter monitor: who writes where, queue waits, FIFO level
+    // Arbiter monitor
     // ---------------------------------------------------------------------
-    integer n_osd_wr = 0, n_a2_wr = 0, n_dbg_rd = 0, n_vid_rd = 0;
+    integer n_a2_wr = 0, n_dbg_rd = 0, n_vid_rd = 0, n_p6_wr = 0;
     integer fire_t [0:NP-1][0:3];
     integer fire_wp [0:NP-1], fire_rp [0:NP-1];
     integer wait_max [0:NP-1];
@@ -384,18 +373,8 @@ module tb_osd_text_bank;
             automatic int w = cyc - fire_t[p][fire_rp[p] & 3];
             fire_rp[p] = fire_rp[p] + 1;
             if (w > wait_max[p]) wait_max[p] = w;
-            if (p == 6 && hr_we) begin
-                n_osd_wr = n_osd_wr + 1;
-                if (!(hr_addr >= BANK1_BASE + 21'h200 && hr_addr < BANK1_BASE + 21'h400) ||
-                    hr_len != 5'd1 || hr_wbe != 4'hF)
-                    fail($sformatf("copier write addr %05x len %0d be %h", hr_addr, hr_len, hr_wbe));
-            end
-            if (p == 6 && !hr_we) n_dbg_rd = n_dbg_rd + 1;
-            if (p == 2) begin
-                n_a2_wr = n_a2_wr + 1;
-                if (hr_addr >= BANK1_BASE && hr_addr < UNIFIED_BASE)
-                    fail($sformatf("slot write landed in bank 1 (%05x)", hr_addr));
-            end
+            if (p == 6) begin if (hr_we) n_p6_wr = n_p6_wr + 1; else n_dbg_rd = n_dbg_rd + 1; end
+            if (p == 2) n_a2_wr = n_a2_wr + 1;
             if (p == 1) n_vid_rd = n_vid_rd + 1;
         end
     end
@@ -404,15 +383,15 @@ module tb_osd_text_bank;
     // Renderer monitors: fetched words and pixels
     // ---------------------------------------------------------------------
     // chk: 0 = none, 1 = bank 0 (the Apple's text), 2 = bank 1 (the page),
-    //      3 = dummies (completion only)
+    //      3 = completion only (SHR dummies)
     integer chk = 0;
     integer n_fetch = 0, n_fetch_b0 = 0, n_fetch_b1 = 0, n_lines = 0, n_px_bad = 0, n_word_bad = 0;
+    integer lat_max_b1 = 0, lat_t = 0;
     logic [15:0] f_addr;
     logic        f_bank, f_open = 1'b0;
-    integer      f_idx = 0, f_cur = 0;    // fetch number within the line
+    integer      f_idx = 0, f_cur = 0;
 
-    // The renderer fetches 21 words per line: the 20 character pairs and one
-    // more past the end of the row (prefetch for a chunk it never shows).
+    // 21 fetches per line: the 20 pairs and one past the end of the row
     always @(posedge clk) begin
         if (hsync) f_idx <= 0;
         if (vrd) begin
@@ -420,13 +399,17 @@ module tb_osd_text_bank;
             f_addr <= vaddr; f_bank <= vbank; f_open <= 1'b1;
             f_cur  <= hsync ? 0 : f_idx;
             f_idx  <= hsync ? 1 : f_idx + 1;
+            lat_t  <= cyc;
         end
         if (vready) begin
             automatic int row = int'(scanline) >> 3;
             automatic int col = 2 * f_cur;
             f_open  <= 1'b0;
             n_fetch <= n_fetch + 1;
-            if (f_bank) n_fetch_b1 <= n_fetch_b1 + 1; else n_fetch_b0 <= n_fetch_b0 + 1;
+            if (f_bank) begin
+                n_fetch_b1 <= n_fetch_b1 + 1;
+                if (cyc - lat_t > lat_max_b1) lat_max_b1 <= cyc - lat_t;
+            end else n_fetch_b0 <= n_fetch_b0 + 1;
             if ((chk == 1 || chk == 2) && f_cur < 20) begin
                 if (f_bank != (chk == 2))
                     fail($sformatf("fetch %04x carries bank %0d", f_addr, f_bank));
@@ -450,13 +433,21 @@ module tb_osd_text_bank;
         end
     end
 
-    // Pixels: a text pixel is "on" when it has the text colour (15 = white
-    // in both palettes); 560 per line, glyph bit 0 leftmost, each doubled
-    bit         px [0:559];
-    integer     npx = 0;
-    logic [8:0] px_line = 9'd0;
-    logic       tick_d = 1'b0;
+    // Pixels: each must be exactly the foreground or background colour of
+    // the mode (GS palette, sw_gs = 1); 560 per line
+    localparam logic [11:0] GS_PAL [0:15] = '{
+        12'h000, 12'hd03, 12'h009, 12'hd2d, 12'h072, 12'h555, 12'h22f, 12'h6af,
+        12'h850, 12'hf60, 12'haaa, 12'hf98, 12'h1d0, 12'hff0, 12'h4f9, 12'hfff };
+    logic [23:0] px [0:559];
+    integer      npx = 0;
+    logic [8:0]  px_line = 9'd0;
+    logic        tick_d = 1'b0;
+    logic [3:0]  exp_fg, exp_bg;
+    logic        exp_80;
 
+    function automatic [23:0] rgb_of(input [3:0] c);
+        rgb_of = {GS_PAL[c][11:8], 4'h0, GS_PAL[c][7:4], 4'h0, GS_PAL[c][3:0], 4'h0};
+    endfunction
     function automatic bit glyph_px(input [7:0] c, input int line, input int sub);
         logic [7:0] g = ~rom[{1'b0, c[7], c[6] & c[7], c[5:0], 3'(line)}];
         glyph_px = g[sub];
@@ -465,11 +456,22 @@ module tb_osd_text_bank;
     task automatic check_line(input int y);
         int bad = 0;
         for (int x = 0; x < 560; x++) begin
-            automatic int row = y >> 3, col = x / 14;
-            automatic logic [15:0] a = row_addr(row) + 16'(col);
-            automatic logic [7:0] c = (chk == 2) ? page[row * 40 + col]
-                                                 : a2_exp[SHADOW_WORD_BASE + 21'(a[15:1])][{a[0], 4'b0000} +: 8];
-            if (px[x] != glyph_px(c, y & 7, (x % 14) >> 1)) bad++;
+            automatic int row = y >> 3;
+            automatic logic [7:0] c;
+            automatic int sub;
+            if (exp_80) begin                               // 80 columns, 7 px each
+                automatic int sc = x / 7;                   // screen column 0..79
+                automatic int i = row * 40 + (sc >> 1);
+                c   = sc[0] ? page[i] : apage[i];           // aux first
+                sub = x % 7;
+            end else begin
+                automatic int col = x / 14;
+                automatic logic [15:0] a = row_addr(row) + 16'(col);
+                c   = (chk == 2) ? page[row * 40 + col]
+                                 : a2_exp[SHADOW_WORD_BASE + 21'(a[15:1])][{a[0], 4'b0000} +: 8];
+                sub = (x % 14) >> 1;
+            end
+            if (px[x] !== rgb_of(glyph_px(c, y & 7, sub) ? exp_fg : exp_bg)) bad++;
         end
         n_lines  = n_lines + 1;
         n_px_bad = n_px_bad + bad;
@@ -487,7 +489,7 @@ module tb_osd_text_bank;
             npx     <= 0;
             px_line <= scanline;
         end else if (tick_d && ps.active) begin
-            if (npx < 560) px[npx] = (ps.r == 8'hF0 && ps.g == 8'hF0 && ps.b == 8'hF0);
+            if (npx < 560) px[npx] = {ps.r, ps.g, ps.b};
             npx <= npx + 1;
         end
     end
@@ -506,7 +508,6 @@ module tb_osd_text_bank;
         bus_rw_n <= 1'b1;
     endtask
 
-    // $C029 (NEWVIDEO) through the data strobe, as apple_memory decodes it
     task automatic newvideo(input [7:0] d);
         bus_addr <= 16'hC029; bus_data <= d; bus_rw_n <= 1'b0; bus_m2b0 <= 1'b0;
         repeat (BUS_CLKS / 2) @(posedge clk);
@@ -517,27 +518,28 @@ module tb_osd_text_bank;
         bus_rw_n <= 1'b1;
     endtask
 
-    // One XFER write into SPACE 1: n bytes from start, one per SCLK
+    // One XFER write into SPACE 1, one byte per SCLK. addr[10] = aux half.
     task automatic esp_xfer(input int start, input int n);
-        for (int i = 0; i < n; i++) begin
+        for (int k = 0; k < n; k++) begin
+            automatic int a = start + k;
+            automatic int i = a & 1023;
+            automatic bit aux = a[10];
+            automatic logic [7:0] d = (i < 960) ? (aux ? apage[i] : page[i]) : 8'h55;
             repeat (ESP_CLKS - 1) @(posedge clk);
-            osd_wa <= 11'(start + i); osd_wd <= page[start + i]; osd_we <= 1'b1;
+            osd_wa <= 11'(a); osd_wd <= d; osd_we <= 1'b1;
             @(posedge clk);
             osd_we <= 1'b0;
+            if (i < 960) begin
+                automatic logic [15:0] ad = row_addr(i / 40) + 16'(i % 40);
+                vram_exp[{ad[9:0], aux}] = d;
+            end
         end
+        repeat (6) @(posedge clk);          // the RAM's write pipeline
     endtask
 
     integer seed = 20261130;
     task automatic page_random();
         for (int i = 0; i < 960; i++) page[i] = no_flash(8'($urandom(seed)));
-    endtask
-
-    task automatic wait_copier();
-        int guard = 0;
-        @(posedge clk);
-        while ((osd_busy || hr_pending[6]) && guard < 2_000_000) begin @(posedge clk); guard++; end
-        if (guard >= 2_000_000) begin fail("copier never finished"); $finish; end
-        repeat (40) @(posedge clk);
     endtask
 
     task automatic wait_shadow_idle();
@@ -546,32 +548,32 @@ module tb_osd_text_bank;
         repeat (40) @(posedge clk);
     endtask
 
-    // Run one whole frame with the renderer checks in the given mode
-    task automatic frame_check(input int mode, input string what);
-        int f0, l0, r0;
+    // One whole frame with the renderer checks; fg/bg/80 are the expected mode
+    task automatic frame_check(input int mode, input [3:0] fg, input [3:0] bg, input bit c80, input string what);
+        int f0, r0;
         @(posedge clk); while (!vsync) @(posedge clk);      // mode registers latch
-        @(posedge clk); while (!vsync) @(posedge clk);      // first whole frame in the mode
+        @(posedge clk); while (!vsync) @(posedge clk);
         n_word_bad = 0; n_px_bad = 0; n_lines = 0;
+        exp_fg = fg; exp_bg = bg; exp_80 = c80;
         f0 = n_fetch; r0 = n_vid_rd;
         chk = mode;
         @(posedge clk); while (!vsync) @(posedge clk);
         @(posedge clk);
         chk = 0;
         check(n_fetch - f0 == 192 * 21, $sformatf("%s: %0d fetches in the frame (want 4032)", what, n_fetch - f0));
-        if (mode == 3)
-            check(n_vid_rd == r0, $sformatf("%s: %0d shadow reads issued for dummy fetches", what, n_vid_rd - r0));
-        else begin
+        if (mode == 2 || mode == 3)
+            check(n_vid_rd == r0, $sformatf("%s: %0d shadow reads issued (want 0)", what, n_vid_rd - r0));
+        else
             check(n_vid_rd - r0 == 192 * 21, $sformatf("%s: %0d shadow reads (want 4032)", what, n_vid_rd - r0));
+        if (mode != 3) begin
             check(n_word_bad == 0, $sformatf("%s: %0d fetched words wrong", what, n_word_bad));
             check(n_lines == 192, $sformatf("%s: %0d lines compared", what, n_lines));
             check(n_px_bad == 0, $sformatf("%s: %0d pixels wrong in %0d lines", what, n_px_bad, n_lines));
         end
-        $display("  %-40s fetches %0d, lines %0d, bad words %0d, bad pixels %0d",
-                 what, n_fetch - f0, n_lines, n_word_bad, n_px_bad);
+        $display("  %-38s fetches %0d, shadow reads %0d, lines %0d, bad words %0d, bad pixels %0d",
+                 what, n_fetch - f0, n_vid_rd - r0, n_lines, n_word_bad, n_px_bad);
     endtask
 
-    // A slot write storm: n writes, one per period clk, across the text
-    // pages (main and E1 lanes) and the hires pages (main and aux)
     task automatic storm(input int n, input int period);
         for (int i = 0; i < n; i++) begin
             automatic int sel = $urandom(seed) % 4;
@@ -581,101 +583,94 @@ module tb_osd_text_bank;
         end
     endtask
 
-    task automatic report_stats(input string what);
-        $display("  %-40s FIFO max %0d/16, drops %0d, wait max: shadow wr %0d, shadow rd %0d, copier %0d clk",
-                 what, fifo_max, shadow_drop, wait_max[2], wait_max[1], wait_max[6]);
-    endtask
-
-    integer t0, n0, fifo_ctl;
+    integer t0, n0, fifo_ctl, rd0;
     initial begin
-        for (int i = 0; i < 960; i++) page[i] = 8'h00;      // the text RAM's power-up content
+        for (int i = 0; i < 960; i++) begin page[i] = 8'h00; apage[i] = 8'h00; end
+        for (int i = 0; i < 2048; i++) vram_exp[i] = 8'h00;
+        for (int i = 0; i < 2048; i++) u_vram.mem[i] = 8'h00;
         repeat (10) @(posedge clk);
         rst_n = 1'b1; sys_rst_n = 1'b1;
         wait (hr_init_done);
         repeat (20) @(posedge clk);
 
-        // ---- 1: the Apple's text screen; first pass after reset
-        $display("case 1: Apple text screen, first copier pass");
+        // ---- 1
+        $display("case 1: Apple text screen (bank 0)");
         for (int a = 16'h0400; a < 16'h0800; a++)
             bus_write(16'(a), no_flash(8'(a * 7 + 3)), 1'b0, BUS_CLKS);
         wait_shadow_idle();
-        wait_copier();
-        check(n_osd_wr == 480, $sformatf("first pass wrote %0d words (want 480)", n_osd_wr));
         check_mem("case 1");
 
-        // ---- 2: a full page from the ESP32 at link rate
-        $display("case 2: 960-byte page write (one byte per %0d clk)", ESP_CLKS);
+        // ---- 2
+        $display("case 2: 960-byte page at link rate, then writes past row 23");
         page_random();
-        t0 = cyc; n0 = n_osd_wr;
+        t0 = cyc;
         esp_xfer(0, 960);
-        $display("  XFER done after %0d clk, copier words so far %0d", cyc - t0, n_osd_wr - n0);
-        wait_copier();
-        $display("  page in bank 1 after %0d clk (%0d words written, %0d passes)", cyc - t0, n_osd_wr - n0, (n_osd_wr - n0) / 480);
-        check((n_osd_wr - n0) % 480 == 0, "copier stopped in the middle of a pass");
-        check_mem("case 2");
+        $display("  page in the text RAM %0d clk after the XFER started", cyc - t0);
+        check_vram("case 2");
+        esp_xfer(960, 64);
+        esp_xfer(1024 + 960, 64);
+        check_vram("case 2, past row 23 dropped");
 
-        // ---- 3 / 4: what the renderer fetches and shows
+        // ---- 3 / 4 / 5
         $display("case 3: takeover off");
-        frame_check(1, "bank 0, Apple text");
+        frame_check(1, 4'd15, 4'd0, 1'b0, "bank 0, Apple text, Apple colours");
         $display("case 4: takeover on");
         osd_en = 1'b1;
-        frame_check(2, "bank 1, ESP32 text");
-        check_mem("case 4");
+        frame_check(2, 4'd15, 4'd2, 1'b0, "bank 1, ESP32 text, 15 on 2");
+        $display("case 5: other forced colours");
+        osd_fg = 4'd13; osd_bg = 4'd0;
+        frame_check(2, 4'd13, 4'd0, 1'b0, "bank 1, 13 on 0");
+        osd_fg = 4'd15; osd_bg = 4'd2;
 
-        // ---- 5: putchar and flush_line sized writes, checked on screen
-        $display("case 5: single characters and partial rows");
+        // ---- 6
+        $display("case 6: 80 columns");
+        for (int i = 0; i < 960; i++) apage[i] = no_flash(8'($urandom(seed)));
+        esp_xfer(1024, 960);
+        check_vram("case 6");
+        osd_col80 = 1'b1;
+        frame_check(2, 4'd15, 4'd2, 1'b1, "bank 1, 80 columns");
+        osd_col80 = 1'b0;
+        frame_check(2, 4'd15, 4'd2, 1'b0, "bank 1, back to 40 columns");
+
+        // ---- 7
+        $display("case 7: single characters and partial rows");
         for (int k = 0; k < 40; k++) begin
             automatic int i = $urandom(seed) % 960;
             page[i] = no_flash(8'($urandom(seed)));
             esp_xfer(i, 1);
-            if (k % 8 == 0) wait_copier();
         end
         for (int k = 0; k < 6; k++) begin
             automatic int r = $urandom(seed) % 24, c = $urandom(seed) % 30, n = 1 + $urandom(seed) % 10;
             for (int i = 0; i < n; i++) page[r * 40 + c + i] = no_flash(8'($urandom(seed)));
             esp_xfer(r * 40 + c, n);
         end
-        wait_copier();
-        check_mem("case 5");
-        // a write behind the copier's position: the pass in flight has
-        // already copied row 0 when it changes
-        page[900] = no_flash(8'($urandom(seed)));
-        esp_xfer(900, 1);
-        while (u_osd.row_r < 5'd12) @(posedge clk);
-        check(osd_busy, "no pass in flight");
-        page[3] = ~page[3] | 8'h80;
-        esp_xfer(3, 1);
-        wait_copier();
-        check_mem("case 5, write behind the pass");
-        frame_check(2, "bank 1 after small writes");
+        check_vram("case 7");
+        frame_check(2, 4'd15, 4'd2, 1'b0, "bank 1 after small writes");
 
-        // ---- 6: SHR
-        $display("case 6: SHR on");
+        // ---- 8
+        $display("case 8: SHR on");
         newvideo(8'h80);
         check(a2mem.SHRG_MODE == 1'b1, "SHRG did not set");
-        frame_check(2, "bank 1 over an SHR screen");
+        frame_check(2, 4'd15, 4'd2, 1'b0, "bank 1 over an SHR screen");
         osd_en = 1'b0;
-        frame_check(3, "bank 0 during SHR (dummies)");
+        frame_check(3, 4'd15, 4'd0, 1'b0, "bank 0 during SHR (dummies)");
         newvideo(8'h00);
-        frame_check(1, "bank 0, Apple text again");
+        frame_check(1, 4'd15, 4'd0, 1'b0, "bank 0, Apple text again");
         osd_en = 1'b1;
 
-        // ---- 7: write storm, copier idle
-        $display("case 7: slot write storm at 1 MHz, copier idle");
-        wait_copier();                  // the pass the takeover started
+        // ---- 9
+        $display("case 9: slot write storm at 1 MHz, ESP32 repainting, menu up");
         load_on = 1'b1;
         repeat (4 * LINE_CLKS) @(posedge clk);
         stats_clear();
         storm(30000, BUS_CLKS);
         wait_shadow_idle();
-        report_stats("storm, copier idle");
         fifo_ctl = fifo_max;
-        check_mem("case 7");
-
-        // ---- 8: the same while the ESP32 repaints without pause
-        $display("case 8: slot write storm at 1 MHz, ESP32 repainting continuously");
+        $display("  %-38s FIFO max %0d/16, drops %0d, shadow write wait max %0d clk",
+                 "storm, ESP32 idle", fifo_max, shadow_drop, wait_max[2]);
+        check_mem("case 9 control");
         stats_clear();
-        n0 = n_osd_wr;
+        n0 = n_p6_wr; rd0 = n_vid_rd;
         fork
             storm(30000, BUS_CLKS);
             begin
@@ -683,66 +678,37 @@ module tb_osd_text_bank;
             end
         join
         wait_shadow_idle();
-        wait_copier();
-        report_stats("storm + 100 page repaints");
-        $display("  copier wrote %0d words (%0d passes) during the storm", n_osd_wr - n0, (n_osd_wr - n0) / 480);
-        check(n_osd_wr - n0 >= 480, "the copier never ran during the storm");
-        check(fifo_max <= fifo_ctl + 1, $sformatf("FIFO level %0d with the copier against %0d without", fifo_max, fifo_ctl));
-        check_mem("case 8");
-        frame_check(2, "bank 1 after the storm");
-
-        // ---- 9: margin. A write every 48 clk (1.125 MHz, no Apple II bus
-        // does that) under the same load, without and with the ESP32
-        $display("case 9: slot write storm at 1.125 MHz, copier idle / ESP32 repainting");
-        stats_clear();
-        storm(30000, FAST_CLKS);
-        wait_shadow_idle();
-        report_stats("1.125 MHz storm, copier idle");
-        fifo_ctl = fifo_max;
-        check_mem("case 9 control");
-        stats_clear();
-        fork
-            storm(30000, FAST_CLKS);
-            begin
-                for (int k = 0; k < 70; k++) begin page_random(); esp_xfer(0, 960); end
-            end
-        join
-        wait_shadow_idle();
-        wait_copier();
-        report_stats("1.125 MHz storm + 70 page repaints");
-        check(fifo_max <= fifo_ctl + 1, $sformatf("FIFO level %0d with the copier against %0d without", fifo_max, fifo_ctl));
+        $display("  %-38s FIFO max %0d/16, drops %0d, shadow write wait max %0d clk",
+                 "storm + 100 page repaints", fifo_max, shadow_drop, wait_max[2]);
+        check(n_p6_wr == n0, "a write was issued on port 6");
+        check(n_vid_rd == rd0, $sformatf("%0d shadow reads while the menu was up", n_vid_rd - rd0));
+        check(fifo_max <= fifo_ctl + 1, $sformatf("FIFO level %0d with the ESP32 writing against %0d without", fifo_max, fifo_ctl));
         check_mem("case 9");
+        check_vram("case 9");
+        frame_check(2, 4'd15, 4'd2, 1'b0, "bank 1 after the storm");
 
-        // ---- 10: the debug reader on the shared port, during a copy
-        $display("case 10: debug reads during a copy");
-        page_random();
-        fork
-            esp_xfer(0, 960);
-            begin
-                for (int k = 0; k < 200; k++) begin
-                    automatic logic [20:0] a = (k[0]) ? SHADOW_WORD_BASE + 21'h200 + 21'($urandom(seed) % 512)
-                                                      : UNIFIED_BASE + 21'($urandom(seed) % 4096);
-                    automatic int guard = 0;
-                    dbg_addr <= a; dbg_go <= 1'b1;
-                    @(posedge clk);
-                    dbg_go <= 1'b0;
-                    @(posedge clk);
-                    while (dbg_busy && guard < 100_000) begin @(posedge clk); guard++; end
-                    check(!dbg_busy, "debug read never completed");
-                    // these regions are static here: the Apple is quiet
-                    check(dbg_data === u_hr.mem[a], $sformatf("debug read %05x: %08x want %08x", a, dbg_data, u_hr.mem[a]));
-                    repeat (20 + $urandom(seed) % 60) @(posedge clk);
-                end
-            end
-        join
-        wait_copier();
-        check(n_dbg_rd == 200, $sformatf("%0d debug reads reached the memory (want 200)", n_dbg_rd));
-        check_mem("case 10");
+        // ---- 10
+        $display("case 10: debug reads while the menu is up");
+        for (int k = 0; k < 100; k++) begin
+            automatic logic [20:0] a = (k[0]) ? SHADOW_WORD_BASE + 21'h200 + 21'($urandom(seed) % 512)
+                                              : UNIFIED_BASE + 21'($urandom(seed) % 4096);
+            automatic int guard = 0;
+            dbg_addr <= a; dbg_go <= 1'b1;
+            @(posedge clk);
+            dbg_go <= 1'b0;
+            @(posedge clk);
+            while (dbg_busy && guard < 100_000) begin @(posedge clk); guard++; end
+            check(!dbg_busy, "debug read never completed");
+            check(dbg_data === u_hr.mem[a], $sformatf("debug read %05x: %08x want %08x", a, dbg_data, u_hr.mem[a]));
+            repeat (20 + $urandom(seed) % 60) @(posedge clk);
+        end
+        check(n_dbg_rd == 100, $sformatf("%0d debug reads reached the memory (want 100)", n_dbg_rd));
         load_on = 1'b0;
-        frame_check(2, "bank 1 at the end");
+        frame_check(2, 4'd15, 4'd2, 1'b0, "bank 1 at the end");
+        check_mem("case 10");
 
-        $display("totals: copier words %0d, slot writes %0d, shadow reads %0d, renderer fetches %0d (bank 0 %0d, bank 1 %0d)",
-                 n_osd_wr, n_a2_wr, n_vid_rd, n_fetch, n_fetch_b0, n_fetch_b1);
+        $display("totals: slot writes %0d, shadow reads %0d, renderer fetches %0d (bank 0 %0d, bank 1 %0d), bank-1 fetch latency max %0d clk",
+                 n_a2_wr, n_vid_rd, n_fetch, n_fetch_b0, n_fetch_b1, lat_max_b1);
         if (errors == 0) $display("OSD_TEXT_BANK PASS (%0d checks)", checks);
         else             $display("OSD_TEXT_BANK FAIL (%0d errors in %0d checks)", errors, checks);
         $finish;
