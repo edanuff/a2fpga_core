@@ -475,6 +475,19 @@ samples loses the cycle is what this build measures:
   map or a tap at the edge of the passing run rejects a roll before any
   screen is looked at. (The bench bitstreams of section 1 read the same
   values at their regs `20`/`21`; the full cores had them unconnected.)
+- **Builds of record**: roll 3 of the first farm (seed 20261129154042, sha
+  `1a3b73a5…`, 0/0, clk_sym +0.011 / clk_gs +0.047) = the single-pixel
+  garbage on board #2 (section 6.2 row, `clk_mem_w` on two quadrants). Final
+  source (with the calibration readout), farm of three (17:08): all 0/0,
+  all with `clk_mem_w` and `clk_mem_90_w` on PBR1 alone, clk_mem ≥ +0.97 ns;
+  none reaches +0.5 ns on every clock — the thin clocks are the DP and
+  accelerator cones every rb roll has had (roll 1: clk_gs +0.031, clk_sym
+  +0.085, clk_pix +0.145, clk100 +0.152, clk_logic +1.18; roll 2: clk_gs
+  +0.006, clk_sym +0.055, clk_pix +0.041; roll 3: clk_logic +0.033, clk_sym
+  +0.035, clk_gs +0.041). **Roll 1 (seed 20261129170753, sha `c2ee9050…`,
+  PnR CPU 30 m) is the committed candidate**, to be judged by its own eye
+  readout on first boot; the +0.5 ns bar on clk_gs/clk_sym/clk_pix/clk100 is
+  structural work on those cones, not a re-roll.
 - **Scripts**: `tools/bench/console.py` (line-mode driver, importable),
   `tools/bench/slotcap_bench.py` (`fill` = the 2026-11-29 posted-write loop
   with 0xAAAA, `mix` = the loop with an E1 read and an I/O read per pair of
