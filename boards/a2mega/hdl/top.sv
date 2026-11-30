@@ -2349,7 +2349,14 @@ module top #(
     // cal_tap, cal_map[31:0]) so every core's eye width and chosen tap are readable on first boot
     // (a narrow map or a tap at its edge rejects a roll before any screen is looked at, 2026-11-29)
 `ifdef A2MEGA_PSRAM_SPINE
-    wire [47:0] dbg_slotcap_cal_w = {hr_cal_map_w, hr_cal_tap_w, hr_init_done_w, hr_cal_ok_w, 1'b0, hr_rd_arrival_w};
+    // quasi-static, from the HyperRAM controller's clocks: two flops into clk_logic (the first farm on
+    // this source timed arr_cyc -> the window mux at the clk_mem period: -4.8 ns)
+    reg [47:0] dbg_slotcap_cal_s0, dbg_slotcap_cal_s1;
+    always @(posedge clk_logic_w) begin
+        dbg_slotcap_cal_s0 <= {hr_cal_map_w, hr_cal_tap_w, hr_init_done_w, hr_cal_ok_w, 1'b0, hr_rd_arrival_w};
+        dbg_slotcap_cal_s1 <= dbg_slotcap_cal_s0;
+    end
+    wire [47:0] dbg_slotcap_cal_w = dbg_slotcap_cal_s1;
 `else
     wire [47:0] dbg_slotcap_cal_w = 48'h0;     // DDR3 cores: no HyperRAM calibration to show
 `endif

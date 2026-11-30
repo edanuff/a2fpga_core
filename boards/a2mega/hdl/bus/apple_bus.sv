@@ -339,12 +339,21 @@ module apple_bus #(
     reg [31:0]  rw_late_last_r = 32'd0, addr_moved_last_r = 32'd0;
     wire tl_nosel_b1_w = a2_data_in_valid_w && a2_gs && wr_2000_9fff_w && m2sel_n_r && m2b0_r;
     wire in_range_w    = (addr_r[15:10] inside {6'b000001, 6'b000010}) || (addr_r[15:13] inside {3'b001, 3'b010, 3'b011, 3'b100});
+    // the frozen copy is taken a clk after the trigger from per-row copies of the enable (one enable to 640
+    // flops failed clk_logic on a roll): the history then holds the fault clk at bit 1, not bit 0
+    (* syn_preserve = 1 *) reg [4:0] tl_copy_q = 5'd0;
     always @(posedge a2bus_if.clk_logic) begin
+        tl_copy_q  <= {5{tl_trig_i && !tlf_valid_r}};
         tl_m2sel_r <= {tl_m2sel_r[126:0], a2_m2sel_n};
         tl_m2b0_r  <= {tl_m2b0_r[126:0],  a2_mb20};
         tl_phi0_r  <= {tl_phi0_r[126:0],  a2bus_if.phi0};
         tl_rw_r    <= {tl_rw_r[126:0],    a2_rw_n_i};
         tl_latch_r <= {tl_latch_r[126:0], m2b0_latch_r};
+        if (tl_copy_q[0]) tlf_m2sel_r <= tl_m2sel_r;
+        if (tl_copy_q[1]) tlf_m2b0_r  <= tl_m2b0_r;
+        if (tl_copy_q[2]) tlf_phi0_r  <= tl_phi0_r;
+        if (tl_copy_q[3]) tlf_rw_r    <= tl_rw_r;
+        if (tl_copy_q[4]) tlf_latch_r <= tl_latch_r;
     end
     always @(posedge a2bus_if.clk_logic or negedge device_reset_n_i) begin
         if (!device_reset_n_i) begin
@@ -356,10 +365,7 @@ module apple_bus #(
         end else begin
             if (tl_nosel_b1_w && !nosel_b1_first_r[31])
                 nosel_b1_first_r <= {1'b1, m2b0_r, a2_m2sel_n, a2_mb20, 4'b0, a2_d_i, addr_r};
-            if (tl_trig_i && !tlf_valid_r) begin
-                tlf_valid_r <= 1'b1;
-                tlf_m2sel_r <= tl_m2sel_r; tlf_m2b0_r <= tl_m2b0_r; tlf_phi0_r <= tl_phi0_r; tlf_rw_r <= tl_rw_r; tlf_latch_r <= tl_latch_r;
-            end
+            if (tl_trig_i && !tlf_valid_r) tlf_valid_r <= 1'b1;
             if (a2_data_in_valid_w && a2_gs && in_range_w && !m2sel_n_r) begin
                 if (rw_n_r && !a2_rw_n_i) begin
                     rw_late_cnt_r  <= rw_late_cnt_r + 24'd1;

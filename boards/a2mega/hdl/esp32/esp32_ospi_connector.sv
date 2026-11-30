@@ -454,9 +454,16 @@ module esp32_ospi_connector #(
     // read-data path (clk_logic -0.24 ns on the first build). The bytes are quasi-static
     // and the index is written in an earlier OSPI transaction than the read, so one clock
     // of latency is invisible to the firmware.
-    reg [7:0] slotcap_byte_r;
-    always @(posedge clk)
-        slotcap_byte_r <= (slotcap_idx_r < 8'd239) ? dbg_slotcap_i[8*slotcap_idx_r +: 8] : 8'h00;
+    // two stages: the 8-byte group (30:1 of 64 bits), then the byte (8:1); the index is stable long before the read
+    reg [63:0] slotcap_grp_r;
+    reg [2:0]  slotcap_lo_r;
+    reg [7:0]  slotcap_byte_r;
+    wire [1919:0] dbg_slotcap_pad_w = {8'h00, dbg_slotcap_i};      // 240 bytes = 30 groups
+    always @(posedge clk) begin
+        slotcap_grp_r  <= (slotcap_idx_r[7:3] < 5'd30) ? dbg_slotcap_pad_w[64*slotcap_idx_r[7:3] +: 64] : 64'h0;
+        slotcap_lo_r   <= slotcap_idx_r[2:0];
+        slotcap_byte_r <= slotcap_grp_r[8*slotcap_lo_r +: 8];
+    end
     wire [7:0] slotcap_byte_w = slotcap_byte_r;
     wire rst_reg_wr_w = reg_wr_req && reg_idx == REG_A2_RST_RELEASE;
     // hardware arm: at the machine's own reset end (por_done), or - ARM_EARLY - already

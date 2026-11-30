@@ -77,13 +77,18 @@ module slot_capture_check #(
     function automatic [4:0] gray2bin(input [4:0] g); gray2bin = g ^ (g >> 1) ^ (g >> 2) ^ (g >> 3) ^ (g >> 4); endfunction
     wire [4:0] rptr_b_gs_w = gray2bin(rptr_g_s1);
     wire       full_w      = (wptr_b[3:0] == rptr_b_gs_w[3:0]) && (wptr_b[4] != rptr_b_gs_w[4]);
+    // the push decision is registered (the address decode + the full compare fed 16 x 29 write enables in one clk)
+    reg          push_q = 1'b0;
+    reg [W-1:0]  push_d_q = '0;
     always @(posedge clk_gs or negedge rst_gs_n) begin
         if (!rst_gs_n) begin
-            wptr_b <= 5'd0; wptr_g <= 5'd0; rptr_g_s0 <= 5'd0; rptr_g_s1 <= 5'd0;
+            wptr_b <= 5'd0; wptr_g <= 5'd0; rptr_g_s0 <= 5'd0; rptr_g_s1 <= 5'd0; push_q <= 1'b0; push_d_q <= '0;
         end else begin
             rptr_g_s0 <= rptr_g; rptr_g_s1 <= rptr_g_s0;
-            if (push_w && !full_w) begin
-                mem[wptr_b[3:0]] <= push_d_w;
+            push_q   <= push_w && !full_w;
+            push_d_q <= push_d_w;
+            if (push_q) begin
+                mem[wptr_b[3:0]] <= push_d_q;
                 wptr_b <= wptr_b + 5'd1;
                 wptr_g <= bin2gray(wptr_b + 5'd1);
             end
@@ -112,6 +117,10 @@ module slot_capture_check #(
     wire head_same_w = !empty_w && (head_a_w == pend_a_r) && (head_e1_w == pend_e1_r);
     wire head_bank_w = !empty_w && (head_a_w == pend_a_r) && (head_e1_w != pend_e1_r);
     // one fault record: {cap flags, cap data, stamp, lost flags, lost data, lost addr}
+    reg         rec_we_q = 1'b0;          // the record write, a clk after the decision
+    reg [2:0]   rec_idx_q = 3'd0;
+    reg [63:0]  rec_d_q = '0;
+    reg [3:0]   mp_inc_q = 4'd0;          // one-hot: the MATCH's predecessor class, a clk after
     function automatic [63:0] rec(input [1:0] kind, input has_cap);
         rec = {has_cap, pend_e1_r & has_cap, pend_flags_r & {3{has_cap}}, 3'b0, pend_d_r & {8{has_cap}}, stamp_i,
                1'b1, kind, head_e1_w, pend_e1_r & has_cap, head_prev_w, head_d_w, head_a_w};
@@ -126,8 +135,13 @@ module slot_capture_check #(
             fault_rec_o <= '0; fault_n_o <= 4'd0; first_match_stamp_o <= 16'hFFFF; match_prev_o <= '0;
         end else begin
             wptr_g_s0 <= wptr_g; wptr_g_s1 <= wptr_g_s0;
-            pop_r <= 1'b0; tl_trig_o <= 1'b0;
+            pop_r <= 1'b0; tl_trig_o <= 1'b0; rec_we_q <= 1'b0; mp_inc_q <= 4'd0;
             if (pop_r) begin rptr_b <= rptr_b + 5'd1; rptr_g <= bin2gray(rptr_b + 5'd1); end
+            if (rec_we_q) fault_rec_o[64*rec_idx_q +: 64] <= rec_d_q;
+            if (mp_inc_q[0]) match_prev_o[15:0]  <= match_prev_o[15:0]  + 16'd1;
+            if (mp_inc_q[1]) match_prev_o[31:16] <= match_prev_o[31:16] + 16'd1;
+            if (mp_inc_q[2]) match_prev_o[47:32] <= match_prev_o[47:32] + 16'd1;
+            if (mp_inc_q[3]) match_prev_o[63:48] <= match_prev_o[63:48] + 16'd1;
             if (clr_i) begin
                 match_cnt_o <= '0; miss_cnt_o <= '0; miss_to_cnt_o <= '0; dmism_cnt_o <= '0; extra_cnt_o <= '0;
                 bmism_e1_cnt_o <= '0; bmism_e0_cnt_o <= '0; dmism_rec_o <= '0; extra_rec_o <= '0;
@@ -152,7 +166,7 @@ module slot_capture_check #(
                     if (head_d_w == pend_d_r) begin
                         match_cnt_o <= match_cnt_o + 24'd1;
                         if (first_match_stamp_o == 16'hFFFF) first_match_stamp_o <= stamp_i;
-                        match_prev_o[16*head_prev_w[2:1] +: 16] <= match_prev_o[16*head_prev_w[2:1] +: 16] + 16'd1;
+                        mp_inc_q <= 4'b0001 << head_prev_w[2:1];
                     end else begin
                         dmism_cnt_o <= dmism_cnt_o + 24'd1;
                         dmism_rec_o <= {pend_d_r, head_d_w, pend_a_r};
@@ -162,7 +176,7 @@ module slot_capture_check #(
                     if (head_e1_w) bmism_e1_cnt_o <= bmism_e1_cnt_o + 24'd1; else bmism_e0_cnt_o <= bmism_e0_cnt_o + 24'd1;
                     if (fault_n_o == 4'd0) tl_trig_o <= 1'b1;        // the timeline: the first fault of any kind
                     if (fault_n_o < 4'd8) begin
-                        fault_rec_o[64*fault_n_o +: 64] <= rec(head_e1_w ? 2'd2 : 2'd3, 1'b1);
+                        rec_we_q <= 1'b1; rec_idx_q <= fault_n_o[2:0]; rec_d_q <= rec(head_e1_w ? 2'd2 : 2'd3, 1'b1);
                         fault_n_o <= fault_n_o + 4'd1;
                     end
                     pop_r <= 1'b1; pend_r <= 1'b0;
@@ -176,7 +190,7 @@ module slot_capture_check #(
                     miss_cnt_o <= miss_cnt_o + 24'd1;
                     if (fault_n_o == 4'd0) tl_trig_o <= 1'b1;
                     if (fault_n_o < 4'd8) begin
-                        fault_rec_o[64*fault_n_o +: 64] <= rec(2'd0, 1'b1);
+                        rec_we_q <= 1'b1; rec_idx_q <= fault_n_o[2:0]; rec_d_q <= rec(2'd0, 1'b1);
                         fault_n_o <= fault_n_o + 4'd1;
                     end
                     pop_r <= 1'b1; pops_r <= pops_r + 3'd1;
@@ -187,7 +201,7 @@ module slot_capture_check #(
                     miss_to_cnt_o <= miss_to_cnt_o + 24'd1;
                     if (fault_n_o == 4'd0) tl_trig_o <= 1'b1;
                     if (fault_n_o < 4'd8) begin
-                        fault_rec_o[64*fault_n_o +: 64] <= rec(2'd1, 1'b0);
+                        rec_we_q <= 1'b1; rec_idx_q <= fault_n_o[2:0]; rec_d_q <= rec(2'd1, 1'b0);
                         fault_n_o <= fault_n_o + 4'd1;
                     end
                     pop_r <= 1'b1; age_r <= 10'd0;

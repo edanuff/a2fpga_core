@@ -357,6 +357,17 @@ module apple_memory #(
     // ---- slot-capture instrumentation (see the port comment)
     reg [23:0] wr_sel_cnt_r, wr_e1_cnt_r, wr_push_cnt_r, wr_noe1_hi_cnt_r;
     reg [31:0] wr_noe1_last_r;
+    // the conditions are registered first (the address decode -> E1 -> FIFO-full -> counter enable path
+    // failed clk_logic on a roll); the counters follow a clk later
+    reg        sc_sel_q, sc_e1_q, sc_push_q, sc_noe1_q;
+    reg [31:0] sc_noe1_rec_q;
+    always @(posedge a2bus_if.clk_logic) begin
+        sc_sel_q  <= write_strobe && bus_addr_2000_9FFF;
+        sc_e1_q   <= write_strobe && bus_addr_2000_9FFF && E1;
+        sc_push_q <= write_strobe && bus_addr_2000_9FFF && E1 && sw_push_w;
+        sc_noe1_q <= write_strobe && bus_addr_6000_9FFF && !E1;
+        sc_noe1_rec_q <= {1'b1, a2bus_if.m2b0, aux_mem_r, a2mem_if.LINEARIZE_MODE, raw_at_data_i, 2'b0, a2bus_if.data, a2bus_if.addr};
+    end
     always @(posedge a2bus_if.clk_logic or negedge a2bus_if.device_reset_n) begin
         if (!a2bus_if.device_reset_n) begin
             wr_sel_cnt_r   <= 24'd0;
@@ -370,14 +381,13 @@ module apple_memory #(
             wr_push_cnt_r  <= 24'd0;
             wr_noe1_hi_cnt_r <= 24'd0;
             wr_noe1_last_r <= 32'd0;
-        end else if (write_strobe && bus_addr_2000_9FFF) begin
-            wr_sel_cnt_r <= wr_sel_cnt_r + 24'd1;
-            if (E1) wr_e1_cnt_r <= wr_e1_cnt_r + 24'd1;
-            if (E1 && sw_push_w) wr_push_cnt_r <= wr_push_cnt_r + 24'd1;
-            if (!E1 && bus_addr_6000_9FFF) begin
+        end else begin
+            if (sc_sel_q)  wr_sel_cnt_r  <= wr_sel_cnt_r + 24'd1;
+            if (sc_e1_q)   wr_e1_cnt_r   <= wr_e1_cnt_r + 24'd1;
+            if (sc_push_q) wr_push_cnt_r <= wr_push_cnt_r + 24'd1;
+            if (sc_noe1_q) begin
                 wr_noe1_hi_cnt_r <= wr_noe1_hi_cnt_r + 24'd1;
-                wr_noe1_last_r <= {1'b1, a2bus_if.m2b0, aux_mem_r, a2mem_if.LINEARIZE_MODE,
-                                   raw_at_data_i, 2'b0, a2bus_if.data, a2bus_if.addr};
+                wr_noe1_last_r <= sc_noe1_rec_q;
             end
         end
     end
