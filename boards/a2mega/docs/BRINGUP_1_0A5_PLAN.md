@@ -559,7 +559,29 @@ samples loses the cycle is what this build measures:
   the sample point = card-side sampling; both = the pulse shape depends on
   our set-up and the sample sits at its edge. The frozen timeline answers
   the shape question directly: the failing cycle's M2B0 and /M2SEL against
-  a reference cycle's.
+  a reference cycle's. What the history says (Ed, 21:3x): the dashes
+  appeared with one specific build. Between roll 5 (615b475a, sha
+  `98b5933e…`, ten BenchmarkV2 runs on 11-28 clean, the ROM image on the
+  DDR3) and the rb core where they were first seen (7341b93b, sha
+  `11bec917…`) there is exactly one gateware commit, 05c3fddc ROM_BRAM (the
+  ROM image back in block RAM: a ROM line miss costs two clks instead of a
+  DDR3 round trip, plus the rb SDC's multicycle exceptions and Place 2 /
+  Route 1); nothing in the capture, the video path or gs_socket_phy
+  changed. That makes ROM code - QuickDraw's fill loops included - faster,
+  so consecutive posted writes reach the socket closer together, back to
+  back instead of separated by park reads. Three data points of uneven
+  quality: the accelerator-only core (ROM and banks 00/01 in block RAM,
+  fast) with an a2p25 capturing = clean; the 1.0a5 spine core with the ROM
+  on DDR3 = clean over ten runs; the spine core with ROM_BRAM = dashes on
+  about half the transitions. Read together: the fault may need BOTH the
+  fast-ROM socket pattern and this board's capture margin. So the first
+  thing to read on the first run is the faults' predecessor class against
+  the MATCH-side class counters: faults all "after another posted write"
+  while most matches follow park reads = Ed's socket-side trigger confirmed,
+  with the card's sample point the second factor. Candidate for the build
+  after, only if the data points there: a console-settable posted-write gap
+  in the broker (N idle socket cycles forced after a posted write, default
+  0) as both the A/B test and a possible fix; it needs its own bench cases.
 - **Builds of record**: roll 3 of the first farm (seed 20261129154042, sha
   `1a3b73a5…`, 0/0, clk_sym +0.011 / clk_gs +0.047) = the single-pixel
   garbage on board #2 (section 6.2 row, `clk_mem_w` on two quadrants). Final
