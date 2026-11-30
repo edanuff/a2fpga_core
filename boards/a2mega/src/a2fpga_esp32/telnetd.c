@@ -337,7 +337,7 @@ static void tn_console_line(void *ctx, const char *line)
  * in E1 lost its M2B0 (the "last !E1" capture holds it), one in E1 but not in PUSH
  * hit a full shadow FIFO (reg 0x74 counts those too). */
 #define SLOTCAP_IDX  58
-#define SLOTCAP_LEN  239
+#define SLOTCAP_LEN  139
 
 static void slotcap_read(uint8_t b[SLOTCAP_LEN])
 {
@@ -360,109 +360,70 @@ static void slotcap_clear(void)
 }
 
 #define U24(b, o) ((unsigned long)(b)[o] | ((unsigned long)(b)[(o) + 1] << 8) | ((unsigned long)(b)[(o) + 2] << 16))
+#define U16(b, o) ((unsigned)(b)[o] | ((unsigned)(b)[(o) + 1] << 8))
 
-/* The HyperRAM read-eye calibration (window 58 bytes 24-29, the 1.0a5 spine cores): one line.
- * A narrow map or a tap at the edge of the passing run rejects a build before any screen is
- * looked at (2026-11-29: a roll with single-bit errors in the shadow read clean on every counter). */
-void slotcap_format_cal(const uint8_t b[SLOTCAP_LEN], char *l, size_t n)
-{
-    uint32_t map = (uint32_t)b[26] | ((uint32_t)b[27] << 8) | ((uint32_t)b[28] << 16) | ((uint32_t)b[29] << 24);
-    int bins = 0, lo = -1, hi = -1;
-    for (int i = 0; i < 32; i++) if (map & (1u << i)) { bins++; if (lo < 0) lo = i; hi = i; }
-    snprintf(l, n, "PSRAM CAL init_done %u cal_ok %u tap %u (0x%02X) map %08lX: %d bins%s arrival %u/%u",
-             (b[24] >> 7) & 1, (b[24] >> 6) & 1, b[25], b[25], (unsigned long)map, bins,
-             bins ? "" : " (NO EYE)", (b[24] >> 1) & 0x0F, b[24] & 1);
-    if (bins) { size_t k = strlen(l); snprintf(l + k, n - k, " bins %d-%d", lo, hi); }
-}
-
-/* Two console lines; posted = the accelerator's posted-write count (word 2), or
- * 0xFFFFFFFF to leave it out. Each line fits in 120 bytes. */
-void slotcap_format(const uint8_t b[SLOTCAP_LEN], uint32_t posted, char *l1, size_t n1, char *l2, size_t n2)
-{
-    unsigned long sel = U24(b, 0), e1 = U24(b, 3), push = U24(b, 6), nosel = U24(b, 9), late = U24(b, 12);
-    unsigned long nosel_b1 = U24(b, 30), noe1_hi = U24(b, 33);   /* cores from the 2026-11-29 evening build; 0 before */
-    if (posted != 0xFFFFFFFFu)
-        snprintf(l1, n1, "SLOTCAP WR 2000-9FFF: SEL %lu E1 %lu PUSH %lu NOSEL %lu LATE %lu NOSEL_B1 %lu NOE1_HI %lu | POSTED %lu",
-                 sel, e1, push, nosel, late, nosel_b1, noe1_hi, (unsigned long)posted);
-    else
-        snprintf(l1, n1, "SLOTCAP WR 2000-9FFF: SEL %lu E1 %lu PUSH %lu NOSEL %lu LATE %lu NOSEL_B1 %lu NOE1_HI %lu",
-                 sel, e1, push, nosel, late, nosel_b1, noe1_hi);
-    /* captures, each a little-endian 32-bit record {flags, data, addr}: bytes addr lo, addr hi,
-     * data, flags.  Flags: {valid, m2b0, aux, LINEAR, /M2SEL@data, M2B0@data, 0, 0} for the
-     * not-E1 write (bytes 15-18), {valid, m2b0_r, /M2SEL@data, M2B0@data, 0000} for the NOSEL
-     * write (bytes 19-22). (The first firmware printed them the other way round, 2026-11-29.) */
-    char c1[56], c2[56];
-    if (b[18] & 0x80)
-        snprintf(c1, sizeof(c1), "%02X%02X=%02X m2b0=%u aux=%u lin=%u @data m2sel_n=%u m2b0=%u",
-                 b[16], b[15], b[17], (b[18] >> 6) & 1, (b[18] >> 5) & 1, (b[18] >> 4) & 1, (b[18] >> 3) & 1, (b[18] >> 2) & 1);
-    else
-        snprintf(c1, sizeof(c1), "none");
-    if (b[22] & 0x80)
-        snprintf(c2, sizeof(c2), "%02X%02X=%02X m2b0=%u @data m2sel_n=%u m2b0=%u",
-                 b[20], b[19], b[21], (b[22] >> 6) & 1, (b[22] >> 5) & 1, (b[22] >> 4) & 1);
-    else
-        snprintf(c2, sizeof(c2), "none");
-    snprintf(l2, n2, "SLOTCAP LAST !E1 6000-9FFF: %s | LAST NOSEL: %s | TEXT SS %02X", c1, c2, b[23]);
-}
-
-/* The first NOSEL cycle with M2B0 = 1 after a clear (bytes 36-39); RW_LATE / ADDR_MOVED (120-133); the
- * posted-vs-captured check (134-165): MATCH / MISS / MISS_TO / DATA_MISMATCH / EXTRA / BANK_MISMATCH in
- * both directions, the first-MATCH stamp, the last DATA_MISMATCH and EXTRA records, the FIFO level; the
- * first 8 fault records with their PH1-rise stamps (166-230); then the raw-pin timeline frozen at the
- * first fault (40-119): five 128-column rows (R/W, PHI0, M2B0, /M2SEL and the clk m2b0_r was latched
- * in), one clk_logic (18.5 ns) per column, oldest left, the clk of the fault at the right - a fault
- * found by the next capture has the lost cycle about one bus cycle (53 columns) left of the right end;
- * a timeout MISS fires 8 us after it, so its rows show the idle bus. */
-void slotcap_format_tl(const uint8_t b[SLOTCAP_LEN], void (*out)(void *ctx, const char *line), void *ctx)
+/* The window-58 block (139 bytes, layout in esp32_ospi_connector.sv) as console lines. posted = the
+ * accelerator's posted-write count (telemetry word 2), 0xFFFFFFFF to leave it out. */
+void slotcap_format_all(const uint8_t b[SLOTCAP_LEN], uint32_t posted, void (*out)(void *ctx, const char *line), void *ctx)
 {
     char l[200];
-    uint8_t f = b[39];
-    if (f & 0x80)
-        snprintf(l, sizeof(l), "SLOTCAP FIRST NOSEL_B1: %02X%02X=%02X m2b0_q3=%u @data m2sel_n=%u m2b0=%u",
-                 b[37], b[36], b[38], (f >> 6) & 1, (f >> 5) & 1, (f >> 4) & 1);
+    /* 1: the slot-side buckets */
+    if (posted != 0xFFFFFFFFu)
+        snprintf(l, sizeof(l), "SLOTCAP WR 2000-9FFF: SEL %lu E1 %lu PUSH %lu NOSEL %lu LATE %lu NOSEL_B1 %lu NOE1_HI %lu | POSTED %lu",
+                 U24(b, 0), U24(b, 3), U24(b, 6), U24(b, 9), U24(b, 12), U24(b, 15), U24(b, 18), (unsigned long)posted);
     else
-        snprintf(l, sizeof(l), "SLOTCAP FIRST NOSEL_B1: none since the clear");
+        snprintf(l, sizeof(l), "SLOTCAP WR 2000-9FFF: SEL %lu E1 %lu PUSH %lu NOSEL %lu LATE %lu NOSEL_B1 %lu NOE1_HI %lu",
+                 U24(b, 0), U24(b, 3), U24(b, 6), U24(b, 9), U24(b, 12), U24(b, 15), U24(b, 18));
     out(ctx, l);
-    snprintf(l, sizeof(l), "SLOTCAP RW_LATE %lu (last %02X%02X=%02X) ADDR_MOVED %lu (last latched %02X%02X pins %02X%02X)",
-             U24(b, 120), b[124], b[123], b[125], U24(b, 127), b[131], b[130], b[133], b[132]);
+    /* 2: RW_LATE / ADDR_MOVED, text switches */
+    snprintf(l, sizeof(l), "SLOTCAP RW_LATE %lu ADDR_MOVED %lu | TEXT SS %02X", U24(b, 28), U24(b, 31), b[21]);
     out(ctx, l);
+    /* 3: the HyperRAM read eye */
+    {
+        uint32_t map = (uint32_t)b[24] | ((uint32_t)b[25] << 8) | ((uint32_t)b[26] << 16) | ((uint32_t)b[27] << 24);
+        int bins = 0, lo = -1, hi = -1;
+        for (int i = 0; i < 32; i++) if (map & (1u << i)) { bins++; if (lo < 0) lo = i; hi = i; }
+        snprintf(l, sizeof(l), "PSRAM CAL init_done %u cal_ok %u tap %u (0x%02X) map %08lX: %d bins%s arrival %u/%u",
+                 (b[22] >> 7) & 1, (b[22] >> 6) & 1, b[23], b[23], (unsigned long)map, bins, bins ? "" : " (NO EYE)",
+                 (b[22] >> 1) & 0x0F, b[22] & 1);
+        if (bins) { size_t k = strlen(l); snprintf(l + k, sizeof(l) - k, " bins %d-%d", lo, hi); }
+        out(ctx, l);
+    }
+    /* 4: the check */
     snprintf(l, sizeof(l), "SLOTCAP CHECK MATCH %lu MISS %lu MISS_TO %lu DATA_MISMATCH %lu BANK E1->E0 %lu BANK E0->E1 %lu EXTRA %lu fifo %u first-match stamp %04X",
-             U24(b, 134), U24(b, 137), U24(b, 140), U24(b, 143), U24(b, 149), U24(b, 152), U24(b, 146), b[163] & 0x0F,
-             (unsigned)b[164] | ((unsigned)b[165] << 8));
+             U24(b, 34), U24(b, 37), U24(b, 40), U24(b, 43), U24(b, 49), U24(b, 52), U24(b, 46), b[55] & 0x0F, U16(b, 56));
     out(ctx, l);
-    snprintf(l, sizeof(l), "SLOTCAP LAST DATA_MISMATCH %02X%02X posted %02X captured %02X | LAST EXTRA %02X%02X=%02X flags %02X",
-             b[156], b[155], b[157], b[158], b[160], b[159], b[161], b[162]);
+    snprintf(l, sizeof(l), "SLOTCAP MATCH by predecessor: park %u sync-read %u sync-write %u posted %u",
+             U16(b, 59), U16(b, 61), U16(b, 63), U16(b, 65));
     out(ctx, l);
+    /* 5: the fault records */
     static const char *kind[4] = { "MISS", "MISS_TO", "BANK E1->E0", "BANK E0->E1" };
     static const char *pcls[4] = { "park read", "sync read", "sync write", "posted write" };
-    snprintf(l, sizeof(l), "SLOTCAP MATCH by predecessor: park %u sync-read %u sync-write %u posted %u",
-             (unsigned)b[231] | ((unsigned)b[232] << 8), (unsigned)b[233] | ((unsigned)b[234] << 8),
-             (unsigned)b[235] | ((unsigned)b[236] << 8), (unsigned)b[237] | ((unsigned)b[238] << 8));
-    out(ctx, l);
-    unsigned n = b[166] & 0x0F;
-    if (n > 8) n = 8;
+    unsigned n = b[58] & 0x0F;
+    if (n > 4) n = 4;
     for (unsigned i = 0; i < n; i++) {
-        const uint8_t *r = b + 167 + 8 * i;
+        const uint8_t *r = b + 67 + 8 * i;
         if (!(r[3] & 0x80)) break;
         unsigned k = (r[3] >> 5) & 3;
         if (k == 1)
             snprintf(l, sizeof(l), "SLOTCAP FAULT %u: %s lost %s %02X%02X=%02X stamp %04X (no capture); before it: %s bank%u", i, kind[k],
-                     (r[3] & 0x10) ? "E1" : "E0", r[1], r[0], r[2], (unsigned)r[4] | ((unsigned)r[5] << 8), pcls[(r[3] >> 1) & 3], r[3] & 1);
+                     (r[3] & 0x10) ? "E1" : "E0", r[1], r[0], r[2], U16(r, 4), pcls[(r[3] >> 1) & 3], r[3] & 1);
         else
             snprintf(l, sizeof(l), "SLOTCAP FAULT %u: %s lost %s %02X%02X=%02X stamp %04X; capture held %s =%02X rw_n=%u m2sel_n=%u m2b0=%u; before it: %s bank%u", i, kind[k],
-                     (r[3] & 0x10) ? "E1" : "E0", r[1], r[0], r[2], (unsigned)r[4] | ((unsigned)r[5] << 8),
+                     (r[3] & 0x10) ? "E1" : "E0", r[1], r[0], r[2], U16(r, 4),
                      (r[7] & 0x40) ? "E1" : "E0", r[6], (r[7] >> 5) & 1, (r[7] >> 4) & 1, (r[7] >> 3) & 1, pcls[(r[3] >> 1) & 3], r[3] & 1);
         out(ctx, l);
     }
     if (n == 0) out(ctx, "SLOTCAP FAULT: none since the clear");
+    /* 6: the frozen timeline: five 64-column rows, oldest left, the fault clk one column from the right */
     static const char *nm[5] = { "M2SELn", "M2B0  ", "PHI0  ", "RWn   ", "LATCH " };
-    const uint8_t *tl = b + 40;
+    const uint8_t *tl = b + 99;
     bool any = false;
-    for (int i = 0; i < 80; i++) any |= tl[i] != 0;
+    for (int i = 0; i < 40; i++) any |= tl[i] != 0;
     if (!any) { out(ctx, "SLOTCAP TL: not frozen since the clear (no fault)"); return; }
-    for (int w = 4; w >= 0; w--) {       /* LATCH, RWn, PHI0, M2B0, M2SELn: 16 bytes each, bit 127 (oldest) first */
+    for (int w = 4; w >= 0; w--) {
         int nn = snprintf(l, sizeof(l), "SLOTCAP TL %s ", nm[w]);
-        for (int i = 127; i >= 0; i--) l[nn++] = (tl[w * 16 + (i >> 3)] >> (i & 7)) & 1 ? '1' : '0';
+        for (int i = 63; i >= 0; i--) l[nn++] = (tl[w * 8 + (i >> 3)] >> (i & 7)) & 1 ? '1' : '0';
         l[nn] = 0;
         out(ctx, l);
     }
@@ -474,19 +435,11 @@ static void slotcap_osd_line(void *ctx, const char *line) { (void)ctx; osd_log("
 void slotcap_log(void)
 {
     uint8_t b[SLOTCAP_LEN];
-    char l1[200], l2[200];
     if (!fpga_link_ok()) return;
     slotcap_read(b);
-    slotcap_format(b, gs_accel_word(2), l1, sizeof(l1), l2, sizeof(l2));
-    osd_log("%s", l1);
-    osd_log("%s", l2);
-    slotcap_format_cal(b, l1, sizeof(l1));
-    osd_log("%s", l1);
-    slotcap_format_tl(b, slotcap_osd_line, NULL);
+    slotcap_format_all(b, gs_accel_word(2), slotcap_osd_line, NULL);
 }
 
-/* window 60: the M2B0 sample point. `slotcap m2b0 q3` = the Q3-fall sample (power-up), `slotcap m2b0 <n>` =
- * the 2FF-synchronised pin latched n clk_logic (18.5 ns) into PH1 (n = 0..63; raw time ~ n x 18.5 ns). */
 static void slotcap_cfg_line(int fd)
 {
     uint8_t c = gs_rd(SLOTCAP_IDX + 2);
@@ -497,16 +450,10 @@ static void slotcap_cfg_line(int fd)
 static void slotcap_cmd(int fd, bool clear)
 {
     uint8_t b[SLOTCAP_LEN];
-    char l1[200], l2[200];
     if (clear) { slotcap_clear(); tn_puts(fd, "slot-capture counters cleared\r\n"); }
     slotcap_cfg_line(fd);
     slotcap_read(b);
-    slotcap_format(b, gs_accel_word(2), l1, sizeof(l1), l2, sizeof(l2));
-    tn_puts(fd, l1); tn_puts(fd, "\r\n");
-    tn_puts(fd, l2); tn_puts(fd, "\r\n");
-    slotcap_format_cal(b, l1, sizeof(l1));
-    tn_puts(fd, l1); tn_puts(fd, "\r\n");
-    slotcap_format_tl(b, tn_console_line, &fd);
+    slotcap_format_all(b, gs_accel_word(2), tn_console_line, &fd);
 }
 
 /* ---- `screen`: the IIgs text page as the card holds it -------------------
@@ -550,7 +497,7 @@ static bool dbgmem_word(uint32_t *out)       /* GO at the current address, then 
 static void screen_cmd(int fd)
 {
     uint8_t ss = fpga_reg_read(0x70);            /* {use_vgc,SHRG,LINEAR,STORE80,PAGE2,MIXED,HIRES,TEXT} */
-    gs_wr(SLOTCAP_IDX, 23);                      /* window 58 byte 23 = {0,0,ALTCHAR,COL80,STORE80,PAGE2,MIXED,TEXT} */
+    gs_wr(SLOTCAP_IDX, 21);                      /* window 58 byte 21 = {0,0,ALTCHAR,COL80,STORE80,PAGE2,MIXED,TEXT} */
     uint8_t ts = gs_rd(SLOTCAP_IDX);
     bool col80 = (ts & 0x10) != 0;
     bool page2 = (ss & 0x08) && !(ss & 0x10);    /* PAGE2 selects $0800 only without 80STORE */

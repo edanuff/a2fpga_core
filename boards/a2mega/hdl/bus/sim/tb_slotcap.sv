@@ -29,19 +29,17 @@ module tb_slotcap;
 
     logic slotcap_clr = 1'b0;
     wire [23:0] nosel_cnt, late_cnt, nosel_b1_cnt, sel_cnt, e1_cnt, push_cnt, noe1_hi_cnt;
-    wire [31:0] nosel_last, nosel_b1_first, noe1_last;
-    wire [639:0] tl_fail;
+    wire [319:0] tl_fail;
     logic m2b0_mode = 1'b0; logic [5:0] m2b0_count = 6'd0;   // window 60
     wire [15:0] stamp;
     wire [23:0] rw_late_cnt, addr_moved_cnt;
-    wire [31:0] rw_late_last, addr_moved_last;
     // the check: its socket side is driven by the bench (clk_gs 105 MHz)
     logic clk_gs = 0; always #(4.76) clk_gs = ~clk_gs;
     logic sw_evt = 0, sw_pw = 0; logic [23:0] sw_addr = '0; logic [7:0] sw_data = '0; logic [2:0] sw_prev = 3'b110; wire [63:0] chk_match_prev;
     wire cap_evt, cap_e1; wire [15:0] cap_addr; wire [7:0] cap_data;
     wire [23:0] chk_match, chk_miss, chk_miss_to, chk_dmism, chk_extra;
-    wire [511:0] chk_fault_rec; wire [3:0] chk_fault_n; wire [15:0] chk_first_match;
-    wire [31:0] chk_dmism_rec, chk_extra_rec; wire [23:0] chk_bmism_e1, chk_bmism_e0; wire [3:0] chk_level; wire chk_trig;
+    wire [255:0] chk_fault_rec; wire [3:0] chk_fault_n; wire [15:0] chk_first_match;
+    wire [23:0] chk_bmism_e1, chk_bmism_e0; wire [3:0] chk_level; wire chk_trig;
     wire [1:0] raw_at_data;
     wire [7:0] text_ss, drop_cnt, rd_state;
 
@@ -54,11 +52,10 @@ module tb_slotcap;
         .a2_int_in_n(1'b1), .a2_dma_out_n(), .a2_dma_in_n(1'b1), .irq_n_i(1'b1), .reset_hold_i(1'b0), .sleep_o(),
         .slotcap_clr_i(slotcap_clr), .m2b0_mode_i(m2b0_mode), .m2b0_count_i(m2b0_count), .cycle_stamp_o(stamp),
         .dbg_wr_nosel_cnt_o(nosel_cnt), .dbg_wr_late_cnt_o(late_cnt),
-        .dbg_wr_nosel_b1_cnt_o(nosel_b1_cnt), .dbg_nosel_b1_first_o(nosel_b1_first),
+        .dbg_wr_nosel_b1_cnt_o(nosel_b1_cnt),
         .tl_trig_i(chk_trig), .dbg_tl_fail_o(tl_fail),
-        .dbg_rw_late_cnt_o(rw_late_cnt), .dbg_rw_late_last_o(rw_late_last),
-        .dbg_addr_moved_cnt_o(addr_moved_cnt), .dbg_addr_moved_last_o(addr_moved_last),
-        .dbg_wr_nosel_last_o(nosel_last), .dbg_raw_at_data_o(raw_at_data));
+        .dbg_rw_late_cnt_o(rw_late_cnt), .dbg_addr_moved_cnt_o(addr_moved_cnt),
+        .dbg_raw_at_data_o(raw_at_data));
 
     apple_memory #(.VGC_MEMORY(1)) u_mem (
         .a2bus_if(a2bus_if), .a2mem_if(a2mem_if), .main_mem_if(main_if), .video_mem_if(video_if),
@@ -67,7 +64,7 @@ module tb_slotcap;
         .dbg_shadow_drop_o(drop_cnt), .dbg_rd_state_o(rd_state),
         .slotcap_clr_i(slotcap_clr), .raw_at_data_i(raw_at_data), .dbg_wr_sel_cnt_o(sel_cnt),
         .dbg_wr_e1_cnt_o(e1_cnt), .dbg_wr_push_cnt_o(push_cnt), .dbg_wr_noe1_hi_cnt_o(noe1_hi_cnt),
-        .dbg_wr_noe1_last_o(noe1_last), .dbg_text_ss_o(text_ss),
+        .dbg_text_ss_o(text_ss),
         .cap_evt_o(cap_evt), .cap_e1_o(cap_e1), .cap_addr_o(cap_addr), .cap_data_o(cap_data));
 
     slot_capture_check #(.TIMEOUT_CLKS(432)) u_chk (
@@ -76,7 +73,7 @@ module tb_slotcap;
         .cap_rw_n_i(a2bus_if.rw_n), .cap_m2sel_n_i(a2bus_if.m2sel_n), .cap_m2b0_i(a2bus_if.m2b0), .stamp_i(stamp),
         .match_cnt_o(chk_match), .miss_cnt_o(chk_miss), .miss_to_cnt_o(chk_miss_to), .dmism_cnt_o(chk_dmism), .extra_cnt_o(chk_extra),
         .bmism_e1_cnt_o(chk_bmism_e1), .bmism_e0_cnt_o(chk_bmism_e0), .fault_rec_o(chk_fault_rec), .fault_n_o(chk_fault_n),
-        .first_match_stamp_o(chk_first_match), .match_prev_o(chk_match_prev), .dmism_rec_o(chk_dmism_rec), .extra_rec_o(chk_extra_rec),
+        .first_match_stamp_o(chk_first_match), .match_prev_o(chk_match_prev),
         .tl_trig_o(chk_trig), .fifo_level_o(chk_level));
 
     // ---- free-running slot clocks: PHI1/PHI0, 7M, Q3 (its first fall at Q3_FALL ns into PHI1)
@@ -144,15 +141,15 @@ module tb_slotcap;
     task automatic expect_u(input string what, input int got, input int want);
         if (got !== want) begin errors++; $display("ERROR %s = %0d, want %0d", what, got, want); end
     endtask
-    function automatic string bits128(input [127:0] v);
+    function automatic string bits64(input [63:0] v);
         return $sformatf("%b", v);
     endfunction
-    task automatic show_tl(input string name, input [639:0] tl);
-        $display("  %s LATCH %s", name, bits128(tl[639:512]));
-        $display("  %s RWn   %s", name, bits128(tl[511:384]));
-        $display("  %s PHI0  %s", name, bits128(tl[383:256]));
-        $display("  %s M2B0  %s", name, bits128(tl[255:128]));
-        $display("  %s M2SELn %s   (one clk_logic per bit, oldest left, bit 0 = the clk of the MISS at the right)", name, bits128(tl[127:0]));
+    task automatic show_tl(input string name, input [319:0] tl);
+        $display("  %s LATCH %s", name, bits64(tl[319:256]));
+        $display("  %s RWn   %s", name, bits64(tl[255:192]));
+        $display("  %s PHI0  %s", name, bits64(tl[191:128]));
+        $display("  %s M2B0  %s", name, bits64(tl[127:64]));
+        $display("  %s M2SELn %s   (one clk_logic per bit, oldest left, bit 1 = the clk of the fault)", name, bits64(tl[63:0]));
     endtask
 
     initial begin
@@ -170,7 +167,6 @@ module tb_slotcap;
         slot_write(16'h7801, 8'hDD, 440.0, T_PHASE + 150.0, Q3_FALL - 70.0, Q3_FALL + 70.0);
         expect_u("T2 SEL", sel_cnt, 0); expect_u("T2 NOSEL", nosel_cnt, 1); expect_u("T2 LATE", late_cnt, 0);
         expect_u("T2 NOSEL_B1", nosel_b1_cnt, 1);
-        expect_u("T2 first record addr", nosel_b1_first[15:0], 16'h7801); expect_u("T2 first record flags[7:6]", nosel_b1_first[31:30], 2'b11);
         $display("---- T3 /M2SEL asserted late and held to DATA_COUNT: NOSEL + LATE");
         clear();
         slot_write(16'h7802, 8'hDD, 440.0, 2.0*T_PHASE - 20.0, Q3_FALL - 70.0, Q3_FALL + 70.0);
@@ -184,8 +180,7 @@ module tb_slotcap;
         clear();
         slot_write(16'h7804, 8'hDD, 40.0, 2.0*T_PHASE - 20.0, Q3_FALL + 150.0, Q3_FALL + 290.0);
         expect_u("T5 SEL", sel_cnt, 1); expect_u("T5 E1", e1_cnt, 0); expect_u("T5 PUSH", push_cnt, 0);
-        expect_u("T5 NOE1_HI", noe1_hi_cnt, 1); expect_u("T5 noe1 record addr", noe1_last[15:0], 16'h7804);
-        expect_u("T5 noe1 record valid", noe1_last[31], 1); expect_u("T5 noe1 record m2b0", noe1_last[30], 0);
+        expect_u("T5 NOE1_HI", noe1_hi_cnt, 1);
         $display("---- T6 the fix's case (T31): /M2SEL low only between the two samples (440 ns PHI1 .. 200 ns PHI0)");
         clear();
         slot_write(16'h7805, 8'hDD, 440.0, T_PHASE + 200.0, Q3_FALL - 70.0, Q3_FALL + 70.0);
@@ -199,7 +194,7 @@ module tb_slotcap;
         $display("---- T7 bank-00 unshadowed write seen with /M2SEL high and no M2B0: NOSEL but not NOSEL_B1, no record");
         clear();
         slot_write(16'h6000, 8'h11, -1.0, -1.0, -1.0, -1.0);
-        expect_u("T7 NOSEL", nosel_cnt, 1); expect_u("T7 NOSEL_B1", nosel_b1_cnt, 0); expect_u("T7 first record valid", nosel_b1_first[31], 0);
+        expect_u("T7 NOSEL", nosel_cnt, 1); expect_u("T7 NOSEL_B1", nosel_b1_cnt, 0);
         $display("---- T8 the check: a posted bank-01 write, captured: MATCH");
         clear();
         post(24'h017800, 8'hDD, 1);
@@ -213,10 +208,9 @@ module tb_slotcap;
         c_rw_late = 1'b0;
         settle_timeout();
         expect_u("T9 SEL", sel_cnt, 0); expect_u("T9 NOSEL", nosel_cnt, 0); expect_u("T9 RW_LATE", rw_late_cnt, 1);
-        expect_u("T9 RW_LATE last addr", rw_late_last[15:0], 16'h7801);
         expect_u("T9 MISS_TO", chk_miss_to, 1); expect_u("T9 MATCH", chk_match, 0);
         expect_u("T9 rec0 lost addr", chk_fault_rec[15:0], 16'h7801); expect_u("T9 rec0 kind", chk_fault_rec[30:29], 1); expect_u("T9 records", chk_fault_n, 1);
-        if (tl_fail == 640'd0) begin errors++; $display("ERROR T9 timeline not frozen at the MISS"); end
+        if (tl_fail == 320'd0) begin errors++; $display("ERROR T9 timeline not frozen at the MISS"); end
         show_tl("miss", tl_fail);
         $display("---- T10 stale data: the bus still holds the previous byte (00) at the data sample: DATA_MISMATCH");
         clear();
@@ -224,7 +218,7 @@ module tb_slotcap;
         c_data_late = 1'b1;
         slot_write(16'h7802, 8'hDD, 40.0, 2.0*T_PHASE - 20.0, Q3_FALL - 70.0, Q3_FALL + 70.0);
         c_data_late = 1'b0;
-        expect_u("T10 DMISM", chk_dmism, 1); expect_u("T10 dmism rec posted", chk_dmism_rec[23:16], 8'hDD); expect_u("T10 dmism rec captured", chk_dmism_rec[31:24], 8'h00);
+        expect_u("T10 DMISM", chk_dmism, 1);
         $display("---- T11 /M2SEL only between the samples: NOSEL on the slot side, MISS_TO in the check");
         clear();
         post(24'h017803, 8'hDD, 1);
@@ -242,7 +236,7 @@ module tb_slotcap;
         $display("---- T13 a capture nothing posted (a direct E1 write the socket side did not report): EXTRA");
         clear();
         slot_write(16'h7806, 8'hDD, 40.0, 2.0*T_PHASE - 20.0, Q3_FALL - 70.0, Q3_FALL + 70.0);
-        expect_u("T13 EXTRA", chk_extra, 1); expect_u("T13 extra rec addr", chk_extra_rec[15:0], 16'h7806);
+        expect_u("T13 EXTRA", chk_extra, 1);
         $display("---- T14 a direct E1 write reported and captured; a posted bank-00 (E0) write reported and captured");
         clear();
         post(24'hE17807, 8'h11, 0);
@@ -256,7 +250,7 @@ module tb_slotcap;
         c_addr_move = 1'b1;
         slot_write(16'h7808, 8'hDD, 40.0, 2.0*T_PHASE - 20.0, Q3_FALL - 70.0, Q3_FALL + 70.0);
         c_addr_move = 1'b0;
-        expect_u("T15 ADDR_MOVED", addr_moved_cnt, 1); expect_u("T15 last latched", addr_moved_last[15:0], 16'h7808); expect_u("T15 last pins", addr_moved_last[31:16], 16'h7809);
+        expect_u("T15 ADDR_MOVED", addr_moved_cnt, 1);
         $display("---- T16 M2B0 read 0 on a posted bank-01 $6000-$9FFF write: the capture drops it; the check says BANK_MISMATCH, NOE1_HI counts it");
         clear();
         post(24'h017809, 8'hDD, 1);
@@ -264,7 +258,7 @@ module tb_slotcap;
         expect_u("T16 BANK_MISMATCH E1->E0", chk_bmism_e1, 1); expect_u("T16 BANK E0->E1", chk_bmism_e0, 0); expect_u("T16 MISS", chk_miss, 0); expect_u("T16 EXTRA", chk_extra, 0);
         expect_u("T16 rec0 addr", chk_fault_rec[15:0], 16'h7809); expect_u("T16 rec0 kind", chk_fault_rec[30:29], 2); expect_u("T16 rec0 prev", chk_fault_rec[26:24], 3'b110); expect_u("T16 rec0 posted e1", chk_fault_rec[28], 1); expect_u("T16 rec0 captured e1", chk_fault_rec[27], 0);
         expect_u("T16 NOE1_HI", noe1_hi_cnt, 1); expect_u("T16 PUSH", push_cnt, 0);
-        if (tl_fail == 640'd0) begin errors++; $display("ERROR T16 timeline not frozen at the BANK_MISMATCH"); end
+        if (tl_fail == 320'd0) begin errors++; $display("ERROR T16 timeline not frozen at the BANK_MISMATCH"); end
         show_tl("bank", tl_fail);
         // ---- the M2B0 sample sweep (window 60: count mode). The pulse sits at 210-350 ns of raw PH1 time;
         //      in count mode a count N latches the 2FF-synchronised pin, i.e. the pin as it was ~(N-2) clks
@@ -297,7 +291,7 @@ module tb_slotcap;
         post(24'h01780D, 8'hDD, 1);
         slot_write(16'h780D, 8'hDD, 40.0, 2.0*T_PHASE - 20.0, 210.0, 350.0);
         expect_u("T20 BANK E1->E0", chk_bmism_e1, 1);
-        if (tl_fail == 640'd0) begin errors++; $display("ERROR T20 timeline not frozen"); end
+        if (tl_fail == 320'd0) begin errors++; $display("ERROR T20 timeline not frozen"); end
         show_tl("late", tl_fail);
         $display("---- T21 back to the Q3-edge sample (window 60 = 0): the T1 case again");
         m2b0_mode = 1'b0; m2b0_count = 6'd0; clear();

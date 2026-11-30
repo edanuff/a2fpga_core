@@ -46,16 +46,14 @@ module slot_capture_check #(
     output reg  [23:0] dmism_cnt_o,
     output reg  [23:0] bmism_e1_cnt_o,       // BANK_MISMATCH posted 01/E1, captured not-E1 (M2B0 read 0: the dashes' shape)
     output reg  [23:0] bmism_e0_cnt_o,       // BANK_MISMATCH posted 00/E0, captured E1 (M2B0 read 1 on a ridge)
-    // the first 8 faults (MISS, MISS_TO, either BANK_MISMATCH) after a clear, 64 bits each:
+    // the first 4 faults (MISS, MISS_TO, either BANK_MISMATCH) after a clear, 64 bits each:
     // {cap flags {valid, e1, rw_n, m2sel_n, m2b0, 000}, cap data, stamp[15:0], lost flags {valid, kind[1:0], posted e1,
     //  captured e1, 000}, lost data, lost addr}; kind 0 MISS, 1 MISS_TO (no capture: cap bytes 0), 2 BANK E1->E0, 3 BANK E0->E1
-    output reg  [511:0] fault_rec_o,
-    output reg  [3:0]   fault_n_o,           // records held (0-8)
+    output reg  [255:0] fault_rec_o,
+    output reg  [3:0]   fault_n_o,           // records held (0-4)
     output reg  [15:0]  first_match_stamp_o, // the stamp of the first MATCH after a clear (0xFFFF = none yet)
     output reg  [63:0]  match_prev_o,        // MATCHes by the predecessor's class, 16 bits each: {posted, sync write, sync read, park}
     output reg  [23:0] extra_cnt_o,
-    output reg  [31:0] dmism_rec_o,          // last DATA_MISMATCH: {captured data, posted data, addr}
-    output reg  [31:0] extra_rec_o,          // last EXTRA: {flags, data, addr}
     output reg         tl_trig_o,            // one clk at the first MISS after a clear
     output wire [3:0]  fifo_level_o
 );
@@ -118,7 +116,7 @@ module slot_capture_check #(
     wire head_bank_w = !empty_w && (head_a_w == pend_a_r) && (head_e1_w != pend_e1_r);
     // one fault record: {cap flags, cap data, stamp, lost flags, lost data, lost addr}
     reg         rec_we_q = 1'b0;          // the record write, a clk after the decision
-    reg [2:0]   rec_idx_q = 3'd0;
+    reg [1:0]   rec_idx_q = 2'd0;
     reg [63:0]  rec_d_q = '0;
     reg [3:0]   mp_inc_q = 4'd0;          // one-hot: the MATCH's predecessor class, a clk after
     function automatic [63:0] rec(input [1:0] kind, input has_cap);
@@ -131,7 +129,7 @@ module slot_capture_check #(
             pend_r <= 1'b0; pops_r <= 3'd0; age_r <= 10'd0; pop_r <= 1'b0; tl_trig_o <= 1'b0;
             pend_e1_r <= 1'b0; pend_a_r <= '0; pend_d_r <= '0; pend_flags_r <= '0;
             match_cnt_o <= '0; miss_cnt_o <= '0; miss_to_cnt_o <= '0; dmism_cnt_o <= '0; extra_cnt_o <= '0;
-            bmism_e1_cnt_o <= '0; bmism_e0_cnt_o <= '0; dmism_rec_o <= '0; extra_rec_o <= '0;
+            bmism_e1_cnt_o <= '0; bmism_e0_cnt_o <= '0;
             fault_rec_o <= '0; fault_n_o <= 4'd0; first_match_stamp_o <= 16'hFFFF; match_prev_o <= '0;
         end else begin
             wptr_g_s0 <= wptr_g; wptr_g_s1 <= wptr_g_s0;
@@ -144,14 +142,13 @@ module slot_capture_check #(
             if (mp_inc_q[3]) match_prev_o[63:48] <= match_prev_o[63:48] + 16'd1;
             if (clr_i) begin
                 match_cnt_o <= '0; miss_cnt_o <= '0; miss_to_cnt_o <= '0; dmism_cnt_o <= '0; extra_cnt_o <= '0;
-                bmism_e1_cnt_o <= '0; bmism_e0_cnt_o <= '0; dmism_rec_o <= '0; extra_rec_o <= '0;
+                bmism_e1_cnt_o <= '0; bmism_e0_cnt_o <= '0;
                 fault_rec_o <= '0; fault_n_o <= 4'd0; first_match_stamp_o <= 16'hFFFF; match_prev_o <= '0;
             end
             // a new capture: latch it (one at a time; a second one while pending is counted EXTRA)
             if (cap_evt_i) begin
                 if (pend_r) begin
                     extra_cnt_o <= extra_cnt_o + 24'd1;
-                    extra_rec_o <= {5'b10000, cap_rw_n_i, cap_m2sel_n_i, cap_m2b0_i, cap_data_i, cap_addr_i};
                 end else begin
                     pend_r <= 1'b1; pend_e1_r <= cap_e1_i; pend_a_r <= cap_addr_i; pend_d_r <= cap_data_i;
                     pend_flags_r <= {cap_rw_n_i, cap_m2sel_n_i, cap_m2b0_i}; pops_r <= 3'd0;
@@ -160,7 +157,6 @@ module slot_capture_check #(
             end else if (pend_r && !pop_r) begin
                 if (empty_w) begin
                     extra_cnt_o <= extra_cnt_o + 24'd1;
-                    extra_rec_o <= {5'b10000, pend_flags_r, pend_d_r, pend_a_r};
                     pend_r <= 1'b0;
                 end else if (head_same_w) begin
                     if (head_d_w == pend_d_r) begin
@@ -169,28 +165,26 @@ module slot_capture_check #(
                         mp_inc_q <= 4'b0001 << head_prev_w[2:1];
                     end else begin
                         dmism_cnt_o <= dmism_cnt_o + 24'd1;
-                        dmism_rec_o <= {pend_d_r, head_d_w, pend_a_r};
                     end
                     pop_r <= 1'b1; pend_r <= 1'b0;
                 end else if (head_bank_w) begin
                     if (head_e1_w) bmism_e1_cnt_o <= bmism_e1_cnt_o + 24'd1; else bmism_e0_cnt_o <= bmism_e0_cnt_o + 24'd1;
                     if (fault_n_o == 4'd0) tl_trig_o <= 1'b1;        // the timeline: the first fault of any kind
-                    if (fault_n_o < 4'd8) begin
-                        rec_we_q <= 1'b1; rec_idx_q <= fault_n_o[2:0]; rec_d_q <= rec(head_e1_w ? 2'd2 : 2'd3, 1'b1);
+                    if (fault_n_o < 4'd4) begin
+                        rec_we_q <= 1'b1; rec_idx_q <= fault_n_o[1:0]; rec_d_q <= rec(head_e1_w ? 2'd2 : 2'd3, 1'b1);
                         fault_n_o <= fault_n_o + 4'd1;
                     end
                     pop_r <= 1'b1; pend_r <= 1'b0;
                 end else if (pops_r == 3'd4) begin
                     // nothing within four heads: the capture is the odd one out, keep the queue
                     extra_cnt_o <= extra_cnt_o + 24'd1;
-                    extra_rec_o <= {5'b10000, pend_flags_r, pend_d_r, pend_a_r};
                     pend_r <= 1'b0;
                 end else begin
                     // the head was never captured
                     miss_cnt_o <= miss_cnt_o + 24'd1;
                     if (fault_n_o == 4'd0) tl_trig_o <= 1'b1;
-                    if (fault_n_o < 4'd8) begin
-                        rec_we_q <= 1'b1; rec_idx_q <= fault_n_o[2:0]; rec_d_q <= rec(2'd0, 1'b1);
+                    if (fault_n_o < 4'd4) begin
+                        rec_we_q <= 1'b1; rec_idx_q <= fault_n_o[1:0]; rec_d_q <= rec(2'd0, 1'b1);
                         fault_n_o <= fault_n_o + 4'd1;
                     end
                     pop_r <= 1'b1; pops_r <= pops_r + 3'd1;
@@ -200,8 +194,8 @@ module slot_capture_check #(
                 if (age_r == TIMEOUT_CLKS[9:0]) begin
                     miss_to_cnt_o <= miss_to_cnt_o + 24'd1;
                     if (fault_n_o == 4'd0) tl_trig_o <= 1'b1;
-                    if (fault_n_o < 4'd8) begin
-                        rec_we_q <= 1'b1; rec_idx_q <= fault_n_o[2:0]; rec_d_q <= rec(2'd1, 1'b0);
+                    if (fault_n_o < 4'd4) begin
+                        rec_we_q <= 1'b1; rec_idx_q <= fault_n_o[1:0]; rec_d_q <= rec(2'd1, 1'b0);
                         fault_n_o <= fault_n_o + 4'd1;
                     end
                     pop_r <= 1'b1; age_r <= 10'd0;

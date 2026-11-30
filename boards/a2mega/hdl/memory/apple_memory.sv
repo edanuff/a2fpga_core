@@ -69,7 +69,6 @@ module apple_memory #(
     // M2SEL writes in $6000-$9FFF NOT qualified E1 (the dashed range; a posted bank-01
     // write whose M2B0 sample failed would count here, beside the E0 hires-2 writes)
     output [23:0] dbg_wr_noe1_hi_cnt_o,
-    output [31:0] dbg_wr_noe1_last_o,
     // text-page decode help for the console's `screen`: {0, 0, ALTCHAR, COL80, STORE80, PAGE2, MIXED, TEXT}
     output [7:0]  dbg_text_ss_o,
     // every slot write decoded in the shadowed ranges (text page or $2000-$9FFF), for slot_capture_check:
@@ -356,17 +355,14 @@ module apple_memory #(
 
     // ---- slot-capture instrumentation (see the port comment)
     reg [23:0] wr_sel_cnt_r, wr_e1_cnt_r, wr_push_cnt_r, wr_noe1_hi_cnt_r;
-    reg [31:0] wr_noe1_last_r;
     // the conditions are registered first (the address decode -> E1 -> FIFO-full -> counter enable path
     // failed clk_logic on a roll); the counters follow a clk later
     reg        sc_sel_q, sc_e1_q, sc_push_q, sc_noe1_q;
-    reg [31:0] sc_noe1_rec_q;
     always @(posedge a2bus_if.clk_logic) begin
         sc_sel_q  <= write_strobe && bus_addr_2000_9FFF;
         sc_e1_q   <= write_strobe && bus_addr_2000_9FFF && E1;
         sc_push_q <= write_strobe && bus_addr_2000_9FFF && E1 && sw_push_w;
         sc_noe1_q <= write_strobe && bus_addr_6000_9FFF && !E1;
-        sc_noe1_rec_q <= {1'b1, a2bus_if.m2b0, aux_mem_r, a2mem_if.LINEARIZE_MODE, raw_at_data_i, 2'b0, a2bus_if.data, a2bus_if.addr};
     end
     always @(posedge a2bus_if.clk_logic or negedge a2bus_if.device_reset_n) begin
         if (!a2bus_if.device_reset_n) begin
@@ -374,28 +370,22 @@ module apple_memory #(
             wr_e1_cnt_r    <= 24'd0;
             wr_push_cnt_r  <= 24'd0;
             wr_noe1_hi_cnt_r <= 24'd0;
-            wr_noe1_last_r <= 32'd0;
         end else if (slotcap_clr_i) begin
             wr_sel_cnt_r   <= 24'd0;
             wr_e1_cnt_r    <= 24'd0;
             wr_push_cnt_r  <= 24'd0;
             wr_noe1_hi_cnt_r <= 24'd0;
-            wr_noe1_last_r <= 32'd0;
         end else begin
             if (sc_sel_q)  wr_sel_cnt_r  <= wr_sel_cnt_r + 24'd1;
             if (sc_e1_q)   wr_e1_cnt_r   <= wr_e1_cnt_r + 24'd1;
             if (sc_push_q) wr_push_cnt_r <= wr_push_cnt_r + 24'd1;
-            if (sc_noe1_q) begin
-                wr_noe1_hi_cnt_r <= wr_noe1_hi_cnt_r + 24'd1;
-                wr_noe1_last_r <= sc_noe1_rec_q;
-            end
+            if (sc_noe1_q) wr_noe1_hi_cnt_r <= wr_noe1_hi_cnt_r + 24'd1;
         end
     end
     assign dbg_wr_sel_cnt_o   = wr_sel_cnt_r;
     assign dbg_wr_e1_cnt_o    = wr_e1_cnt_r;
     assign dbg_wr_push_cnt_o  = wr_push_cnt_r;
     assign dbg_wr_noe1_hi_cnt_o = wr_noe1_hi_cnt_r;
-    assign dbg_wr_noe1_last_o = wr_noe1_last_r;
     assign cap_evt_o  = write_strobe && (bus_addr_0400_0BFF || bus_addr_2000_9FFF);
     assign cap_e1_o   = E1;
     assign cap_addr_o = a2bus_if.addr;

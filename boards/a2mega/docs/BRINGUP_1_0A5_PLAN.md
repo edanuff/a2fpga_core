@@ -543,7 +543,15 @@ samples loses the cycle is what this build measures:
   end of the fill (all were in rows 186-199; none in $2000-$5FFF, where a
   mis-qualified E1 write would have left the same hole) or scattered.
   Bench: 21 cases PASS, including the sample before / centre / leading
-  ridge / after the pulse with Ed's two pulse shapes. Ed's other hypothesis,
+  ridge / after the pulse with Ed's two pulse shapes. Two farms of this
+  instrument missed the gate (21:08: the calibration bits crossing from
+  clk_mem unsynchronised, -4.8 ns, plus long push/record paths; 21:44 after
+  those fixes: 32/55 violations on the rb core's own thin cones and a
+  placer time-out, clk_mem_w on two quadrants), so the instrument was cut
+  to what the question needs (timeline rows 128 -> 64 samples, faults 8 ->
+  4, the last-record registers dropped, the window 239 -> 139 bytes) to
+  keep the placement of the capture path and the HyperRAM controller like
+  11bec917's. Ed's other hypothesis,
   that the fault is triggered on our socket side (an address/bank set-up the
   FPI only just accepts, so its /M2SEL and M2B0 for that cycle come out late
   or malformed while the Mega II still completes the write: the dashes are

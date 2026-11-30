@@ -130,41 +130,31 @@ module esp32_ospi_connector #(
     // the queue itself is gs_kbd_inject in the top, beside the accelerator):
     // a write of 56 pushes a key byte, a write of 57 with bit 7 set flushes the
     // queue, a read of either returns kbd_stat_i.  Tie kbd_stat_i low without it.
-    // Slot-capture instrumentation (apple_bus / apple_memory, 2026-11-29):
-    // 239 quasi-static bytes read through window index 58 (R = the byte at the index; W = the
-    // index 0-127, or 0x80 = clear the counters and captures) and 59 (W = the index, all 8 bits,
-    // for bytes 128 and up; R = the index).
-    //   0-2  sel   writes $2000-$9FFF, M2SEL asserted (apple_memory)
-    //   3-5  e1    of those, qualified E1 (M2B0 | aux)
-    //   6-8  push  of those, entered the shadow-write FIFO
-    //   9-11 nosel writes $2000-$9FFF with /M2SEL high at the address sample (apple_bus)
-    //  12-14 late  of those, /M2SEL low again at the data sample
-    //  15-18 last write $6000-$9FFF seen but not E1: addr lo, addr hi, data, flags
-    //  19-22 last nosel write: addr lo, addr hi, data, flags   (32-bit {flags, data, addr}, little-endian)
-    //  23    text soft switches {0,0,ALTCHAR,COL80,STORE80,PAGE2,MIXED,TEXT}
-    //  24    HyperRAM {init_done, cal_ok, 0, rd_arrival[4:0]}   (the spine cores; 0 elsewhere)
-    //  25    HyperRAM cal_tap (the IODELAY code chosen by the read-eye calibration)
-    //  26-29 HyperRAM cal_map[31:0]: bit b = eye bin b passed (the eye width per build)
-    //  30-32 nosel_b1: nosel writes with M2B0 = 1 (bank-01 writes the FPI did not tag, or whose /M2SEL was never seen)
-    //  33-35 noe1_hi: M2SEL writes in $6000-$9FFF not qualified E1 (E0 hires-2 writes + any posted write that lost its M2B0)
-    //  (layout from byte 36 on, 2026-11-29 night build; the console's slotcap decodes it)
-    //  36-39 the FIRST nosel_b1 cycle after a clear: addr lo, addr hi, data, flags {valid, m2b0_r, /M2SEL@data, M2B0@data, 0000}
-    //  40-119 raw-pin timeline frozen at the check's first fault: /M2SEL (40-55), M2B0 (56-71), PHI0 (72-87), R/W (88-103),
-    //        M2B0-latch marker (104-119), 128 samples each, one clk_logic per bit, bit 0 = the clk of the fault (newest)
-    //  120-122 RW_LATE count, 123-126 last {addr lo, hi, data, valid<<7}; 127-129 ADDR_MOVED count, 130-133 last {latched lo, hi, pins lo, hi}
-    //  134-136 MATCH, 137-139 MISS, 140-142 MISS_TO, 143-145 DATA_MISMATCH, 146-148 EXTRA,
-    //  149-151 BANK_MISMATCH posted 01/E1 captured not-E1, 152-154 BANK_MISMATCH posted 00/E0 captured E1
-    //  155-158 last DATA_MISMATCH {addr lo, hi, posted data, captured data}; 159-162 last EXTRA {addr lo, hi, data, flags}
-    //  163 the check's FIFO level; 164-165 the stamp (PH1 rises, 16 bits) of the first MATCH after a clear (FFFF = none)
-    //  166 records held (0-8); 167-230 the first 8 faults, 8 bytes each: lost addr lo, hi, data, flags {valid, kind[1:0]
-    //        (0 MISS, 1 MISS_TO, 2 BANK E1->E0, 3 BANK E0->E1), posted e1, captured e1, 000}, stamp lo, hi, cap data,
-    //        cap flags {valid, e1, rw_n, m2sel_n, m2b0, 000}; the lost flags' low three bits = the socket cycle BEFORE the
-    //        lost write: {class[1:0] (0 park read, 1 sync read, 2 sync write, 3 posted write), its bank bit 0}
-    //  231-238 MATCHes by that predecessor class, 16 bits each: park (231-232), sync read, sync write, posted (237-238)
-    input  wire [1911:0] dbg_slotcap_i,
+    // Slot-capture instrumentation (apple_bus / apple_memory / slot_capture_check, 2026-11-29):
+    // 139 quasi-static bytes read through window index 58 (R = the byte at the index; W = the
+    // index 0-127, or 0x80 = clear the counters and captures) and 59 (W = the index, all 8 bits;
+    // R = the index). Counters are 24-bit little-endian, read byte by byte (a counting one tears).
+    //   0-2 SEL  slot writes $2000-$9FFF with M2SEL at the address sample     3-5 E1   of those, M2B0 | aux
+    //   6-8 PUSH of those, into the shadow FIFO     9-11 NOSEL /M2SEL high at the address sample
+    //  12-14 LATE of NOSEL, /M2SEL low at the data sample   15-17 NOSEL_B1 of NOSEL, M2B0 = 1 (a count only)
+    //  18-20 NOE1_HI M2SEL writes in $6000-$9FFF not E1 (apple_memory DROPS them: a bank-01 write read as E0 lands here)
+    //  21 text soft switches {0,0,ALTCHAR,COL80,STORE80,PAGE2,MIXED,TEXT}
+    //  22 HyperRAM {init_done, cal_ok, 0, rd_arrival[4:0]}, 23 cal_tap, 24-27 cal_map (the spine cores; 0 elsewhere)
+    //  28-30 RW_LATE (a write latched as a read: R/W high at the address sample, low at the data sample)
+    //  31-33 ADDR_MOVED (address pins at the data sample != the latched address)
+    //  34-36 MATCH 37-39 MISS 40-42 MISS_TO 43-45 DATA_MISMATCH 46-48 EXTRA (slot_capture_check)
+    //  49-51 BANK_MISMATCH posted 01/E1 captured not-E1 (M2B0 read 0)   52-54 posted 00/E0 captured E1 (read 1)
+    //  55 the check's FIFO level  56-57 stamp (PH1 rises) of the first MATCH after a clear (FFFF = none)
+    //  58 fault records held (0-4)  59-66 MATCHes by the predecessor class, 16 bits each: park, sync read, sync write, posted
+    //  67-98 the first 4 faults, 8 bytes each: lost addr lo, hi, data, flags {valid, kind[1:0] (0 MISS, 1 MISS_TO,
+    //        2 BANK E1->E0, 3 BANK E0->E1), posted e1, captured e1, prev class[1:0], prev bank0}, stamp lo, hi,
+    //        cap data, cap flags {valid, e1, rw_n, m2sel_n, m2b0, 000}
+    //  99-138 raw-pin timeline frozen at the first fault: /M2SEL (99-106), M2B0 (107-114), PHI0 (115-122),
+    //        R/W (123-130), M2B0-latch marker (131-138); 64 samples each, one clk_logic per bit, bit 1 = the fault clk
+    input  wire [1111:0] dbg_slotcap_i,
+    output wire         slotcap_clr_o,       // one clk
     // M2B0 sample point (window 60, RW): {count mode, 0, count[5:0]}; power-up 0 = the parameter path (apple_bus)
     output wire [7:0]   slotcap_cfg_o,
-    output wire         slotcap_clr_o,       // one clk
     output wire        kbd_push_o,          // one clk: queue reg_wdata (kbd_data_o)
     output wire [7:0]  kbd_data_o,
     output wire        kbd_flush_o,         // one clk
@@ -458,9 +448,9 @@ module esp32_ospi_connector #(
     reg [63:0] slotcap_grp_r;
     reg [2:0]  slotcap_lo_r;
     reg [7:0]  slotcap_byte_r;
-    wire [1919:0] dbg_slotcap_pad_w = {8'h00, dbg_slotcap_i};      // 240 bytes = 30 groups
+    wire [1151:0] dbg_slotcap_pad_w = {40'h0, dbg_slotcap_i};      // 144 bytes = 18 groups
     always @(posedge clk) begin
-        slotcap_grp_r  <= (slotcap_idx_r[7:3] < 5'd30) ? dbg_slotcap_pad_w[64*slotcap_idx_r[7:3] +: 64] : 64'h0;
+        slotcap_grp_r  <= (slotcap_idx_r[7:3] < 5'd18) ? dbg_slotcap_pad_w[64*slotcap_idx_r[7:3] +: 64] : 64'h0;
         slotcap_lo_r   <= slotcap_idx_r[2:0];
         slotcap_byte_r <= slotcap_grp_r[8*slotcap_lo_r +: 8];
     end
