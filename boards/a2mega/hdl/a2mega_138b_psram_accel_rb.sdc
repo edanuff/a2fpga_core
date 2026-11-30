@@ -18,6 +18,8 @@ create_clock -name refclk135 -period 7.407 -waveform {0 3.703} [get_pins {i_dp/i
 create_clock -name clk_logic  -period 18.519 -waveform {0 9.259}     [get_pins {i_hr_pll/u_pll/PLL_inst/CLKOUT0}]
 create_clock -name clk_mem    -period 9.259  -waveform {0 4.630}     [get_pins {i_hr_pll/u_pll/PLL_inst/CLKOUT1}]
 create_clock -name clk_mem_90 -period 9.259  -waveform {2.315 6.944} [get_pins {i_hr_pll/u_pll/PLL_inst/CLKOUT2}]
+// the PSRAM CK pin, forwarded from clk_mem_90 by ODDR u_ck (write-pin constraints at the end)
+create_generated_clock -name hr_ck_pin -source [get_pins {i_hr_pll/u_pll/PLL_inst/CLKOUT2}] -master_clock clk_mem_90 -multiply_by 1 [get_ports {hr_ck}]
 
 // DDR3 (kept beside the spine for the accelerator): 27 MHz board-PLL tap
 // -> pll_ddr3 324 MHz -> the IP's 81 MHz app clock. The board PLL's
@@ -45,7 +47,7 @@ create_clock -name cm_life -period 15.0 [get_pins {i_dp/i_transceiver_bank/i_dp_
 // 2FF synchronisers (framebuffer write clk_logic -> read clk_pix; DP
 // pixel CDC clk_pix -> clk_sym; quasi-static debug/OSD CDC).
 // ---------------------------------------------------------------------
-set_clock_groups -asynchronous -group [get_clocks {clk}] -group [get_clocks {refclk135}] -group [get_clocks {clk_logic clk_mem clk_mem_90}] -group [get_clocks {clk100}] -group [get_clocks {clk_pix}] -group [get_clocks {clk_sym}] -group [get_clocks {cm_life}] -group [get_clocks {clk_pixel}] -group [get_clocks {clk4x}] -group [get_clocks {clk1x}]
+set_clock_groups -asynchronous -group [get_clocks {clk}] -group [get_clocks {refclk135}] -group [get_clocks {clk_logic clk_mem clk_mem_90 hr_ck_pin}] -group [get_clocks {clk100}] -group [get_clocks {clk_pix}] -group [get_clocks {clk_sym}] -group [get_clocks {cm_life}] -group [get_clocks {clk_pixel}] -group [get_clocks {clk4x}] -group [get_clocks {clk1x}]
 
 // UPAR arbiter multicycles — VENDOR-SANCTIONED: this exact exception set
 // (same register names) appears in Gowin's own PCIe reference project SDC
@@ -99,7 +101,7 @@ set_clock_uncertainty 0.5 -setup -from [get_clocks {clk_mem_90}]
 create_clock -name gs_ph2 -period 349.0 -waveform {209.4 349.0} [get_ports {gs_ph2}]
 // 105 MHz accelerator clock (gowin_acc_pll): 110 did not hold with the DDR3
 create_clock -name clk_gs -period 9.524 -waveform {0 4.762} [get_pins {i_gs_pll/u_pll/PLL_inst/CLKOUT0}]
-set_clock_groups -asynchronous -group [get_clocks {gs_ph2}] -group [get_clocks {clk_gs}] -group [get_clocks {clk100}] -group [get_clocks {clk}] -group [get_clocks {clk_logic clk_mem clk_mem_90}] -group [get_clocks {refclk135}] -group [get_clocks {clk_pix}] -group [get_clocks {clk_sym}] -group [get_clocks {cm_life}] -group [get_clocks {clk_pixel}] -group [get_clocks {clk4x}] -group [get_clocks {clk1x}]
+set_clock_groups -asynchronous -group [get_clocks {gs_ph2}] -group [get_clocks {clk_gs}] -group [get_clocks {clk100}] -group [get_clocks {clk}] -group [get_clocks {clk_logic clk_mem clk_mem_90 hr_ck_pin}] -group [get_clocks {refclk135}] -group [get_clocks {clk_pix}] -group [get_clocks {clk_sym}] -group [get_clocks {cm_life}] -group [get_clocks {clk_pixel}] -group [get_clocks {clk4x}] -group [get_clocks {clk1x}]
 set_clock_uncertainty 0.5 -setup -from [get_clocks {clk_gs}]
 
 // ---------------------------------------------------------------------
@@ -244,4 +246,57 @@ set_multicycle_path 1 -hold  -end -from [get_regs {u_acc/*rom_sel_*}] -to [get_r
 set_multicycle_path 2 -setup -end -from [get_regs {u_acc/u_copy/rom_wa_o* u_acc/u_copy/rom_wd_o* u_acc/u_copy/rom_we_o*}] -to [get_pins {u_acc/*mrom_*_s/ADA* u_acc/*mrom_*_s/DI* u_acc/*mrom_*_s/CEA u_acc/*mrom/bram/ADA* u_acc/*mrom/bram/DI* u_acc/*mrom/bram/CEA}]
 set_multicycle_path 1 -hold  -end -from [get_regs {u_acc/u_copy/rom_wa_o* u_acc/u_copy/rom_wd_o* u_acc/u_copy/rom_we_o*}] -to [get_pins {u_acc/*mrom_*_s/ADA* u_acc/*mrom_*_s/DI* u_acc/*mrom_*_s/CEA u_acc/*mrom/bram/ADA* u_acc/*mrom/bram/DI* u_acc/*mrom/bram/CEA}]
 
+// ---------------------------------------------------------------------
+// PSRAM (U10, APS6408L Xccela) write pins against CK, 2026-11-30.
+// Until now only the fabric side of the PHY was timed (controller ->
+// ODDR D0/D1, all clk_mem); nothing related the pins to each other, so a
+// placement that put part of i_hr_ctrl in a second clock quadrant
+// (clk_mem_w on PBR0 + PBR1) moved RWDS (the write data mask) against DQ
+// with 0 violations and corrupted every byte-masked write (two rolls on
+// 2026-11-29; calibration writes whole words, so it passed).
+// Datasheet, Table 29 "DDR timing parameters" (both the -7 133 MHz and
+// -9 109 MHz columns): tDS = DQ and DM input setup time 1.1 ns, tDH = DQ
+// and DM input hold time 1.1 ns. RWDS is the DM during writes. The part
+// is marked -3OBMx on the board; a faster grade only relaxes these.
+// CK: ODDR u_ck on clk_mem_90 (D0 = ck_en, D1 = 0), so CK rises at T/4
+// and falls at 3T/4 of the data cycle; DQ/RWDS: ODDRs on clk_mem, the
+// first byte on the pin for clk_mem high, the second for clk_mem low
+// (hyperram_phy_gw5a.sv). Centre-aligned: about T/4 = 2.31 ns each side
+// against 1.1 ns needed. Board traces are taken as matched (no skew term).
+// CE# (tCSP / tCHD 2.5 ns) changes only around bursts with CK gated off
+// and is not constrained here.
+// ---------------------------------------------------------------------
+// (hr_ck_pin, the CK pin, is defined after clk_mem_90 at the top: the clock groups name it)
+// Gowin's analyzer takes the generated clock's edge at its source pin with
+// zero delay and does not carry it through u_ck and the output buffer to
+// the pad (Required Clock Path Delay 0.000 in the 2026-11-30 reports); it
+// rejects a generated clock sourced at u_ck/CLK (TA2004), has no virtual
+// clocks, and its set_clock_latency -late/-early apply early to the latch
+// clock in setup, the opposite of what this check needs. So CK's own path
+// is folded into the output delays, per corner:
+//   CK path = clk_mem_90 tree to u_ck/CLK + ODDR tC2Q + output buffer tINS
+//   slow (setup): 2.414 + 1.289 + 2.819 = 6.522 ns
+//   fast (hold):  0.878 + 1.930         = 2.808 ns
+// The ODDR + buffer part is the same IOB cell and IO standard as DQ/RWDS
+// and is read off those pins. The tree part is taken equal to clk_mem's
+// tree to the DQ ODDRs in the clean placement (same PBR1 spine, adjacent
+// IOBs); the u_ck/D0 reports below measure the real clk_mem_90 tree on
+// every build, so check it against 2.414 / 0.878 when reading a report
+// (2026-11-30, two-quadrant placement, seed 20261129230546: 2.414 / 0.886).
+//   -max = tDS - CK slow = 1.1 - 6.522 = -5.422
+//   -min = -tDH - CK fast = -1.1 - 2.808 = -3.908
+// What the analyzer then compares is the clk_mem tree delay to the DQ/RWDS
+// ODDRs: setup slack = 0.715 + (2.414 - that delay), i.e. about +0.7 ns
+// for the clean placement and -0.8 ns when clk_mem spans two quadrants.
+set_output_delay -clock hr_ck_pin -max -5.422 [get_ports {hr_dq[*] hr_rwds}]
+set_output_delay -clock hr_ck_pin -min -3.908 [get_ports {hr_dq[*] hr_rwds}]
+set_output_delay -clock hr_ck_pin -clock_fall -max -5.422 -add_delay [get_ports {hr_dq[*] hr_rwds}]
+set_output_delay -clock hr_ck_pin -clock_fall -min -3.908 -add_delay [get_ports {hr_dq[*] hr_rwds}]
+
 report_timing -setup -max_paths 400 -max_common_paths 1
+// the PSRAM write pins against CK, both checks (the 400-path setup list above rarely reaches them)
+report_timing -setup -to_clock [get_clocks {hr_ck_pin}] -max_paths 40 -max_common_paths 1
+report_timing -hold -to_clock [get_clocks {hr_ck_pin}] -max_paths 40 -max_common_paths 1
+// the clk_mem_90 tree delay to the CK ODDR (Data Required Path), assumed above as 2.414 / 0.878
+report_timing -setup -to [get_pins {i_hr_ctrl/u_phy/u_ck/D0}] -max_paths 1
+report_timing -hold -to [get_pins {i_hr_ctrl/u_phy/u_ck/D0}] -max_paths 1
