@@ -1,25 +1,26 @@
 /*
  * FPGA Screen — OSD text output via XFER writes (a2mega ESP32 port).
  *
- * Port of a2n20v2-Enhanced firmware/fpga_screen.c with the a2mega OSD page
- * layout:
+ * Port of a2n20v2-Enhanced firmware/fpga_screen.c, with the same page layout:
  *
- *   - The text page is LINEAR: 40x24 Apple II screen codes at offset
- *     y*40+x in XFER space A2SPACE_OSD (the connector's 2 KB text RAM). No
- *     Apple II interleaved addressing, no even/odd byte packing, and no
- *     SDRAM write-accumulator flush constraints: the gateware does the
- *     placement. Who shows the page is the core's business and the same
- *     contract serves both: the PSRAM-spine a2mega cores lay it out as Apple
- *     II text page 1 and the Apple II text renderer reads it as its video
- *     bank 1 (osd_text_vram.sv / osd_text_bank_mux.sv, the a2fpga video-bank
- *     OSD); the DDR3 a2mega cores and the a2p25 paint it over the scan-out
- *     (osd_text_overlay.sv). Addresses 1024 + y*40+x are the aux half of each
- *     cell for 80 columns (video-bank cores, with COL80 forced); unused here.
+ *   - The OSD text page (XFER space A2SPACE_OSD, 2 KB in the connector) is
+ *     laid out as Apple II text page 1: byte address {A, aux} for Apple
+ *     address $0400 + A, A = (y & 7) * $80 + (y >> 3) * $28 + x. The main
+ *     byte of each character is at the even address, the aux byte (the extra
+ *     column of 80-column text) at the odd one. This is the Enhanced's SDRAM
+ *     page (0x020800 + (0x50 * (y >> 3)) + ((y & 7) << 8) + (x << 1)) without
+ *     the base. The PSRAM-spine cores show it through the Apple II renderer
+ *     as video bank 1; the DDR3 cores and the a2p25 paint it with the OSD
+ *     overlay. Firmware and gateware must agree: a core from before
+ *     2026-11-30 expects the old linear y*40+x layout.
  *
- *   - The OSD space is write-only from the ESP32 side, so a local 960-byte
- *     shadow of the page is kept. The shadow also enables real scrolling:
- *     unlike the BL616 v1 (cursor wrapped to the top), a newline past the
- *     bottom row scrolls the page up one line.
+ *   - The space is write-only from the ESP32 side, so the whole page is
+ *     mirrored here (s_page, as written to the FPGA) next to a linear 40x24
+ *     copy for the telnet mirror (s_shadow). A run of characters in a row is
+ *     contiguous in the page (every other byte), so it goes out as one XFER
+ *     that carries the aux bytes between from the mirror. The mirror also
+ *     enables real scrolling: unlike the BL616 v1 (cursor wrapped to the
+ *     top), a newline past the bottom row scrolls the page up one line.
  *
  * Characters are stored as Apple II screen codes: ASCII + 128 for normal
  * text, $00-$3F for inverse (uppercase + symbols only).
@@ -31,9 +32,11 @@
 
 #define SCREEN_W  FPGA_SCREEN_W
 #define SCREEN_H  FPGA_SCREEN_H
-#define OSD_SIZE  (SCREEN_W * SCREEN_H)          /* 960 bytes */
+#define OSD_SIZE  (SCREEN_W * SCREEN_H)          /* 960 characters */
+#define PAGE_SIZE 2048                           /* text page 1, main + aux */
 
-static uint8_t s_shadow[OSD_SIZE];               /* local copy (space is WO) */
+static uint8_t s_shadow[OSD_SIZE];               /* linear copy, telnet mirror */
+static uint8_t s_page[PAGE_SIZE];                /* the FPGA page (space is WO) */
 static volatile uint32_t s_gen;                  /* bumped on any shadow write
                                                     (telnet mirror repaint cue) */
 static int cursor_h = 0;
@@ -62,28 +65,44 @@ static uint8_t screen_code(uint8_t c)
     return (uint8_t)(c + 128);
 }
 
-static uint32_t screen_addr(int x, int y)
+/* Page byte address of the main byte of cell (x, y) */
+static uint32_t page_addr(int x, int y)
 {
-    return (uint32_t)(y * SCREEN_W + x);
+    return (uint32_t)((((y & 7) << 7) + (y >> 3) * SCREEN_W + x) << 1);
+}
+
+static void set_cell(int x, int y, uint8_t code)
+{
+    s_shadow[y * SCREEN_W + x] = code;
+    s_page[page_addr(x, y)] = code;
+}
+
+static void write_page(void)
+{
+    fpga_mem_write(A2SPACE_OSD, 0, s_page, PAGE_SIZE);
 }
 
 void fpga_screen_clear(void)
 {
     memset(s_shadow, 0xA0, OSD_SIZE);
+    memset(s_page, 0xA0, PAGE_SIZE);
     s_gen++;
-    fpga_mem_write(A2SPACE_OSD, 0, s_shadow, OSD_SIZE);
+    write_page();
     wrap_pending = false;
     cursor_h = 0;
     cursor_v = 0;
 }
 
-/* Scroll the page up one line (shadow + full-page repaint). */
+/* Scroll the page up one line (mirror + full-page repaint). */
 static void scroll_up(void)
 {
     memmove(s_shadow, s_shadow + SCREEN_W, OSD_SIZE - SCREEN_W);
     memset(s_shadow + OSD_SIZE - SCREEN_W, 0xA0, SCREEN_W);
+    for (int y = 0; y < SCREEN_H; y++)
+        for (int x = 0; x < SCREEN_W; x++)
+            s_page[page_addr(x, y)] = s_shadow[y * SCREEN_W + x];
     s_gen++;
-    fpga_mem_write(A2SPACE_OSD, 0, s_shadow, OSD_SIZE);
+    write_page();
 }
 
 static void newline(void)
@@ -97,13 +116,13 @@ static void newline(void)
     }
 }
 
-/* Flush a run of characters (already placed in the shadow) as one
- * contiguous XFER write. */
+/* Flush a run of characters in one row (already placed in the mirror) as
+ * one contiguous XFER: main, aux, main, ... ending on the last main byte. */
 static void flush_line(int start_h, int start_v, int nchars)
 {
     if (nchars > 0) {
-        uint32_t addr = screen_addr(start_h, start_v);
-        fpga_mem_write(A2SPACE_OSD, addr, &s_shadow[addr], (uint16_t)nchars);
+        uint32_t addr = page_addr(start_h, start_v);
+        fpga_mem_write(A2SPACE_OSD, addr, &s_page[addr], (uint16_t)(2 * nchars - 1));
     }
 }
 
@@ -117,10 +136,10 @@ void fpga_screen_putchar(uint8_t c)
 
     if (wrap_pending) newline();
 
-    uint32_t addr = screen_addr(cursor_h, cursor_v);
-    s_shadow[addr] = screen_code(c);
+    uint32_t addr = page_addr(cursor_h, cursor_v);
+    set_cell(cursor_h, cursor_v, screen_code(c));
     s_gen++;
-    fpga_mem_write(A2SPACE_OSD, addr, &s_shadow[addr], 1);
+    fpga_mem_write(A2SPACE_OSD, addr, &s_page[addr], 1);
 
     cursor_h++;
     if (cursor_h >= SCREEN_W) {
@@ -157,7 +176,7 @@ void fpga_screen_puts(const char *str)
             start_v = cursor_v;
         }
 
-        s_shadow[screen_addr(cursor_h, cursor_v)] = screen_code(c);
+        set_cell(cursor_h, cursor_v, screen_code(c));
         s_gen++;
         count++;
 

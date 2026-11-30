@@ -21,8 +21,9 @@
 // The a2fpga OSD is the video-bank mechanism: with video_control_if.enable
 // the shared renderer (apple_video_gen) fetches text from video bank 1 with
 // forced modes. On the a2mega PSRAM-spine cores bank 1 is not in the shadow
-// memory: it is the OSD text page RAM the ESP32 writes (osd_text_vram,
-// APPLE_LAYOUT = 1, inside esp32_ospi_connector). This module sits on the
+// memory: it is the OSD text page RAM inside esp32_ospi_connector (XFER
+// SPACE 1), which the ESP32 writes in Apple II text page 1 layout, byte
+// address {A[9:0], aux} for Apple address $0400 + A. This module sits on the
 // renderer's fetch interface:
 //
 //   - bank 0: passed to apple_memory unchanged (which then only ever sees

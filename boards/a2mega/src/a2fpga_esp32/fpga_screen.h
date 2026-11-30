@@ -1,11 +1,9 @@
 /*
  * FPGA Screen — OSD text output via XFER writes to the OSD text page.
  *
- * a2mega version: the OSD text page is a LINEAR 40x24 array of Apple II
- * screen codes at offset y*40+x in XFER space A2SPACE_OSD (shown by the
- * Apple II text renderer through video bank 1 on the PSRAM-spine cores, by
- * osd_text_overlay.sv on the others; see fpga_screen.c). Same public API as
- * the a2n20v2-Enhanced version.
+ * a2mega version: the OSD text page in XFER space A2SPACE_OSD is laid out
+ * as Apple II text page 1, as on the a2n20v2-Enhanced (see fpga_screen.c).
+ * Same public API as the a2n20v2-Enhanced version.
  */
 
 #ifndef _FPGA_SCREEN_H

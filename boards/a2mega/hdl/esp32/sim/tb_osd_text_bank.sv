@@ -1,20 +1,22 @@
 //
 // The ESP32's menu/console text through the Apple II text renderer by the
 // video-bank mechanism (a2mega PSRAM-spine cores): video bank 1 is the OSD
-// text page RAM, answered by osd_text_bank_mux; bank 0 is the shadow memory.
+// text page RAM (XFER SPACE 1, written by the ESP32 in Apple II text page 1
+// layout), answered by osd_text_bank_mux; bank 0 is the shadow memory.
 //
-// Real RTL: osd_text_vram (APPLE_LAYOUT 1), osd_text_bank_mux, apple_memory
+// Real RTL: osd_text_bank_mux, apple_memory
 // (a2mega), hyperram_ports_if / hyperram_ports with the a2mega 7-port map,
 // ddr3_debug_reader on port 6 as in top.sv, and apple_video_gen with a
-// video_control_if carrying the connector's registers. Around them: an
-// Apple II bus driver, the ESP32's XFER writes at link rate, framebuffer /
+// video_control_if carrying the connector's registers. Around them: the
+// connector's text RAM (its inline 2048 x 8 array, same code), an Apple II
+// bus driver, the ESP32's XFER writes at link rate as fpga_screen.c issues
+// them (whole page, row runs with the aux bytes between), framebuffer /
 // DOC load on the other ports, the scan timing of scan_timer +
 // framebuffer_writer, and hr_ctrl_model as the memory.
 //
 // Cases:
 //   1  the Apple writes its text screen (bank 0, through the shadow)
-//   2  the ESP32 writes a 960-byte page at link rate: the RAM holds it in
-//      Apple text layout; writes past row 23 are dropped
+//   2  the ESP32 writes a whole 2 KB page at link rate
 //   3  takeover off: the renderer fetches bank 0 and shows the Apple's text
 //      in the Apple's colours
 //   4  takeover on: bank 1 from the RAM, the ESP32's text in the forced
@@ -23,7 +25,8 @@
 //   6  80 columns: the ESP32 writes the aux half, COL80 forced
 //   7  single characters and partial rows, shown on the next frame
 //   8  SHR on: bank 1 still served from the RAM; bank 0 back to dummies
-//   9  slot write storm at 1 MHz while the ESP32 repaints: shadow FIFO,
+//   9  slot write storm at 1 MHz while the ESP32 repaints the whole page
+//      back to back: shadow FIFO,
 //      drops, and the memory never sees an OSD access
 //  10  debug reads on port 6 while the menu is up
 // Every case ends with a compare of the Apple's shadow against a software
@@ -170,13 +173,18 @@ module tb_osd_text_bank;
         .vram_addr_o (osd_ra), .vram_data_i (osd_rq)
     );
 
+    // esp32_ospi_connector's SPACE 1 RAM (port A: XFER writes; port B:
+    // registered read, clocked by clk_logic on the video-bank cores)
     logic        osd_we = 1'b0;
     logic [10:0] osd_wa = 11'd0;
     logic [7:0]  osd_wd = 8'd0;
-    osd_text_vram #(.APPLE_LAYOUT(1)) u_vram (
-        .clk (clk), .we_i (osd_we), .waddr_i (osd_wa), .wdata_i (osd_wd),
-        .rclk (clk), .raddr_i (osd_ra), .rdata_o (osd_rq)
-    );
+    reg   [7:0]  osd_vram [0:2047];
+    reg   [7:0]  osd_q;
+    assign osd_rq = osd_q;
+    always @(posedge clk) begin
+        if (osd_we) osd_vram[osd_wa] <= osd_wd;
+        osd_q <= osd_vram[osd_ra];
+    end
 
     pixel_stream_if ps ();
     apple_video_gen #(.VRAM_READ_LATENCY(20), .PIXEL_START_TICK(10)) u_gen (
@@ -278,11 +286,12 @@ module tb_osd_text_bank;
     // The Apple's shadow as apple_memory lays it out, per byte
     bit [31:0] a2_exp  [0:(1<<21)-1];
     bit [3:0]  a2_mask [0:(1<<21)-1];
-    // The ESP32's pages as the firmware holds them: main y*40+x, aux likewise
+    // The screen as the firmware means it: main and aux character of cell
+    // y*40+x, and the page as the firmware mirrors it (fpga_screen.c
+    // s_page): Apple layout, byte {A[9:0], aux}
     bit [7:0]  page [0:959];
     bit [7:0]  apage [0:959];
-    // The text RAM as it must be: Apple layout {A[9:0], aux}
-    bit [7:0]  vram_exp [0:2047];
+    bit [7:0]  img [0:2047];
     bit [7:0]  rom  [0:4095];
     initial $readmemh("video.hex", rom);
 
@@ -334,13 +343,13 @@ module tb_osd_text_bank;
         check(shadow_drop == 8'd0, $sformatf("%s: shadow FIFO drops = %0d", what, shadow_drop));
     endtask
 
-    // The text RAM against its model, every byte
+    // The text RAM against the firmware's mirror, every byte
     task automatic check_vram(input string what);
         int bad = 0;
         for (int i = 0; i < 2048; i++)
-            if (u_vram.mem[i] !== vram_exp[i]) begin
+            if (osd_vram[i] !== img[i]) begin
                 bad++;
-                if (bad <= 3) $display("  vram %03x: %02x want %02x", i, u_vram.mem[i], vram_exp[i]);
+                if (bad <= 3) $display("  vram %03x: %02x want %02x", i, osd_vram[i], img[i]);
             end
         check(bad == 0, $sformatf("%s: %0d text RAM bytes wrong", what, bad));
     endtask
@@ -518,28 +527,52 @@ module tb_osd_text_bank;
         bus_rw_n <= 1'b1;
     endtask
 
-    // One XFER write into SPACE 1, one byte per SCLK. addr[10] = aux half.
-    task automatic esp_xfer(input int start, input int n);
-        for (int k = 0; k < n; k++) begin
-            automatic int a = start + k;
-            automatic int i = a & 1023;
-            automatic bit aux = a[10];
-            automatic logic [7:0] d = (i < 960) ? (aux ? apage[i] : page[i]) : 8'h55;
+    // One XFER write into SPACE 1 from the mirror, one byte per SCLK
+    task automatic esp_xfer(input int addr, input int len);
+        for (int k = 0; k < len; k++) begin
             repeat (ESP_CLKS - 1) @(posedge clk);
-            osd_wa <= 11'(a); osd_wd <= d; osd_we <= 1'b1;
+            osd_wa <= 11'(addr + k); osd_wd <= img[addr + k]; osd_we <= 1'b1;
             @(posedge clk);
             osd_we <= 1'b0;
-            if (i < 960) begin
-                automatic logic [15:0] ad = row_addr(i / 40) + 16'(i % 40);
-                vram_exp[{ad[9:0], aux}] = d;
-            end
         end
-        repeat (6) @(posedge clk);          // the RAM's write pipeline
+        repeat (2) @(posedge clk);
     endtask
 
-    integer seed = 20261130;
+    function automatic int page_addr(input int i);       // main byte of cell i
+        page_addr = 2 * int'(row_addr(i / 40) - 16'h0400 + 16'(i % 40));
+    endfunction
+
+    // A run of n cells in one row, as fpga_screen.c flush_line sends it
+    // (main, aux, ..., main) — or with the last aux byte too (aux = 1)
+    task automatic esp_cells(input int i, input int n, input bit aux = 1'b0);
+        for (int k = 0; k < n; k++) begin
+            img[page_addr(i + k)]     = page[i + k];
+            img[page_addr(i + k) + 1] = apage[i + k];
+        end
+        esp_xfer(page_addr(i), 2 * n - (aux ? 0 : 1));
+    endtask
+
+    // The whole page (clear / scroll repaint)
+    task automatic esp_page();
+        for (int i = 0; i < 960; i++) begin
+            img[page_addr(i)]     = page[i];
+            img[page_addr(i) + 1] = apage[i];
+        end
+        esp_xfer(0, 2048);
+    endtask
+
+    // xorshift32: $urandom(seed) reseeds on every call (the argument is an
+    // input), which returned the same value each time and made every
+    // "random" page one repeated character
+    logic [31:0] seed = 32'd20261130;
+    function automatic [31:0] rnd();
+        seed = seed ^ (seed << 13);
+        seed = seed ^ (seed >> 17);
+        seed = seed ^ (seed << 5);
+        return seed;
+    endfunction
     task automatic page_random();
-        for (int i = 0; i < 960; i++) page[i] = no_flash(8'($urandom(seed)));
+        for (int i = 0; i < 960; i++) page[i] = no_flash(8'(rnd()));
     endtask
 
     task automatic wait_shadow_idle();
@@ -576,18 +609,33 @@ module tb_osd_text_bank;
 
     task automatic storm(input int n, input int period);
         for (int i = 0; i < n; i++) begin
-            automatic int sel = $urandom(seed) % 4;
-            automatic logic [15:0] a = (sel < 2) ? 16'h0400 + 16'($urandom(seed) % 2048)
-                                                 : 16'h2000 + 16'($urandom(seed) % 16384);
-            bus_write(a, no_flash(8'($urandom(seed))), sel[0], period);
+            automatic int sel = rnd() % 4;
+            automatic logic [15:0] a = (sel < 2) ? 16'h0400 + 16'(rnd() % 2048)
+                                                 : 16'h2000 + 16'(rnd() % 16384);
+            bus_write(a, no_flash(8'(rnd())), sel[0], period);
         end
     endtask
 
+    // The ESP32 repainting the whole page back to back while esp_bg is set
+    // (a separate process rather than fork/join: Verilator 5.034's timing
+    // scheduler asserted, m_join, on the forked version of case 9)
+    logic   esp_bg = 1'b0, esp_bg_busy = 1'b0;
+    integer esp_bg_pages = 0;
+    initial forever begin
+        @(posedge clk);
+        if (esp_bg) begin
+            esp_bg_busy = 1'b1;
+            page_random();
+            esp_page();
+            esp_bg_pages = esp_bg_pages + 1;
+            esp_bg_busy = 1'b0;
+        end
+    end
+
     integer t0, n0, fifo_ctl, rd0;
     initial begin
-        for (int i = 0; i < 960; i++) begin page[i] = 8'h00; apage[i] = 8'h00; end
-        for (int i = 0; i < 2048; i++) vram_exp[i] = 8'h00;
-        for (int i = 0; i < 2048; i++) u_vram.mem[i] = 8'h00;
+        for (int i = 0; i < 960; i++) begin page[i] = 8'hA0; apage[i] = 8'hA0; end
+        for (int i = 0; i < 2048; i++) begin img[i] = 8'hA0; osd_vram[i] = 8'h00; end
         repeat (10) @(posedge clk);
         rst_n = 1'b1; sys_rst_n = 1'b1;
         wait (hr_init_done);
@@ -601,15 +649,12 @@ module tb_osd_text_bank;
         check_mem("case 1");
 
         // ---- 2
-        $display("case 2: 960-byte page at link rate, then writes past row 23");
+        $display("case 2: whole 2 KB page at link rate");
         page_random();
         t0 = cyc;
-        esp_xfer(0, 960);
+        esp_page();
         $display("  page in the text RAM %0d clk after the XFER started", cyc - t0);
         check_vram("case 2");
-        esp_xfer(960, 64);
-        esp_xfer(1024 + 960, 64);
-        check_vram("case 2, past row 23 dropped");
 
         // ---- 3 / 4 / 5
         $display("case 3: takeover off");
@@ -624,8 +669,8 @@ module tb_osd_text_bank;
 
         // ---- 6
         $display("case 6: 80 columns");
-        for (int i = 0; i < 960; i++) apage[i] = no_flash(8'($urandom(seed)));
-        esp_xfer(1024, 960);
+        for (int i = 0; i < 960; i++) apage[i] = no_flash(8'(rnd()));
+        for (int r = 0; r < 24; r++) esp_cells(r * 40, 40, 1'b1);    // row runs, aux included
         check_vram("case 6");
         osd_col80 = 1'b1;
         frame_check(2, 4'd15, 4'd2, 1'b1, "bank 1, 80 columns");
@@ -635,14 +680,14 @@ module tb_osd_text_bank;
         // ---- 7
         $display("case 7: single characters and partial rows");
         for (int k = 0; k < 40; k++) begin
-            automatic int i = $urandom(seed) % 960;
-            page[i] = no_flash(8'($urandom(seed)));
-            esp_xfer(i, 1);
+            automatic int i = rnd() % 960;
+            page[i] = no_flash(8'(rnd()));
+            esp_cells(i, 1);
         end
         for (int k = 0; k < 6; k++) begin
-            automatic int r = $urandom(seed) % 24, c = $urandom(seed) % 30, n = 1 + $urandom(seed) % 10;
-            for (int i = 0; i < n; i++) page[r * 40 + c + i] = no_flash(8'($urandom(seed)));
-            esp_xfer(r * 40 + c, n);
+            automatic int r = rnd() % 24, c = rnd() % 30, n = 1 + rnd() % 10;
+            for (int i = 0; i < n; i++) page[r * 40 + c + i] = no_flash(8'(rnd()));
+            esp_cells(r * 40 + c, n);
         end
         check_vram("case 7");
         frame_check(2, 4'd15, 4'd2, 1'b0, "bank 1 after small writes");
@@ -671,15 +716,15 @@ module tb_osd_text_bank;
         check_mem("case 9 control");
         stats_clear();
         n0 = n_p6_wr; rd0 = n_vid_rd;
-        fork
-            storm(30000, BUS_CLKS);
-            begin
-                for (int k = 0; k < 100; k++) begin page_random(); esp_xfer(0, 960); end
-            end
-        join
+        esp_bg = 1'b1;                      // background repaints (process below)
+        storm(30000, BUS_CLKS);
+        esp_bg = 1'b0;
+        wait (!esp_bg_busy);
+        $display("  ESP32 repainted the page %0d times during the storm", esp_bg_pages);
+        check(esp_bg_pages >= 40, "too few repaints overlapped the storm");
         wait_shadow_idle();
         $display("  %-38s FIFO max %0d/16, drops %0d, shadow write wait max %0d clk",
-                 "storm + 100 page repaints", fifo_max, shadow_drop, wait_max[2]);
+                 "storm + page repaints", fifo_max, shadow_drop, wait_max[2]);
         check(n_p6_wr == n0, "a write was issued on port 6");
         check(n_vid_rd == rd0, $sformatf("%0d shadow reads while the menu was up", n_vid_rd - rd0));
         check(fifo_max <= fifo_ctl + 1, $sformatf("FIFO level %0d with the ESP32 writing against %0d without", fifo_max, fifo_ctl));
@@ -690,8 +735,8 @@ module tb_osd_text_bank;
         // ---- 10
         $display("case 10: debug reads while the menu is up");
         for (int k = 0; k < 100; k++) begin
-            automatic logic [20:0] a = (k[0]) ? SHADOW_WORD_BASE + 21'h200 + 21'($urandom(seed) % 512)
-                                              : UNIFIED_BASE + 21'($urandom(seed) % 4096);
+            automatic logic [20:0] a = (k[0]) ? SHADOW_WORD_BASE + 21'h200 + 21'(rnd() % 512)
+                                              : UNIFIED_BASE + 21'(rnd() % 4096);
             automatic int guard = 0;
             dbg_addr <= a; dbg_go <= 1'b1;
             @(posedge clk);
@@ -700,7 +745,7 @@ module tb_osd_text_bank;
             while (dbg_busy && guard < 100_000) begin @(posedge clk); guard++; end
             check(!dbg_busy, "debug read never completed");
             check(dbg_data === u_hr.mem[a], $sformatf("debug read %05x: %08x want %08x", a, dbg_data, u_hr.mem[a]));
-            repeat (20 + $urandom(seed) % 60) @(posedge clk);
+            repeat (20 + rnd() % 60) @(posedge clk);
         end
         check(n_dbg_rd == 100, $sformatf("%0d debug reads reached the memory (want 100)", n_dbg_rd));
         load_on = 1'b0;

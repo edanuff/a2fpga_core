@@ -458,11 +458,11 @@ module top #(
     // The ESP32's menu/console text. On the PSRAM-spine cores it is the
     // a2fpga video-bank OSD: the ESP32's video_control_if drives the shared
     // renderer (forced text mode, video bank 1) and the renderer's bank-1
-    // fetches are answered from the OSD text page RAM (laid out as Apple II
-    // text page 1) by osd_text_bank_mux. The DDR3 cores, and a spine core
-    // built with A2MEGA_OSD_OVERLAY (bring-up fallback: readable without
-    // bus clocks or a released Apple II), paint the page over the scan-out
-    // with osd_text_overlay instead. Never both. See
+    // fetches are answered from the OSD text page RAM (Apple II text page 1
+    // layout, written so by the ESP32) by osd_text_bank_mux. The DDR3 cores,
+    // and a spine core built with A2MEGA_OSD_OVERLAY (bring-up fallback:
+    // readable without bus clocks or a released Apple II), paint the same
+    // page over the scan-out with osd_text_overlay instead. Never both. See
     // boards/a2mega/docs/ESP32_ENHANCED_PORT.md.
 `ifdef A2MEGA_PSRAM_SPINE
 `ifndef A2MEGA_OSD_OVERLAY
@@ -2365,12 +2365,7 @@ module top #(
         .USE_CRC(0),
         .IDLE_TO_CYC(5_400_000),  // ~100ms at 54MHz
         .CLOCK_SPEED_HZ(CLOCK_SPEED_HZ),
-        .EVT_LOG(`A2_INSTR_EVENT_LOG),  // a2mega_profile.vh (1 under GS_SOCKET)
-`ifdef A2MEGA_OSD_VIDEO_BANK
-        .OSD_APPLE_LAYOUT(1)            // text page = the renderer's video bank 1
-`else
-        .OSD_APPLE_LAYOUT(0)
-`endif
+        .EVT_LOG(`A2_INSTR_EVENT_LOG)   // a2mega_profile.vh (1 under GS_SOCKET)
     ) esp32_ospi (
         .clk(clk_logic_w),
         .rst_n(device_reset_n_w),

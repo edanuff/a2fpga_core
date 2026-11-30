@@ -6,6 +6,7 @@
 #   - the USB-Ethernet protocol helpers (usbeth_proto.c: CDC descriptors,
 #     ECM MAC string, NCM NTB16)
 #   - the hub-port enumeration retry ladder (usbhub_retry.c)
+#   - the OSD text page writer (fpga_screen.c): Apple II text page 1 layout
 set -e
 cd "$(dirname "$0")"
 OUT="${TMPDIR:-/tmp}"
@@ -25,3 +26,7 @@ cc -std=c11 -Wall -Wextra -I../.. -I. \
    -o "$OUT/test_usbhub_retry" \
    test_usbhub_retry.c ../../usbhub_retry.c
 "$OUT/test_usbhub_retry"
+cc -std=c11 -Wall -Wextra -I../.. -I. \
+   -o "$OUT/test_fpga_screen" \
+   test_fpga_screen.c ../../fpga_screen.c
+"$OUT/test_fpga_screen"

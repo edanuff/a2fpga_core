@@ -19,8 +19,10 @@
 // The a2n20v2-Enhanced BL616 shows its menu by writing the Apple II shadowed
 // text page in SDRAM and flipping the video path. On the a2mega the shadow
 // lives in DDR3 behind the port arbiter, so the ESP32 instead writes 40x24
-// Apple II screen codes into a dedicated BSRAM page (XFER SPACE 1, linear
-// y*40+x) and this module paints it directly over the framebuffer output —
+// Apple II screen codes into a dedicated BSRAM page (XFER SPACE 1, Apple II
+// text page 1 layout: byte address {A[9:0], aux} for Apple address $0400 + A,
+// the main byte of each character at the even address) and this module
+// paints it directly over the framebuffer output —
 // opaque when enabled, so the menu is visible even when the Apple II video
 // path is dead.
 //
@@ -112,8 +114,11 @@ module osd_text_overlay #(
     reg [4:0] char_row_r;   // 0..23
     reg       vactive_r;
 
-    // row * 40 = (row << 5) + (row << 3)
-    wire [10:0] row_base = ({6'b0, char_row_r} << 5) + ({6'b0, char_row_r} << 3);
+    // Apple text address of the row (offset from $0400): (row & 7) * $80 +
+    // (row >> 3) * $28, with (row >> 3) * 40 = (third << 5) + (third << 3)
+    wire [1:0] row_third = char_row_r[4:3];
+    wire [9:0] row_base  = {char_row_r[2:0], 7'd0} +
+                           ({8'd0, row_third} << 5) + ({8'd0, row_third} << 3);
 
     // ------------------------------------------------------------------------
     // Horizontal cell walker with one-cell prefetch
@@ -210,7 +215,7 @@ module osd_text_overlay #(
             //   cell end: latch the glyph row for display in the next cell
             if (running_r && cell_r < 6'd40) begin
                 if (gpx_r == 3'd0 && hrep_r == 3'd0)
-                    vram_addr_o <= row_base + {5'b0, cell_r};
+                    vram_addr_o <= {row_base + {4'b0, cell_r}, 1'b0};   // main byte
                 if (gpx_r == 3'd1 && hrep_r == 3'd0)
                     viderom_a_r <= charRomAddr(vram_data_i, glyph_line_r);
             end
