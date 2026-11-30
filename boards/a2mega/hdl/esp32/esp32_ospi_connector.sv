@@ -131,7 +131,7 @@ module esp32_ospi_connector #(
     // a write of 56 pushes a key byte, a write of 57 with bit 7 set flushes the
     // queue, a read of either returns kbd_stat_i.  Tie kbd_stat_i low without it.
     // Slot-capture instrumentation (apple_bus / apple_memory, 2026-11-29):
-    // 231 quasi-static bytes read through window index 58 (R = the byte at the index; W = the
+    // 239 quasi-static bytes read through window index 58 (R = the byte at the index; W = the
     // index 0-127, or 0x80 = clear the counters and captures) and 59 (W = the index, all 8 bits,
     // for bytes 128 and up; R = the index).
     //   0-2  sel   writes $2000-$9FFF, M2SEL asserted (apple_memory)
@@ -158,8 +158,10 @@ module esp32_ospi_connector #(
     //  163 the check's FIFO level; 164-165 the stamp (PH1 rises, 16 bits) of the first MATCH after a clear (FFFF = none)
     //  166 records held (0-8); 167-230 the first 8 faults, 8 bytes each: lost addr lo, hi, data, flags {valid, kind[1:0]
     //        (0 MISS, 1 MISS_TO, 2 BANK E1->E0, 3 BANK E0->E1), posted e1, captured e1, 000}, stamp lo, hi, cap data,
-    //        cap flags {valid, e1, rw_n, m2sel_n, m2b0, 000}
-    input  wire [1847:0] dbg_slotcap_i,
+    //        cap flags {valid, e1, rw_n, m2sel_n, m2b0, 000}; the lost flags' low three bits = the socket cycle BEFORE the
+    //        lost write: {class[1:0] (0 park read, 1 sync read, 2 sync write, 3 posted write), its bank bit 0}
+    //  231-238 MATCHes by that predecessor class, 16 bits each: park (231-232), sync read, sync write, posted (237-238)
+    input  wire [1911:0] dbg_slotcap_i,
     // M2B0 sample point (window 60, RW): {count mode, 0, count[5:0]}; power-up 0 = the parameter path (apple_bus)
     output wire [7:0]   slotcap_cfg_o,
     output wire         slotcap_clr_o,       // one clk
@@ -454,7 +456,7 @@ module esp32_ospi_connector #(
     // of latency is invisible to the firmware.
     reg [7:0] slotcap_byte_r;
     always @(posedge clk)
-        slotcap_byte_r <= (slotcap_idx_r < 8'd231) ? dbg_slotcap_i[8*slotcap_idx_r +: 8] : 8'h00;
+        slotcap_byte_r <= (slotcap_idx_r < 8'd239) ? dbg_slotcap_i[8*slotcap_idx_r +: 8] : 8'h00;
     wire [7:0] slotcap_byte_w = slotcap_byte_r;
     wire rst_reg_wr_w = reg_wr_req && reg_idx == REG_A2_RST_RELEASE;
     // hardware arm: at the machine's own reset end (por_done), or - ARM_EARLY - already

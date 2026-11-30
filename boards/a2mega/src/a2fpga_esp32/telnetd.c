@@ -337,7 +337,7 @@ static void tn_console_line(void *ctx, const char *line)
  * in E1 lost its M2B0 (the "last !E1" capture holds it), one in E1 but not in PUSH
  * hit a full shadow FIFO (reg 0x74 counts those too). */
 #define SLOTCAP_IDX  58
-#define SLOTCAP_LEN  231
+#define SLOTCAP_LEN  239
 
 static void slotcap_read(uint8_t b[SLOTCAP_LEN])
 {
@@ -434,6 +434,11 @@ void slotcap_format_tl(const uint8_t b[SLOTCAP_LEN], void (*out)(void *ctx, cons
              b[156], b[155], b[157], b[158], b[160], b[159], b[161], b[162]);
     out(ctx, l);
     static const char *kind[4] = { "MISS", "MISS_TO", "BANK E1->E0", "BANK E0->E1" };
+    static const char *pcls[4] = { "park read", "sync read", "sync write", "posted write" };
+    snprintf(l, sizeof(l), "SLOTCAP MATCH by predecessor: park %u sync-read %u sync-write %u posted %u",
+             (unsigned)b[231] | ((unsigned)b[232] << 8), (unsigned)b[233] | ((unsigned)b[234] << 8),
+             (unsigned)b[235] | ((unsigned)b[236] << 8), (unsigned)b[237] | ((unsigned)b[238] << 8));
+    out(ctx, l);
     unsigned n = b[166] & 0x0F;
     if (n > 8) n = 8;
     for (unsigned i = 0; i < n; i++) {
@@ -441,12 +446,12 @@ void slotcap_format_tl(const uint8_t b[SLOTCAP_LEN], void (*out)(void *ctx, cons
         if (!(r[3] & 0x80)) break;
         unsigned k = (r[3] >> 5) & 3;
         if (k == 1)
-            snprintf(l, sizeof(l), "SLOTCAP FAULT %u: %s lost %s %02X%02X=%02X stamp %04X (no capture)", i, kind[k],
-                     (r[3] & 0x10) ? "E1" : "E0", r[1], r[0], r[2], (unsigned)r[4] | ((unsigned)r[5] << 8));
+            snprintf(l, sizeof(l), "SLOTCAP FAULT %u: %s lost %s %02X%02X=%02X stamp %04X (no capture); before it: %s bank%u", i, kind[k],
+                     (r[3] & 0x10) ? "E1" : "E0", r[1], r[0], r[2], (unsigned)r[4] | ((unsigned)r[5] << 8), pcls[(r[3] >> 1) & 3], r[3] & 1);
         else
-            snprintf(l, sizeof(l), "SLOTCAP FAULT %u: %s lost %s %02X%02X=%02X stamp %04X; capture held %s =%02X rw_n=%u m2sel_n=%u m2b0=%u", i, kind[k],
+            snprintf(l, sizeof(l), "SLOTCAP FAULT %u: %s lost %s %02X%02X=%02X stamp %04X; capture held %s =%02X rw_n=%u m2sel_n=%u m2b0=%u; before it: %s bank%u", i, kind[k],
                      (r[3] & 0x10) ? "E1" : "E0", r[1], r[0], r[2], (unsigned)r[4] | ((unsigned)r[5] << 8),
-                     (r[7] & 0x40) ? "E1" : "E0", r[6], (r[7] >> 5) & 1, (r[7] >> 4) & 1, (r[7] >> 3) & 1);
+                     (r[7] & 0x40) ? "E1" : "E0", r[6], (r[7] >> 5) & 1, (r[7] >> 4) & 1, (r[7] >> 3) & 1, pcls[(r[3] >> 1) & 3], r[3] & 1);
         out(ctx, l);
     }
     if (n == 0) out(ctx, "SLOTCAP FAULT: none since the clear");

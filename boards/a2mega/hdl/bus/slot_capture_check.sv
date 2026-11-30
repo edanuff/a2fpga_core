@@ -27,6 +27,7 @@ module slot_capture_check #(
     input  wire        sock_wr_pw_i,         // it was the broker's posted write (else a direct write)
     input  wire [23:0] sock_wr_addr_i,
     input  wire [7:0]  sock_wr_data_i,
+    input  wire [2:0]  sock_wr_prev_i,        // {class[1:0], bank0} of the socket cycle before it (gs_accel)
     // capture side (clk_logic)
     input  wire        clk,
     input  wire        rst_n,
@@ -51,6 +52,7 @@ module slot_capture_check #(
     output reg  [511:0] fault_rec_o,
     output reg  [3:0]   fault_n_o,           // records held (0-8)
     output reg  [15:0]  first_match_stamp_o, // the stamp of the first MATCH after a clear (0xFFFF = none yet)
+    output reg  [63:0]  match_prev_o,        // MATCHes by the predecessor's class, 16 bits each: {posted, sync write, sync read, park}
     output reg  [23:0] extra_cnt_o,
     output reg  [31:0] dmism_rec_o,          // last DATA_MISMATCH: {captured data, posted data, addr}
     output reg  [31:0] extra_rec_o,          // last EXTRA: {flags, data, addr}
@@ -58,13 +60,13 @@ module slot_capture_check #(
     output wire [3:0]  fifo_level_o
 );
     // ---- socket -> capture: a 16-deep async FIFO (gray pointers, two-flop synchronisers)
-    localparam int W = 1 + 1 + 16 + 8;       // {posted, e1 side, addr, data}
+    localparam int W = 3 + 1 + 1 + 16 + 8;   // {prev, posted, e1 side, addr, data}
     wire        in_range_w = (sock_wr_addr_i[15:10] inside {6'b000001, 6'b000010}) ||      // $0400-$0BFF
                              (sock_wr_addr_i[15:13] inside {3'b001, 3'b010, 3'b011, 3'b100}); // $2000-$9FFF
     wire        bank01_w   = sock_wr_addr_i[23:17] == 7'h00;    // banks 00/01
     wire        banke_w    = sock_wr_addr_i[23:17] == 7'h70;    // banks E0/E1
     wire        push_w     = sock_wr_evt_i && in_range_w && ((sock_wr_pw_i && bank01_w) || (!sock_wr_pw_i && banke_w));
-    wire [W-1:0] push_d_w  = {sock_wr_pw_i, sock_wr_addr_i[16], sock_wr_addr_i[15:0], sock_wr_data_i};
+    wire [W-1:0] push_d_w  = {sock_wr_prev_i, sock_wr_pw_i, sock_wr_addr_i[16], sock_wr_addr_i[15:0], sock_wr_data_i};
 
     reg [W-1:0] mem [0:15];
     reg [4:0]   wptr_g = 5'd0, wptr_b = 5'd0;              // gray / binary write pointers (clk_gs)
@@ -92,8 +94,9 @@ module slot_capture_check #(
     wire [3:0] level_w     = wptr_b_lg_w[3:0] - rptr_b[3:0];
     assign fifo_level_o = level_w;
     wire [W-1:0] head_w    = mem[rptr_b[3:0]];
-    wire         head_pw_w = head_w[W-1];
-    wire         head_e1_w = head_w[W-2];
+    wire [2:0]   head_prev_w = head_w[W-1:W-3];
+    wire         head_pw_w = head_w[W-4];
+    wire         head_e1_w = head_w[W-5];
     wire [15:0]  head_a_w  = head_w[23:8];
     wire [7:0]   head_d_w  = head_w[7:0];
 
@@ -111,7 +114,7 @@ module slot_capture_check #(
     // one fault record: {cap flags, cap data, stamp, lost flags, lost data, lost addr}
     function automatic [63:0] rec(input [1:0] kind, input has_cap);
         rec = {has_cap, pend_e1_r & has_cap, pend_flags_r & {3{has_cap}}, 3'b0, pend_d_r & {8{has_cap}}, stamp_i,
-               1'b1, kind, head_e1_w, pend_e1_r & has_cap, 3'b0, head_d_w, head_a_w};
+               1'b1, kind, head_e1_w, pend_e1_r & has_cap, head_prev_w, head_d_w, head_a_w};
     endfunction
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -120,7 +123,7 @@ module slot_capture_check #(
             pend_e1_r <= 1'b0; pend_a_r <= '0; pend_d_r <= '0; pend_flags_r <= '0;
             match_cnt_o <= '0; miss_cnt_o <= '0; miss_to_cnt_o <= '0; dmism_cnt_o <= '0; extra_cnt_o <= '0;
             bmism_e1_cnt_o <= '0; bmism_e0_cnt_o <= '0; dmism_rec_o <= '0; extra_rec_o <= '0;
-            fault_rec_o <= '0; fault_n_o <= 4'd0; first_match_stamp_o <= 16'hFFFF;
+            fault_rec_o <= '0; fault_n_o <= 4'd0; first_match_stamp_o <= 16'hFFFF; match_prev_o <= '0;
         end else begin
             wptr_g_s0 <= wptr_g; wptr_g_s1 <= wptr_g_s0;
             pop_r <= 1'b0; tl_trig_o <= 1'b0;
@@ -128,7 +131,7 @@ module slot_capture_check #(
             if (clr_i) begin
                 match_cnt_o <= '0; miss_cnt_o <= '0; miss_to_cnt_o <= '0; dmism_cnt_o <= '0; extra_cnt_o <= '0;
                 bmism_e1_cnt_o <= '0; bmism_e0_cnt_o <= '0; dmism_rec_o <= '0; extra_rec_o <= '0;
-                fault_rec_o <= '0; fault_n_o <= 4'd0; first_match_stamp_o <= 16'hFFFF;
+                fault_rec_o <= '0; fault_n_o <= 4'd0; first_match_stamp_o <= 16'hFFFF; match_prev_o <= '0;
             end
             // a new capture: latch it (one at a time; a second one while pending is counted EXTRA)
             if (cap_evt_i) begin
@@ -149,6 +152,7 @@ module slot_capture_check #(
                     if (head_d_w == pend_d_r) begin
                         match_cnt_o <= match_cnt_o + 24'd1;
                         if (first_match_stamp_o == 16'hFFFF) first_match_stamp_o <= stamp_i;
+                        match_prev_o[16*head_prev_w[2:1] +: 16] <= match_prev_o[16*head_prev_w[2:1] +: 16] + 16'd1;
                     end else begin
                         dmism_cnt_o <= dmism_cnt_o + 24'd1;
                         dmism_rec_o <= {pend_d_r, head_d_w, pend_a_r};

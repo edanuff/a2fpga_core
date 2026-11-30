@@ -393,6 +393,7 @@ module gs_accel_broker #(
     output logic        sock_evt_o,      // a non-idle socket cycle completed
     output logic        sock_idle_o,     // the cycle the PHY issued last is an idle cycle
     output logic        pw_busy_o,       // a posted write is waiting or on the bus
+    output logic [1:0]  cyc_kind_o,      // the cycle the PHY issued last: 0 idle (park read), 1 sync, 2 posted write
     output logic        pw_done_o,       // one clk: the posted write's cycle ended on the bus (its PHI2 fall);
     output logic [23:0] pw_addr_o,       //   pw_addr_o / pw_data_o are that write's (slot-capture check, 2026-11-29)
     output logic [7:0]  pw_data_o,
@@ -1765,6 +1766,7 @@ module gs_accel_broker #(
     assign sock_idle_o = fl_busy & (fl_kind == K_IDLE);
     assign pw_busy_o   = pw_valid;
     assign pw_done_o   = pw_done;
+    assign cyc_kind_o  = (fl_kind == K_PW) ? 2'd2 : (fl_kind == K_SYNC) ? 2'd1 : 2'd0;
     assign pw_addr_o   = pw_addr;
     assign pw_data_o   = pw_data;
 

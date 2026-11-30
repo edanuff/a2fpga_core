@@ -178,6 +178,8 @@ module gs_accel #(
     output logic        sock_wr_pw_o,
     output logic [23:0] sock_wr_addr_o,
     output logic [7:0]  sock_wr_data_o,
+    output logic [2:0]  sock_wr_prev_o,     // the socket cycle BEFORE this write: {class[1:0], its bank bit 0};
+                                            //   class 0 park read, 1 sync read, 2 sync write, 3 posted write
     output logic [31:0] tele_word_o      // 0 steps, 1 socket cycles for the core, 2 posted writes, 3 clks waited for
                                          // the write buffer, 4 local reads in place, 5 local reads that waited,
                                          // 6 {verify_count, 8'h00, mode}, 7 {8'h00, verify_addr},
@@ -306,18 +308,24 @@ module gs_accel #(
     logic        brk_pw_done;
     logic [23:0] brk_pw_addr;
     logic [7:0]  brk_pw_data;
+    logic [1:0]  brk_cyc_kind;
+    logic [2:0]  sw_prev_q, sw_cur_q;          // {class, bank0} of the last two cycles that ended
     // the socket write cycles the slot capture should see (see the port comment)
     logic        sw_we_n_q;                      // R/W of the cycle on the bus, from its issue
     always_ff @(posedge clk) if (issue_evt) sw_we_n_q <= phy_we_n;
     wire sw_direct_w = fall_evt & ~sw_we_n_q & (last_addr_o[23:17] == 7'h70) & enabled & running;
+    wire [1:0] sw_class_w = (brk_cyc_kind == 2'd2) ? 2'd3 : (brk_cyc_kind == 2'd1) ? (sw_we_n_q ? 2'd1 : 2'd2) : 2'd0;
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            sock_wr_evt_o <= 1'b0; sock_wr_pw_o <= 1'b0; sock_wr_addr_o <= '0; sock_wr_data_o <= '0;
+            sock_wr_evt_o <= 1'b0; sock_wr_pw_o <= 1'b0; sock_wr_addr_o <= '0; sock_wr_data_o <= '0; sock_wr_prev_o <= '0;
+            sw_prev_q <= '0; sw_cur_q <= '0;
         end else begin
+            if (fall_evt) begin sw_prev_q <= sw_cur_q; sw_cur_q <= {sw_class_w, last_addr_o[16]}; end
             sock_wr_evt_o  <= brk_pw_done | sw_direct_w;
             sock_wr_pw_o   <= brk_pw_done;
             sock_wr_addr_o <= brk_pw_done ? brk_pw_addr : last_addr_o;
             sock_wr_data_o <= brk_pw_done ? brk_pw_data : tr_d_f;
+            sock_wr_prev_o <= sw_cur_q;                  // (registered with the event: the cycle before the one ending now)
         end
     end
 
@@ -348,7 +356,7 @@ module gs_accel #(
         .nm_dwen_o(nm_dwen), .nm_lfill_o(nm_lfill), .lm_risrom_o(lm_risrom),
         .lm_rexp_o(lm_rexp), .lm_rwait_i(x_rwait), .lm_wbusy_i(x_wbusy),
         .fast_o(brk_fast), .step_evt_o(), .sock_evt_o(), .sock_idle_o(), .pw_busy_o(),
-        .pw_done_o(brk_pw_done), .pw_addr_o(brk_pw_addr), .pw_data_o(brk_pw_data),
+        .pw_done_o(brk_pw_done), .pw_addr_o(brk_pw_addr), .pw_data_o(brk_pw_data), .cyc_kind_o(brk_cyc_kind),
         .verify_miss_o(), .verify_addr_o(verify_addr), .verify_count_o(verify_count_o),
         .verify_any_o(vm_evt), .verify_rcount_o(verify_rcount), .verify_laddr_o(verify_laddr),
         .verify_card_o(vm_card), .verify_sock_o(vm_sock), .verify_phys_o(vm_phys), .verify_src_o(vm_src),

@@ -37,7 +37,7 @@ module tb_slotcap;
     wire [31:0] rw_late_last, addr_moved_last;
     // the check: its socket side is driven by the bench (clk_gs 105 MHz)
     logic clk_gs = 0; always #(4.76) clk_gs = ~clk_gs;
-    logic sw_evt = 0, sw_pw = 0; logic [23:0] sw_addr = '0; logic [7:0] sw_data = '0;
+    logic sw_evt = 0, sw_pw = 0; logic [23:0] sw_addr = '0; logic [7:0] sw_data = '0; logic [2:0] sw_prev = 3'b110; wire [63:0] chk_match_prev;
     wire cap_evt, cap_e1; wire [15:0] cap_addr; wire [7:0] cap_data;
     wire [23:0] chk_match, chk_miss, chk_miss_to, chk_dmism, chk_extra;
     wire [511:0] chk_fault_rec; wire [3:0] chk_fault_n; wire [15:0] chk_first_match;
@@ -71,12 +71,12 @@ module tb_slotcap;
         .cap_evt_o(cap_evt), .cap_e1_o(cap_e1), .cap_addr_o(cap_addr), .cap_data_o(cap_data));
 
     slot_capture_check #(.TIMEOUT_CLKS(432)) u_chk (
-        .clk_gs(clk_gs), .rst_gs_n(rst_n), .sock_wr_evt_i(sw_evt), .sock_wr_pw_i(sw_pw), .sock_wr_addr_i(sw_addr), .sock_wr_data_i(sw_data),
+        .clk_gs(clk_gs), .rst_gs_n(rst_n), .sock_wr_evt_i(sw_evt), .sock_wr_pw_i(sw_pw), .sock_wr_addr_i(sw_addr), .sock_wr_data_i(sw_data), .sock_wr_prev_i(sw_prev),
         .clk(clk), .rst_n(rst_n), .clr_i(slotcap_clr), .cap_evt_i(cap_evt), .cap_e1_i(cap_e1), .cap_addr_i(cap_addr), .cap_data_i(cap_data),
         .cap_rw_n_i(a2bus_if.rw_n), .cap_m2sel_n_i(a2bus_if.m2sel_n), .cap_m2b0_i(a2bus_if.m2b0), .stamp_i(stamp),
         .match_cnt_o(chk_match), .miss_cnt_o(chk_miss), .miss_to_cnt_o(chk_miss_to), .dmism_cnt_o(chk_dmism), .extra_cnt_o(chk_extra),
         .bmism_e1_cnt_o(chk_bmism_e1), .bmism_e0_cnt_o(chk_bmism_e0), .fault_rec_o(chk_fault_rec), .fault_n_o(chk_fault_n),
-        .first_match_stamp_o(chk_first_match), .dmism_rec_o(chk_dmism_rec), .extra_rec_o(chk_extra_rec),
+        .first_match_stamp_o(chk_first_match), .match_prev_o(chk_match_prev), .dmism_rec_o(chk_dmism_rec), .extra_rec_o(chk_extra_rec),
         .tl_trig_o(chk_trig), .fifo_level_o(chk_level));
 
     // ---- free-running slot clocks: PHI1/PHI0, 7M, Q3 (its first fall at Q3_FALL ns into PHI1)
@@ -262,7 +262,7 @@ module tb_slotcap;
         post(24'h017809, 8'hDD, 1);
         slot_write(16'h7809, 8'hDD, 40.0, 2.0*T_PHASE - 20.0, Q3_FALL + 150.0, Q3_FALL + 290.0);
         expect_u("T16 BANK_MISMATCH E1->E0", chk_bmism_e1, 1); expect_u("T16 BANK E0->E1", chk_bmism_e0, 0); expect_u("T16 MISS", chk_miss, 0); expect_u("T16 EXTRA", chk_extra, 0);
-        expect_u("T16 rec0 addr", chk_fault_rec[15:0], 16'h7809); expect_u("T16 rec0 kind", chk_fault_rec[30:29], 2); expect_u("T16 rec0 posted e1", chk_fault_rec[28], 1); expect_u("T16 rec0 captured e1", chk_fault_rec[27], 0);
+        expect_u("T16 rec0 addr", chk_fault_rec[15:0], 16'h7809); expect_u("T16 rec0 kind", chk_fault_rec[30:29], 2); expect_u("T16 rec0 prev", chk_fault_rec[26:24], 3'b110); expect_u("T16 rec0 posted e1", chk_fault_rec[28], 1); expect_u("T16 rec0 captured e1", chk_fault_rec[27], 0);
         expect_u("T16 NOE1_HI", noe1_hi_cnt, 1); expect_u("T16 PUSH", push_cnt, 0);
         if (tl_fail == 640'd0) begin errors++; $display("ERROR T16 timeline not frozen at the BANK_MISMATCH"); end
         show_tl("bank", tl_fail);
@@ -303,7 +303,7 @@ module tb_slotcap;
         m2b0_mode = 1'b0; m2b0_count = 6'd0; clear();
         post(24'h01780E, 8'hDD, 1);
         slot_write(16'h780E, 8'hDD, 40.0, 2.0*T_PHASE - 20.0, Q3_FALL - 70.0, Q3_FALL + 70.0);
-        expect_u("T21 MATCH", chk_match, 1); expect_u("T21 E1", e1_cnt, 1);
+        expect_u("T21 MATCH", chk_match, 1); expect_u("T21 E1", e1_cnt, 1); expect_u("T21 match by predecessor posted", chk_match_prev[63:48], 1);
         if (errors == 0) $display("PASS"); else $display("FAIL: %0d errors", errors);
         $finish;
     end

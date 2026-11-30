@@ -543,7 +543,23 @@ samples loses the cycle is what this build measures:
   end of the fill (all were in rows 186-199; none in $2000-$5FFF, where a
   mis-qualified E1 write would have left the same hole) or scattered.
   Bench: 21 cases PASS, including the sample before / centre / leading
-  ridge / after the pulse with Ed's two pulse shapes.
+  ridge / after the pulse with Ed's two pulse shapes. Ed's other hypothesis,
+  that the fault is triggered on our socket side (an address/bank set-up the
+  FPI only just accepts, so its /M2SEL and M2B0 for that cycle come out late
+  or malformed while the Mega II still completes the write: the dashes are
+  fast-mode posted writes only, direct E1 drawing and paced mode were clean),
+  gets two things: each fault record carries the class of the socket cycle
+  before the lost write (park read / sync read / sync write / posted write)
+  and its bank bit 0, with MATCH counts by the same class to normalise; and
+  the hardware run sweeps **two axes** with the two BANK_MISMATCH counts as
+  the score - the socket address delay (`gs set 2 <n>`: window index 2 =
+  out_extra, 0-15 extra clk_gs before the address issue, live) and the card's
+  M2B0 sample point (`slotcap m2b0 <n>`). Rate moving with out_extra =
+  socket-side set-up disturbing the FPI; flat in out_extra but moving with
+  the sample point = card-side sampling; both = the pulse shape depends on
+  our set-up and the sample sits at its edge. The frozen timeline answers
+  the shape question directly: the failing cycle's M2B0 and /M2SEL against
+  a reference cycle's.
 - **Builds of record**: roll 3 of the first farm (seed 20261129154042, sha
   `1a3b73a5…`, 0/0, clk_sym +0.011 / clk_gs +0.047) = the single-pixel
   garbage on board #2 (section 6.2 row, `clk_mem_w` on two quadrants). Final
