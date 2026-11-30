@@ -631,6 +631,20 @@ samples loses the cycle is what this build measures:
   HyperRAM controller stays in PBR1, which this source's size does not give
   the placer room for: either the floorplan constraint (needs the quadrant
   coordinates from the IDE's floorplanner) or an instrument small enough.
+  Why the eye is blind (from the controller's code, 08:00): the calibration
+  writes its 16-word pattern with every byte enabled (`{4'hF, cal_pattern}`)
+  and the write byte enables leave the chip on RWDS as the data mask (the
+  controller's `p_rwds_r/f` -> the PHY's RWDS ODDR on clk_mem, D0/D1 = the
+  mask of the two bytes of the DDR pair). A fault in the mask's path - the
+  mask arriving one DDR edge late or early against DQ, which inter-quadrant
+  clock skew between a controller placed in PBR0 and the ODDRs in PBR1
+  would do - never shows on an all-enabled write, so the calibration passes
+  with a full eye, while every masked write (the text page: one byte lane of
+  four; SHR: one byte of the pair) hits the neighbouring byte too: the
+  doubled characters. The gate that would catch it: a calibration pass of
+  masked writes (each pattern word written in two half-masked writes and
+  compared byte-wise), or at least a RWDS-path check; and roll 3's DQ6/DQ7
+  lane-0 pattern was the same family one path over (the DQ data ODDR's D0).
 - **Scripts**: `tools/bench/console.py` (line-mode driver, importable),
   `tools/bench/slotcap_bench.py` (`fill` = the 2026-11-29 posted-write loop
   with 0xAAAA, `mix` = the loop with an E1 read and an I/O read per pair of
