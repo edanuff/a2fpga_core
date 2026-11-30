@@ -102,6 +102,15 @@ module apple_bus #(
     // (or whose /M2SEL the card never saw) - the class the dirty launcher transition's
     // last NOSEL record fell in (2026-11-29 evening)
     output [23:0] dbg_wr_nosel_b1_cnt_o,
+    // the FIRST nosel cycle with M2B0 = 1 after a clear: its record {valid, m2b0_r, /M2SEL@data,
+    // M2B0@data, 4'b0, data, addr} and a timeline of the raw pins across that bus cycle - 64
+    // clk_logic samples ending at DATA_COUNT, bit 0 = newest (the DATA_COUNT clk), bit 63 = oldest,
+    // {/M2SEL, M2B0, PHI0} 64 bits each.
+    // Reference: the same timeline for the first captured bank-01 write (/M2SEL low, M2B0 = 1)
+    // after a clear. Shows where /M2SEL actually asserted relative to ADDR_COUNT and DATA_COUNT.
+    output [31:0]  dbg_nosel_b1_first_o,
+    output [191:0] dbg_tl_fail_o,      // {phi0[63:0], m2b0[63:0], m2sel_n[63:0]}
+    output [191:0] dbg_tl_ref_o,
     // last nosel cycle: {valid, m2b0_r, /M2SEL@data, M2B0@data, 4'b0, data, addr}
     output [31:0] dbg_wr_nosel_last_o,
     output [1:0]  dbg_raw_at_data_o
@@ -292,6 +301,44 @@ module apple_bus #(
             wr_nosel_last_r <= {1'b1, m2b0_r, a2_m2sel_n, a2_mb20, 4'b0, a2_d_i, addr_r};
         end
     end
+    // ---- raw-pin timeline (see the port comment)
+    reg [63:0] tl_m2sel_r = 64'd0, tl_m2b0_r = 64'd0, tl_phi0_r = 64'd0;
+    reg [63:0] tlf_m2sel_r = 64'd0, tlf_m2b0_r = 64'd0, tlf_phi0_r = 64'd0;
+    reg [63:0] tlr_m2sel_r = 64'd0, tlr_m2b0_r = 64'd0, tlr_phi0_r = 64'd0;
+    reg [31:0] nosel_b1_first_r = 32'd0;
+    reg        tlf_valid_r = 1'b0, tlr_valid_r = 1'b0;
+    wire tl_fail_w = a2_data_in_valid_w && a2_gs && wr_2000_9fff_w &&  m2sel_n_r && m2b0_r;
+    wire tl_ref_w  = a2_data_in_valid_w && a2_gs && wr_2000_9fff_w && !m2sel_n_r && m2b0_r;
+    always @(posedge a2bus_if.clk_logic) begin
+        tl_m2sel_r <= {tl_m2sel_r[62:0], a2_m2sel_n};
+        tl_m2b0_r  <= {tl_m2b0_r[62:0],  a2_mb20};
+        tl_phi0_r  <= {tl_phi0_r[62:0],  a2bus_if.phi0};
+    end
+    always @(posedge a2bus_if.clk_logic or negedge device_reset_n_i) begin
+        if (!device_reset_n_i) begin
+            tlf_valid_r <= 1'b0; tlr_valid_r <= 1'b0; nosel_b1_first_r <= 32'd0;
+        end else if (slotcap_clr_i) begin
+            tlf_valid_r <= 1'b0; tlr_valid_r <= 1'b0; nosel_b1_first_r <= 32'd0;
+        end else begin
+            if (tl_fail_w && !tlf_valid_r) begin
+                tlf_valid_r <= 1'b1;
+                nosel_b1_first_r <= {1'b1, m2b0_r, a2_m2sel_n, a2_mb20, 4'b0, a2_d_i, addr_r};
+                tlf_m2sel_r <= {tl_m2sel_r[62:0], a2_m2sel_n};
+                tlf_m2b0_r  <= {tl_m2b0_r[62:0],  a2_mb20};
+                tlf_phi0_r  <= {tl_phi0_r[62:0],  a2bus_if.phi0};
+            end
+            if (tl_ref_w && !tlr_valid_r) begin
+                tlr_valid_r <= 1'b1;
+                tlr_m2sel_r <= {tl_m2sel_r[62:0], a2_m2sel_n};
+                tlr_m2b0_r  <= {tl_m2b0_r[62:0],  a2_mb20};
+                tlr_phi0_r  <= {tl_phi0_r[62:0],  a2bus_if.phi0};
+            end
+        end
+    end
+    assign dbg_nosel_b1_first_o = nosel_b1_first_r;
+    assign dbg_tl_fail_o = tlf_valid_r ? {tlf_phi0_r, tlf_m2b0_r, tlf_m2sel_r} : 192'd0;
+    assign dbg_tl_ref_o  = tlr_valid_r ? {tlr_phi0_r, tlr_m2b0_r, tlr_m2sel_r} : 192'd0;
+
     assign dbg_wr_nosel_cnt_o  = wr_nosel_cnt_r;
     assign dbg_wr_late_cnt_o   = wr_late_cnt_r;
     assign dbg_wr_nosel_b1_cnt_o = wr_nosel_b1_cnt_r;

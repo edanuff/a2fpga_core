@@ -337,7 +337,7 @@ static void tn_console_line(void *ctx, const char *line)
  * in E1 lost its M2B0 (the "last !E1" capture holds it), one in E1 but not in PUSH
  * hit a full shadow FIFO (reg 0x74 counts those too). */
 #define SLOTCAP_IDX  58
-#define SLOTCAP_LEN  36
+#define SLOTCAP_LEN  88
 
 static void slotcap_read(uint8_t b[SLOTCAP_LEN])
 {
@@ -401,6 +401,38 @@ void slotcap_format(const uint8_t b[SLOTCAP_LEN], uint32_t posted, char *l1, siz
     snprintf(l2, n2, "SLOTCAP LAST !E1 6000-9FFF: %s | LAST NOSEL: %s | TEXT SS %02X", c1, c2, b[23]);
 }
 
+/* The first NOSEL cycle with M2B0 = 1 after a clear (bytes 36-39) and the raw-pin timelines of
+ * that cycle (40-63) and of the first captured bank-01 write (64-87): three 64-char rows each,
+ * one clk_logic (18.5 ns) per column, oldest left, the DATA_COUNT clk at the right; the address
+ * sample sits ~23 columns left of the right end (ADDR_COUNT 18 clks into PHI1 + the synchroniser).
+ * Lines: the record, then PHI0 / M2B0 / M2SELn for FAIL and REF. */
+void slotcap_format_tl(const uint8_t b[SLOTCAP_LEN], void (*out)(void *ctx, const char *line), void *ctx)
+{
+    char l[200];
+    uint8_t f = b[39];
+    if (f & 0x80)
+        snprintf(l, sizeof(l), "SLOTCAP FIRST NOSEL_B1: %02X%02X=%02X m2b0_q3=%u @data m2sel_n=%u m2b0=%u",
+                 b[37], b[36], b[38], (f >> 6) & 1, (f >> 5) & 1, (f >> 4) & 1);
+    else
+        snprintf(l, sizeof(l), "SLOTCAP FIRST NOSEL_B1: none since the clear");
+    out(ctx, l);
+    static const char *nm[3] = { "M2SELn", "M2B0  ", "PHI0  " };
+    for (int t = 0; t < 2; t++) {           /* 0 = fail (40-63), 1 = ref (64-87) */
+        const uint8_t *tl = b + 40 + 24 * t;
+        bool any = false;
+        for (int i = 0; i < 24; i++) any |= tl[i] != 0;
+        if (!any) { snprintf(l, sizeof(l), "SLOTCAP TL %s: not captured since the clear", t ? "REF " : "FAIL"); out(ctx, l); continue; }
+        for (int w = 2; w >= 0; w--) {       /* PHI0, M2B0, M2SELn: bytes w*8..w*8+7, bit 63 (oldest) first */
+            int n = snprintf(l, sizeof(l), "SLOTCAP TL %s %s ", t ? "REF " : "FAIL", nm[w]);
+            for (int i = 63; i >= 0; i--) l[n++] = (tl[w * 8 + (i >> 3)] >> (i & 7)) & 1 ? '1' : '0';
+            l[n] = 0;
+            out(ctx, l);
+        }
+    }
+}
+
+static void slotcap_osd_line(void *ctx, const char *line) { (void)ctx; osd_log("%s", line); }
+
 /* for viddbg_log() (telnet `z` / CLI viddbg): the block into the console log */
 void slotcap_log(void)
 {
@@ -413,6 +445,7 @@ void slotcap_log(void)
     osd_log("%s", l2);
     slotcap_format_cal(b, l1, sizeof(l1));
     osd_log("%s", l1);
+    slotcap_format_tl(b, slotcap_osd_line, NULL);
 }
 
 static void slotcap_cmd(int fd, bool clear)
@@ -426,6 +459,7 @@ static void slotcap_cmd(int fd, bool clear)
     tn_puts(fd, l2); tn_puts(fd, "\r\n");
     slotcap_format_cal(b, l1, sizeof(l1));
     tn_puts(fd, l1); tn_puts(fd, "\r\n");
+    slotcap_format_tl(b, tn_console_line, &fd);
 }
 
 /* ---- `screen`: the IIgs text page as the card holds it -------------------

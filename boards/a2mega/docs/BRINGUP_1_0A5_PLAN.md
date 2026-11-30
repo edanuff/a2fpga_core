@@ -484,6 +484,19 @@ samples loses the cycle is what this build measures:
   /M2SEL high at both samples): a bank-01 $2000-$9FFF write with SHR
   shadowing on should always carry M2SEL, so the count of that class over a
   dirty vs a clean transition is the next discriminator.
+- **Timeline capture** (bytes 36-87, after the dirty transition): the first
+  NOSEL_B1 cycle after a clear is recorded with a 64-sample history of the
+  raw /M2SEL, M2B0 and PHI0 pins (one clk_logic per sample, ending at the
+  DATA_COUNT clk, 1.18 µs = the whole bus cycle), and the first captured
+  bank-01 write the same way as the reference, so the console shows where
+  /M2SEL actually asserted relative to the two samples instead of guessing.
+  Bench `hdl/bus/sim/tb_slotcap.sv` (apple_bus + apple_memory on synthetic
+  slot cycles): the captured write, /M2SEL late-and-short, late-and-held
+  (LATE), early-and-short, a missed M2B0 pulse (NOE1_HI), /M2SEL only
+  between the two samples (T6 = the T31 of the sticky-OR fix; counts NOSEL
+  today), a plain bank-00 write; PASS. It also measured the address sample
+  at ~400 ns of raw PHI1 time (ADDR_COUNT 18 clks + the two-clk
+  synchroniser), the data sample at ~810 ns.
 - **Builds of record**: roll 3 of the first farm (seed 20261129154042, sha
   `1a3b73a5…`, 0/0, clk_sym +0.011 / clk_gs +0.047) = the single-pixel
   garbage on board #2 (section 6.2 row, `clk_mem_w` on two quadrants). Final

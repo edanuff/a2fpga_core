@@ -401,6 +401,8 @@ module top #(
     wire [1:0]  slotcap_raw_at_data_w;
     wire [23:0] slotcap_sel_cnt_w, slotcap_e1_cnt_w, slotcap_push_cnt_w, slotcap_nosel_cnt_w, slotcap_late_cnt_w;
     wire [23:0] slotcap_nosel_b1_cnt_w, slotcap_noe1_hi_cnt_w;   // bytes 30-35 (2026-11-29 evening)
+    wire [31:0]  slotcap_nosel_b1_first_w;                        // bytes 36-39
+    wire [191:0] slotcap_tl_fail_w, slotcap_tl_ref_w;             // bytes 40-63, 64-87
     wire [31:0] slotcap_noe1_last_w, slotcap_nosel_last_w;
     wire [7:0]  slotcap_text_ss_w;
 
@@ -448,6 +450,9 @@ module top #(
         .dbg_wr_nosel_cnt_o(slotcap_nosel_cnt_w),
         .dbg_wr_late_cnt_o(slotcap_late_cnt_w),
         .dbg_wr_nosel_b1_cnt_o(slotcap_nosel_b1_cnt_w),
+        .dbg_nosel_b1_first_o(slotcap_nosel_b1_first_w),
+        .dbg_tl_fail_o(slotcap_tl_fail_w),
+        .dbg_tl_ref_o(slotcap_tl_ref_w),
         .dbg_wr_nosel_last_o(slotcap_nosel_last_w),
         .dbg_raw_at_data_o(slotcap_raw_at_data_w)
     );
@@ -2325,7 +2330,8 @@ module top #(
 `else
     wire [47:0] dbg_slotcap_cal_w = 48'h0;     // DDR3 cores: no HyperRAM calibration to show
 `endif
-    wire [287:0] dbg_slotcap_w = {slotcap_noe1_hi_cnt_w, slotcap_nosel_b1_cnt_w, dbg_slotcap_cal_w,
+    wire [703:0] dbg_slotcap_w = {slotcap_tl_ref_w, slotcap_tl_fail_w, slotcap_nosel_b1_first_w,
+                                  slotcap_noe1_hi_cnt_w, slotcap_nosel_b1_cnt_w, dbg_slotcap_cal_w,
                                   slotcap_text_ss_w, slotcap_nosel_last_w, slotcap_noe1_last_w,
                                   slotcap_late_cnt_w, slotcap_nosel_cnt_w,
                                   slotcap_push_cnt_w, slotcap_e1_cnt_w, slotcap_sel_cnt_w};
