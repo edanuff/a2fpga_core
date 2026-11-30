@@ -337,7 +337,7 @@ static void tn_console_line(void *ctx, const char *line)
  * in E1 lost its M2B0 (the "last !E1" capture holds it), one in E1 but not in PUSH
  * hit a full shadow FIFO (reg 0x74 counts those too). */
 #define SLOTCAP_IDX  58
-#define SLOTCAP_LEN  157
+#define SLOTCAP_LEN  231
 
 static void slotcap_read(uint8_t b[SLOTCAP_LEN])
 {
@@ -405,13 +405,14 @@ void slotcap_format(const uint8_t b[SLOTCAP_LEN], uint32_t posted, char *l1, siz
     snprintf(l2, n2, "SLOTCAP LAST !E1 6000-9FFF: %s | LAST NOSEL: %s | TEXT SS %02X", c1, c2, b[23]);
 }
 
-/* The first NOSEL cycle with M2B0 = 1 after a clear (bytes 36-39); RW_LATE / ADDR_MOVED (104-117);
- * the posted-vs-captured check (118-149): MATCH / MISS / MISS_TO / DATA_MISMATCH / EXTRA, the first
- * MISS record, the last DATA_MISMATCH and EXTRA records, the FIFO level; then the raw-pin timeline
- * frozen at the first MISS (40-103): four 128-column rows (R/W, PHI0, M2B0, /M2SEL), one clk_logic
- * (18.5 ns) per column, oldest left, the clk of the MISS at the right - a MISS found by the next
- * capture has the lost cycle about one bus cycle (53 columns) left of the right end; a timeout MISS
- * fires 8 us after it, so its row shows the idle bus. */
+/* The first NOSEL cycle with M2B0 = 1 after a clear (bytes 36-39); RW_LATE / ADDR_MOVED (120-133); the
+ * posted-vs-captured check (134-165): MATCH / MISS / MISS_TO / DATA_MISMATCH / EXTRA / BANK_MISMATCH in
+ * both directions, the first-MATCH stamp, the last DATA_MISMATCH and EXTRA records, the FIFO level; the
+ * first 8 fault records with their PH1-rise stamps (166-230); then the raw-pin timeline frozen at the
+ * first fault (40-119): five 128-column rows (R/W, PHI0, M2B0, /M2SEL and the clk m2b0_r was latched
+ * in), one clk_logic (18.5 ns) per column, oldest left, the clk of the fault at the right - a fault
+ * found by the next capture has the lost cycle about one bus cycle (53 columns) left of the right end;
+ * a timeout MISS fires 8 us after it, so its rows show the idle bus. */
 void slotcap_format_tl(const uint8_t b[SLOTCAP_LEN], void (*out)(void *ctx, const char *line), void *ctx)
 {
     char l[200];
@@ -423,39 +424,41 @@ void slotcap_format_tl(const uint8_t b[SLOTCAP_LEN], void (*out)(void *ctx, cons
         snprintf(l, sizeof(l), "SLOTCAP FIRST NOSEL_B1: none since the clear");
     out(ctx, l);
     snprintf(l, sizeof(l), "SLOTCAP RW_LATE %lu (last %02X%02X=%02X) ADDR_MOVED %lu (last latched %02X%02X pins %02X%02X)",
-             U24(b, 104), b[108], b[107], b[109], U24(b, 111), b[115], b[114], b[117], b[116]);
+             U24(b, 120), b[124], b[123], b[125], U24(b, 127), b[131], b[130], b[133], b[132]);
     out(ctx, l);
-    snprintf(l, sizeof(l), "SLOTCAP CHECK MATCH %lu MISS %lu MISS_TO %lu DATA_MISMATCH %lu BANK_MISMATCH %lu EXTRA %lu fifo %u",
-             U24(b, 118), U24(b, 121), U24(b, 124), U24(b, 127), U24(b, 150), U24(b, 130), b[149] & 0x0F);
-    out(ctx, l);
-    if (b[156] & 0x80) {
-        snprintf(l, sizeof(l), "SLOTCAP LAST BANK_MISMATCH: %02X%02X=%02X posted %s, captured %s (M2B0 read %u)",
-                 b[154], b[153], b[155], (b[156] & 0x40) ? "E1" : "E0", (b[156] & 0x20) ? "E1" : "E0", (b[156] >> 5) & 1);
-        out(ctx, l);
-    }
-    if (b[136] & 0x80) {
-        if (b[140] & 0x40)
-            snprintf(l, sizeof(l), "SLOTCAP FIRST MISS (timeout, no capture for 8 us): lost %s %02X%02X=%02X%s",
-                     (b[136] & 0x40) ? "E1" : "E0", b[134], b[133], b[135], (b[136] & 0x20) ? " posted" : " direct");
-        else
-            snprintf(l, sizeof(l), "SLOTCAP FIRST MISS: lost %s %02X%02X=%02X%s; the capture then held %s %02X%02X=%02X rw_n=%u m2sel_n=%u m2b0=%u",
-                     (b[136] & 0x40) ? "E1" : "E0", b[134], b[133], b[135], (b[136] & 0x20) ? " posted" : " direct",
-                     (b[140] & 0x40) ? "E1" : "E0", b[138], b[137], b[139], (b[140] >> 5) & 1, (b[140] >> 4) & 1, (b[140] >> 3) & 1);
-    } else
-        snprintf(l, sizeof(l), "SLOTCAP FIRST MISS: none since the clear");
+    snprintf(l, sizeof(l), "SLOTCAP CHECK MATCH %lu MISS %lu MISS_TO %lu DATA_MISMATCH %lu BANK E1->E0 %lu BANK E0->E1 %lu EXTRA %lu fifo %u first-match stamp %04X",
+             U24(b, 134), U24(b, 137), U24(b, 140), U24(b, 143), U24(b, 149), U24(b, 152), U24(b, 146), b[163] & 0x0F,
+             (unsigned)b[164] | ((unsigned)b[165] << 8));
     out(ctx, l);
     snprintf(l, sizeof(l), "SLOTCAP LAST DATA_MISMATCH %02X%02X posted %02X captured %02X | LAST EXTRA %02X%02X=%02X flags %02X",
-             b[142], b[141], b[143], b[144], b[146], b[145], b[147], b[148]);
+             b[156], b[155], b[157], b[158], b[160], b[159], b[161], b[162]);
     out(ctx, l);
-    static const char *nm[4] = { "M2SELn", "M2B0  ", "PHI0  ", "RWn   " };
+    static const char *kind[4] = { "MISS", "MISS_TO", "BANK E1->E0", "BANK E0->E1" };
+    unsigned n = b[166] & 0x0F;
+    if (n > 8) n = 8;
+    for (unsigned i = 0; i < n; i++) {
+        const uint8_t *r = b + 167 + 8 * i;
+        if (!(r[3] & 0x80)) break;
+        unsigned k = (r[3] >> 5) & 3;
+        if (k == 1)
+            snprintf(l, sizeof(l), "SLOTCAP FAULT %u: %s lost %s %02X%02X=%02X stamp %04X (no capture)", i, kind[k],
+                     (r[3] & 0x10) ? "E1" : "E0", r[1], r[0], r[2], (unsigned)r[4] | ((unsigned)r[5] << 8));
+        else
+            snprintf(l, sizeof(l), "SLOTCAP FAULT %u: %s lost %s %02X%02X=%02X stamp %04X; capture held %s =%02X rw_n=%u m2sel_n=%u m2b0=%u", i, kind[k],
+                     (r[3] & 0x10) ? "E1" : "E0", r[1], r[0], r[2], (unsigned)r[4] | ((unsigned)r[5] << 8),
+                     (r[7] & 0x40) ? "E1" : "E0", r[6], (r[7] >> 5) & 1, (r[7] >> 4) & 1, (r[7] >> 3) & 1);
+        out(ctx, l);
+    }
+    if (n == 0) out(ctx, "SLOTCAP FAULT: none since the clear");
+    static const char *nm[5] = { "M2SELn", "M2B0  ", "PHI0  ", "RWn   ", "LATCH " };
     const uint8_t *tl = b + 40;
     bool any = false;
-    for (int i = 0; i < 64; i++) any |= tl[i] != 0;
-    if (!any) { out(ctx, "SLOTCAP TL: not frozen since the clear (no MISS)"); return; }
-    for (int w = 3; w >= 0; w--) {       /* RWn, PHI0, M2B0, M2SELn: 16 bytes each, bit 127 (oldest) first */
-        int n = snprintf(l, sizeof(l), "SLOTCAP TL %s ", nm[w]);
-        for (int i = 127; i >= 0; i--) l[n++] = (tl[w * 16 + (i >> 3)] >> (i & 7)) & 1 ? '1' : '0';
-        l[n] = 0;
+    for (int i = 0; i < 80; i++) any |= tl[i] != 0;
+    if (!any) { out(ctx, "SLOTCAP TL: not frozen since the clear (no fault)"); return; }
+    for (int w = 4; w >= 0; w--) {       /* LATCH, RWn, PHI0, M2B0, M2SELn: 16 bytes each, bit 127 (oldest) first */
+        int nn = snprintf(l, sizeof(l), "SLOTCAP TL %s ", nm[w]);
+        for (int i = 127; i >= 0; i--) l[nn++] = (tl[w * 16 + (i >> 3)] >> (i & 7)) & 1 ? '1' : '0';
+        l[nn] = 0;
         out(ctx, l);
     }
 }
@@ -477,11 +480,21 @@ void slotcap_log(void)
     slotcap_format_tl(b, slotcap_osd_line, NULL);
 }
 
+/* window 60: the M2B0 sample point. `slotcap m2b0 q3` = the Q3-fall sample (power-up), `slotcap m2b0 <n>` =
+ * the 2FF-synchronised pin latched n clk_logic (18.5 ns) into PH1 (n = 0..63; raw time ~ n x 18.5 ns). */
+static void slotcap_cfg_line(int fd)
+{
+    uint8_t c = gs_rd(SLOTCAP_IDX + 2);
+    if (c & 0x80) tn_printf(fd, "SLOTCAP M2B0 sample: count mode, %u clks into PH1 (~%u ns raw)\r\n", c & 0x3F, (unsigned)((c & 0x3F) * 185 / 10));
+    else          tn_printf(fd, "SLOTCAP M2B0 sample: the raw pin at the Q3 fall in PH1 (power-up; window 60 = 0x%02X)\r\n", c);
+}
+
 static void slotcap_cmd(int fd, bool clear)
 {
     uint8_t b[SLOTCAP_LEN];
     char l1[200], l2[200];
     if (clear) { slotcap_clear(); tn_puts(fd, "slot-capture counters cleared\r\n"); }
+    slotcap_cfg_line(fd);
     slotcap_read(b);
     slotcap_format(b, gs_accel_word(2), l1, sizeof(l1), l2, sizeof(l2));
     tn_puts(fd, l1); tn_puts(fd, "\r\n");
@@ -602,7 +615,7 @@ static void tn_exec_line(int fd, char *line)
     if (nt == 0)
         return;
     if (!strcmp(tok[0], "help") || !strcmp(tok[0], "?")) {
-        tn_puts(fd, "spireg <reg> [val] | screen | slotcap [clear] | gs | gs set <idx> <val> | gs arm|listen|off|auto|mode <0-3>|hold <ms>|autotrig on|off|clear|freeze|run|trig|untrig | gs trace | gs events|evclear | gs type [-p <ms>] <text> | gs kbd [flush] | ble [pair|cancel|list|connect <n>|forget|radio on|off] | usb [retry on|off | probe <lba> [read]] | meminfo | fusb [reg [val]]\r\n");
+        tn_puts(fd, "spireg <reg> [val] | screen | slotcap [clear | m2b0 q3|<n>] | gs | gs set <idx> <val> | gs arm|listen|off|auto|mode <0-3>|hold <ms>|autotrig on|off|clear|freeze|run|trig|untrig | gs trace | gs events|evclear | gs type [-p <ms>] <text> | gs kbd [flush] | ble [pair|cancel|list|connect <n>|forget|radio on|off] | usb [retry on|off | probe <lba> [read]] | meminfo | fusb [reg [val]]\r\n");
         return;
     }
     if (!strcmp(tok[0], "fusb")) {     /* raw FUSB302B register access (bench) */
@@ -679,6 +692,14 @@ static void tn_exec_line(int fd, char *line)
         return;
     }
     if (!strcmp(tok[0], "slotcap")) {
+        unsigned n;
+        if (nt >= 3 && !strcmp(tok[1], "m2b0")) {
+            if (!strcmp(tok[2], "q3")) gs_wr(SLOTCAP_IDX + 2, 0x00);
+            else if (parse_num(tok[2], &n) && n < 64) gs_wr(SLOTCAP_IDX + 2, (uint8_t)(0x80 | n));
+            else { tn_puts(fd, "usage: slotcap m2b0 q3 | slotcap m2b0 <0..63>\r\n"); return; }
+            slotcap_cfg_line(fd);
+            return;
+        }
         slotcap_cmd(fd, nt >= 2 && !strcmp(tok[1], "clear"));
         return;
     }

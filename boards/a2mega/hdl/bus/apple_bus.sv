@@ -96,6 +96,14 @@ module apple_bus #(
     // clock data_in_strobe is high, so apple_memory can record them beside
     // the values it decodes from.
     input         slotcap_clr_i,
+    // M2B0 sample point, runtime (window 60, power-up 0 = exactly the parameter path):
+    //   m2b0_mode_i = 0: as the M2B0_PHASE_SAMPLE parameter says (a2mega: the raw pin at the Q3 fall in PH1)
+    //   m2b0_mode_i = 1: the 2FF-synchronised pin latched when phase_cycles_r == m2b0_count_i in PH1
+    //                    (the synchroniser's two clocks: a count N reads the pin as it was ~(N-2) clocks
+    //                    after the PH1 rise the phase counter started on)
+    input         m2b0_mode_i,
+    input  [5:0]  m2b0_count_i,
+    output [15:0] cycle_stamp_o,       // free-running count of PH1 rises (the fault records' time stamp)
     output [23:0] dbg_wr_nosel_cnt_o,
     output [23:0] dbg_wr_late_cnt_o,
     // nosel cycles with M2B0 = 1 at the Q3 sample: a bank-01 write the FPI did not tag
@@ -109,7 +117,7 @@ module apple_bus #(
     // the raw-pin timeline: 128 clk_logic samples (2.37 us, two bus cycles) of {R/W, PHI0, M2B0, /M2SEL}
     // ending at the clk tl_trig_i fires (the slot-capture check's first MISS), bit 0 = newest; frozen until a clear
     input          tl_trig_i,
-    output [511:0] dbg_tl_fail_o,      // {rw_n[127:0], phi0[127:0], m2b0[127:0], m2sel_n[127:0]}
+    output [639:0] dbg_tl_fail_o,      // {latch[127:0], rw_n[127:0], phi0[127:0], m2b0[127:0], m2sel_n[127:0]}
     // RW_LATE: in-range cycles with /M2SEL low at the address sample where R/W read HIGH there (latched as a
     // read: in no counter) and LOW at the data sample; count + last {valid, 7'b0, data, addr}
     output [23:0]  dbg_rw_late_cnt_o,
@@ -216,14 +224,25 @@ module apple_bus #(
 
     reg m2b0_r;
     reg [5:0] phase_cycles_r = 0;
+    reg m2b0_latch_r = 1'b0;           // the clk m2b0_r was latched in (a row of the raw-pin timeline)
+    wire a2_m2b0_w;                    // the 2FF-synchronised pin
+    cdc_2ff cdc_2ff_m2b0 (.clk(a2bus_if.clk_logic), .i(a2_gs ? a2_mb20 : 1'b0), .o(a2_m2b0_w));
+    wire m2b0_count_hit_w = a2bus_if.phi1 && (phase_cycles_r == (m2b0_mode_i ? m2b0_count_i : 6'(M2B0_COUNT)));
     generate if (M2B0_PHASE_SAMPLE) begin : g_m2b0_phase
-        wire a2_m2b0_w;
-        cdc_2ff cdc_2ff_m2b0 (.clk(a2bus_if.clk_logic), .i(a2_gs ? a2_mb20 : 1'b0), .o(a2_m2b0_w));
-        always @(posedge a2bus_if.clk_logic)
-            if (a2bus_if.phi1 && (phase_cycles_r == M2B0_COUNT)) m2b0_r <= a2_m2b0_w;
+        always @(posedge a2bus_if.clk_logic) begin
+            m2b0_latch_r <= m2b0_count_hit_w;
+            if (m2b0_count_hit_w) m2b0_r <= a2_m2b0_w;
+        end
     end else begin : g_m2b0_q3
-        always @(posedge a2bus_if.clk_logic)
-            if (a2bus_if.phi1 && a2bus_if.clk_q3_negedge) m2b0_r <= a2_gs ? a2_mb20 : 1'b0;
+        always @(posedge a2bus_if.clk_logic) begin
+            if (m2b0_mode_i) begin
+                m2b0_latch_r <= m2b0_count_hit_w;
+                if (m2b0_count_hit_w) m2b0_r <= a2_m2b0_w;
+            end else begin
+                m2b0_latch_r <= a2bus_if.phi1 && a2bus_if.clk_q3_negedge;
+                if (a2bus_if.phi1 && a2bus_if.clk_q3_negedge) m2b0_r <= a2_gs ? a2_mb20 : 1'b0;
+            end
+        end
     end endgenerate
     assign a2bus_if.m2b0 = m2b0_r; 
 
@@ -309,8 +328,11 @@ module apple_bus #(
         end
     end
     // ---- raw-pin timeline (see the port comment), RW_LATE, ADDR_MOVED
-    reg [127:0] tl_m2sel_r = '0, tl_m2b0_r = '0, tl_phi0_r = '0, tl_rw_r = '0;
-    reg [127:0] tlf_m2sel_r = '0, tlf_m2b0_r = '0, tlf_phi0_r = '0, tlf_rw_r = '0;
+    reg [127:0] tl_m2sel_r = '0, tl_m2b0_r = '0, tl_phi0_r = '0, tl_rw_r = '0, tl_latch_r = '0;
+    reg [127:0] tlf_m2sel_r = '0, tlf_m2b0_r = '0, tlf_phi0_r = '0, tlf_rw_r = '0, tlf_latch_r = '0;
+    reg [15:0]  cycle_stamp_r = 16'd0;
+    always @(posedge a2bus_if.clk_logic) if (a2bus_if.phi1_posedge) cycle_stamp_r <= cycle_stamp_r + 16'd1;
+    assign cycle_stamp_o = cycle_stamp_r;
     reg [31:0]  nosel_b1_first_r = 32'd0;
     reg         tlf_valid_r = 1'b0;
     reg [23:0]  rw_late_cnt_r = 24'd0, addr_moved_cnt_r = 24'd0;
@@ -322,6 +344,7 @@ module apple_bus #(
         tl_m2b0_r  <= {tl_m2b0_r[126:0],  a2_mb20};
         tl_phi0_r  <= {tl_phi0_r[126:0],  a2bus_if.phi0};
         tl_rw_r    <= {tl_rw_r[126:0],    a2_rw_n_i};
+        tl_latch_r <= {tl_latch_r[126:0], m2b0_latch_r};
     end
     always @(posedge a2bus_if.clk_logic or negedge device_reset_n_i) begin
         if (!device_reset_n_i) begin
@@ -335,7 +358,7 @@ module apple_bus #(
                 nosel_b1_first_r <= {1'b1, m2b0_r, a2_m2sel_n, a2_mb20, 4'b0, a2_d_i, addr_r};
             if (tl_trig_i && !tlf_valid_r) begin
                 tlf_valid_r <= 1'b1;
-                tlf_m2sel_r <= tl_m2sel_r; tlf_m2b0_r <= tl_m2b0_r; tlf_phi0_r <= tl_phi0_r; tlf_rw_r <= tl_rw_r;
+                tlf_m2sel_r <= tl_m2sel_r; tlf_m2b0_r <= tl_m2b0_r; tlf_phi0_r <= tl_phi0_r; tlf_rw_r <= tl_rw_r; tlf_latch_r <= tl_latch_r;
             end
             if (a2_data_in_valid_w && a2_gs && in_range_w && !m2sel_n_r) begin
                 if (rw_n_r && !a2_rw_n_i) begin
@@ -350,7 +373,7 @@ module apple_bus #(
         end
     end
     assign dbg_nosel_b1_first_o = nosel_b1_first_r;
-    assign dbg_tl_fail_o = tlf_valid_r ? {tlf_rw_r, tlf_phi0_r, tlf_m2b0_r, tlf_m2sel_r} : 512'd0;
+    assign dbg_tl_fail_o = tlf_valid_r ? {tlf_latch_r, tlf_rw_r, tlf_phi0_r, tlf_m2b0_r, tlf_m2sel_r} : 640'd0;
     assign dbg_rw_late_cnt_o = rw_late_cnt_r;      assign dbg_rw_late_last_o = rw_late_last_r;
     assign dbg_addr_moved_cnt_o = addr_moved_cnt_r; assign dbg_addr_moved_last_o = addr_moved_last_r;
 

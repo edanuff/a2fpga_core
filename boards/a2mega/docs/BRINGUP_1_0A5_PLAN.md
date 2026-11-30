@@ -528,7 +528,22 @@ samples loses the cycle is what this build measures:
   shadowed at $6000-$9FFF (`is_unified_write` needs E1 there), leaving E1's
   00 - which is why the main-bank read Ed proposed cannot be done on roll 1
   (nothing is stored) and why NOE1_HI and BANK_MISMATCH are the counters
-  that decide it. Bench: 16 cases PASS.
+  that decide it. Ed recalls this behaviour from years ago and asked whether
+  the a2mega sets `M2B0_COUNT` like the a2p25: it does not (top.sv passes
+  neither parameter: the raw pin at the Q3 fall, the 19 unused; the legacy
+  a2p25 moved to a 2FF + phase-count sample because "we're seeing the
+  falling edge of Q3 too late"). So the build makes the sample point a
+  console setting (window 60: the Q3 fall as today, or the synchronised pin
+  at a 6-bit count into PH1; `slotcap m2b0 q3 | <n>`), keeps the clk of the
+  latch as a row of the frozen timeline, splits BANK_MISMATCH into the two
+  directions (E1 read as E0 = sampled outside the pulse; E0 read as E1 =
+  sampled on a ridge) and holds the first 8 faults with a PH1-rise stamp
+  plus the first MATCH's stamp, so one flash sweeps the sample across the
+  pulse by measurement and shows whether the 11 misses are a burst at the
+  end of the fill (all were in rows 186-199; none in $2000-$5FFF, where a
+  mis-qualified E1 write would have left the same hole) or scattered.
+  Bench: 21 cases PASS, including the sample before / centre / leading
+  ridge / after the pulse with Ed's two pulse shapes.
 - **Builds of record**: roll 3 of the first farm (seed 20261129154042, sha
   `1a3b73a5…`, 0/0, clk_sym +0.011 / clk_gs +0.047) = the single-pixel
   garbage on board #2 (section 6.2 row, `clk_mem_w` on two quadrants). Final

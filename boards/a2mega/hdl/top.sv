@@ -402,13 +402,16 @@ module top #(
     wire [23:0] slotcap_sel_cnt_w, slotcap_e1_cnt_w, slotcap_push_cnt_w, slotcap_nosel_cnt_w, slotcap_late_cnt_w;
     wire [23:0] slotcap_nosel_b1_cnt_w, slotcap_noe1_hi_cnt_w;   // bytes 30-35 (2026-11-29 evening)
     wire [31:0]  slotcap_nosel_b1_first_w;                        // bytes 36-39
-    wire [511:0] slotcap_tl_fail_w;                               // bytes 40-103: {R/W, PHI0, M2B0, /M2SEL} x 128 samples
+    wire [639:0] slotcap_tl_fail_w;                               // bytes 40-119: {latch, R/W, PHI0, M2B0, /M2SEL} x 128 samples
     wire [23:0]  slotcap_rw_late_cnt_w, slotcap_addr_moved_cnt_w; // bytes 104-106, 111-113
     wire [31:0]  slotcap_rw_late_last_w, slotcap_addr_moved_last_w; // 107-110, 114-117
     // slot_capture_check (the accelerator's socket writes vs the capture): bytes 118-149
-    wire [23:0]  chk_match_w, chk_miss_w, chk_miss_to_w, chk_dmism_w, chk_extra_w, chk_bmism_w;
-    wire [63:0]  chk_miss_rec_w;
-    wire [31:0]  chk_dmism_rec_w, chk_extra_rec_w, chk_bmism_rec_w;
+    wire [23:0]  chk_match_w, chk_miss_w, chk_miss_to_w, chk_dmism_w, chk_extra_w, chk_bmism_e1_w, chk_bmism_e0_w;
+    wire [511:0] chk_fault_rec_w;
+    wire [3:0]   chk_fault_n_w;
+    wire [15:0]  chk_first_match_w, slotcap_stamp_w;
+    wire [31:0]  chk_dmism_rec_w, chk_extra_rec_w;
+    wire [7:0]   slotcap_cfg_w;                                   // window 60: the M2B0 sample point
     wire [3:0]   chk_level_w;
     wire         chk_tl_trig_w;
     wire         cap_evt_w, cap_e1_w;                             // apple_memory's decoded slot writes
@@ -461,6 +464,7 @@ module top #(
         .sleep_o(sleep_w),
 
         .slotcap_clr_i(slotcap_clr_w),
+        .m2b0_mode_i(slotcap_cfg_w[7]), .m2b0_count_i(slotcap_cfg_w[5:0]), .cycle_stamp_o(slotcap_stamp_w),
         .dbg_wr_nosel_cnt_o(slotcap_nosel_cnt_w),
         .dbg_wr_late_cnt_o(slotcap_late_cnt_w),
         .dbg_wr_nosel_b1_cnt_o(slotcap_nosel_b1_cnt_w),
@@ -2347,8 +2351,9 @@ module top #(
 `else
     wire [47:0] dbg_slotcap_cal_w = 48'h0;     // DDR3 cores: no HyperRAM calibration to show
 `endif
-    wire [1255:0] dbg_slotcap_w = {chk_bmism_rec_w, chk_bmism_w, 4'd0, chk_level_w, chk_extra_rec_w, chk_dmism_rec_w, chk_miss_rec_w,
-                                   chk_extra_w, chk_dmism_w, chk_miss_to_w, chk_miss_w, chk_match_w,
+    wire [1847:0] dbg_slotcap_w = {chk_fault_rec_w, 4'd0, chk_fault_n_w, chk_first_match_w, 4'd0, chk_level_w,
+                                   chk_extra_rec_w, chk_dmism_rec_w,
+                                   chk_bmism_e0_w, chk_bmism_e1_w, chk_extra_w, chk_dmism_w, chk_miss_to_w, chk_miss_w, chk_match_w,
                                    slotcap_addr_moved_last_w, slotcap_addr_moved_cnt_w,
                                    slotcap_rw_late_last_w, slotcap_rw_late_cnt_w,
                                    slotcap_tl_fail_w, slotcap_nosel_b1_first_w,
@@ -2440,7 +2445,7 @@ module top #(
         .gs_trig_addr_o(gs_trig_addr_w),
         .gs_trace_i(gs_trace_w),
         .kbd_push_o(kbd_push_w), .kbd_data_o(kbd_data_w), .kbd_flush_o(kbd_flush_w), .kbd_stat_i(kbd_stat_w),
-        .dbg_slotcap_i(dbg_slotcap_w), .slotcap_clr_o(slotcap_clr_w),
+        .dbg_slotcap_i(dbg_slotcap_w), .slotcap_clr_o(slotcap_clr_w), .slotcap_cfg_o(slotcap_cfg_w),
 
         .dbg_mem_addr_o(dbg_mem_addr_w),
         .dbg_mem_go_o(dbg_mem_go_w),
@@ -2621,10 +2626,11 @@ module top #(
         .sock_wr_evt_i(acc_sw_evt_w), .sock_wr_pw_i(acc_sw_pw_w), .sock_wr_addr_i(acc_sw_addr_w), .sock_wr_data_i(acc_sw_data_w),
         .clk(clk_logic_w), .rst_n(device_reset_n_w), .clr_i(slotcap_clr_w),
         .cap_evt_i(cap_evt_w), .cap_e1_i(cap_e1_w), .cap_addr_i(cap_addr_w), .cap_data_i(cap_data_w),
-        .cap_rw_n_i(a2bus_if.rw_n), .cap_m2sel_n_i(a2bus_if.m2sel_n), .cap_m2b0_i(a2bus_if.m2b0),
+        .cap_rw_n_i(a2bus_if.rw_n), .cap_m2sel_n_i(a2bus_if.m2sel_n), .cap_m2b0_i(a2bus_if.m2b0), .stamp_i(slotcap_stamp_w),
         .match_cnt_o(chk_match_w), .miss_cnt_o(chk_miss_w), .miss_to_cnt_o(chk_miss_to_w), .dmism_cnt_o(chk_dmism_w), .extra_cnt_o(chk_extra_w),
-        .miss_rec_o(chk_miss_rec_w), .dmism_rec_o(chk_dmism_rec_w), .extra_rec_o(chk_extra_rec_w),
-        .bmism_cnt_o(chk_bmism_w), .bmism_rec_o(chk_bmism_rec_w),
+        .bmism_e1_cnt_o(chk_bmism_e1_w), .bmism_e0_cnt_o(chk_bmism_e0_w),
+        .fault_rec_o(chk_fault_rec_w), .fault_n_o(chk_fault_n_w), .first_match_stamp_o(chk_first_match_w),
+        .dmism_rec_o(chk_dmism_rec_w), .extra_rec_o(chk_extra_rec_w),
         .tl_trig_o(chk_tl_trig_w), .fifo_level_o(chk_level_w)
     );
 
@@ -2721,8 +2727,8 @@ module top #(
     end
     assign gs_trace_w = {gs_twp_s1, gs_trace_data_w};
     assign kbd_stat_w = 8'h00;
-    assign {chk_match_w, chk_miss_w, chk_miss_to_w, chk_dmism_w, chk_extra_w} = '0;
-    assign {chk_miss_rec_w, chk_dmism_rec_w, chk_extra_rec_w, chk_bmism_w, chk_bmism_rec_w} = '0;
+    assign {chk_match_w, chk_miss_w, chk_miss_to_w, chk_dmism_w, chk_extra_w, chk_bmism_e1_w, chk_bmism_e0_w} = '0;
+    assign {chk_fault_rec_w, chk_fault_n_w, chk_first_match_w, chk_dmism_rec_w, chk_extra_rec_w} = '0;
     assign chk_level_w = 4'd0; assign chk_tl_trig_w = 1'b0;   // (no accelerator: no socket writes to check)
      // (no accelerator: no keyboard queue)
 `endif  // A2MEGA_GS_ACCEL
@@ -2730,8 +2736,8 @@ module top #(
     assign gs_tele_w = 160'd0;
     assign gs_trace_w = 48'd0;
     assign kbd_stat_w = 8'h00;
-    assign {chk_match_w, chk_miss_w, chk_miss_to_w, chk_dmism_w, chk_extra_w} = '0;
-    assign {chk_miss_rec_w, chk_dmism_rec_w, chk_extra_rec_w, chk_bmism_w, chk_bmism_rec_w} = '0;
+    assign {chk_match_w, chk_miss_w, chk_miss_to_w, chk_dmism_w, chk_extra_w, chk_bmism_e1_w, chk_bmism_e0_w} = '0;
+    assign {chk_fault_rec_w, chk_fault_n_w, chk_first_match_w, chk_dmism_rec_w, chk_extra_rec_w} = '0;
     assign chk_level_w = 4'd0; assign chk_tl_trig_w = 1'b0;   // (no accelerator: no socket writes to check)
 
 `endif
