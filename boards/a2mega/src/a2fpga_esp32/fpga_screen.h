@@ -19,6 +19,13 @@ extern "C" {
 #define FPGA_SCREEN_W 40
 #define FPGA_SCREEN_H 24
 
+/* Frame batching: between begin and end, clear/puts/putchar/scroll change
+ * only the local mirror; end_frame sends each row's changed span. Use it
+ * around any full-screen redraw so the screen never shows it half done. The
+ * caller holds the FPGA link lock across the frame. */
+void fpga_screen_begin_frame(void);
+void fpga_screen_end_frame(void);
+
 /* Clear the 40-column text screen (fill with 0xA0 = space) */
 void fpga_screen_clear(void);
 

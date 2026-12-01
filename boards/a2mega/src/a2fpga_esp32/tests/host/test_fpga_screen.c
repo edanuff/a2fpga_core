@@ -17,11 +17,12 @@ static int fails = 0;
 
 /* The connector's 2 KB page, as the XFER writes leave it */
 static uint8_t ram[2048];
-static int bad_writes = 0, n_xfers = 0;
+static int bad_writes = 0, n_xfers = 0, n_bytes = 0;
 
 bool fpga_mem_write(uint8_t space, uint32_t addr, const uint8_t *data, uint16_t len)
 {
     n_xfers++;
+    n_bytes += len;
     if (space != A2SPACE_OSD || addr + len > sizeof ram || len == 0) { bad_writes++; return false; }
     memcpy(&ram[addr], data, len);
     return true;
@@ -113,10 +114,69 @@ static void test_wrap_and_scroll(void)
     CHECK(check_page() == 0);
 }
 
+/* A menu-style full redraw: clear, then every row, one of them inverse */
+static void paint_menu(int cursor)
+{
+    fpga_screen_begin_frame();
+    fpga_screen_clear();
+    for (int y = 0; y < 24; y++) {
+        char line[41];
+        snprintf(line, sizeof line, " MENU ITEM %02d%-27s", y, "");
+        fpga_screen_set_inverse(y == cursor);
+        fpga_screen_goto(0, y);
+        fpga_screen_puts(line);
+        fpga_screen_set_inverse(false);
+    }
+    fpga_screen_end_frame();
+}
+
+static void test_frames(void)
+{
+    paint_menu(3);
+    CHECK(check_page() == 0);
+
+    /* nothing reaches the FPGA while a frame is drawn */
+    int x0 = n_xfers;
+    fpga_screen_begin_frame();
+    fpga_screen_clear();
+    fpga_screen_puts("PARTIAL");
+    CHECK(n_xfers == x0);
+    fpga_screen_end_frame();
+    CHECK(check_page() == 0);
+
+    /* the same screen again: nothing to send */
+    paint_menu(3);
+    x0 = n_xfers;
+    paint_menu(3);
+    CHECK(n_xfers == x0);
+
+    /* a cursor move: two row writes, no clear */
+    x0 = n_xfers;
+    int b0 = n_bytes;
+    paint_menu(4);
+    CHECK(n_xfers - x0 == 2);
+    CHECK(n_bytes - b0 <= 2 * 80);
+    printf("  cursor move: %d XFERs, %d bytes\n", n_xfers - x0, n_bytes - b0);
+    CHECK(check_page() == 0);
+
+    /* a console-style repaint after a scroll, inside a frame */
+    fpga_screen_begin_frame();
+    fpga_screen_clear();
+    fpga_screen_home();
+    for (int i = 0; i < 30; i++) {
+        char line[41];
+        snprintf(line, sizeof line, "LOG %d\n", i);
+        fpga_screen_puts(line);
+    }
+    fpga_screen_end_frame();
+    CHECK(check_page() == 0);
+}
+
 int main(void)
 {
     test_basic();
     test_wrap_and_scroll();
+    test_frames();
     CHECK(bad_writes == 0);
     printf("fpga_screen: %d XFERs, %s\n", n_xfers, fails ? "FAIL" : "PASS");
     return fails ? 1 : 0;

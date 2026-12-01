@@ -15,12 +15,21 @@
  *     2026-11-30 expects the old linear y*40+x layout.
  *
  *   - The space is write-only from the ESP32 side, so the whole page is
- *     mirrored here (s_page, as written to the FPGA) next to a linear 40x24
- *     copy for the telnet mirror (s_shadow). A run of characters in a row is
- *     contiguous in the page (every other byte), so it goes out as one XFER
- *     that carries the aux bytes between from the mirror. The mirror also
- *     enables real scrolling: unlike the BL616 v1 (cursor wrapped to the
- *     top), a newline past the bottom row scrolls the page up one line.
+ *     mirrored here (s_page) next to a linear 40x24 copy for the telnet
+ *     mirror (s_shadow), and s_sent holds what the FPGA has. A run of
+ *     characters in a row is contiguous in the page (every other byte), so it
+ *     goes out as one XFER that carries the aux bytes between from the
+ *     mirror. The mirror also enables real scrolling: unlike the BL616 v1
+ *     (cursor wrapped to the top), a newline past the bottom row scrolls the
+ *     page up one line.
+ *
+ *   - Frames: between fpga_screen_begin_frame() and fpga_screen_end_frame()
+ *     drawing (clear, strings, scrolls) changes only the mirror; end_frame
+ *     sends, per row, the span that differs from s_sent. A full-screen
+ *     redraw (the menu's paint, the console's repaint) therefore never shows
+ *     the page blank or half drawn, and a cursor move costs two short row
+ *     writes instead of a 2 KB clear plus 24 rows. The video scans the page
+ *     continuously: a clear-then-redraw on the FPGA was visible as flicker.
  *
  * Characters are stored as Apple II screen codes: ASCII + 128 for normal
  * text, $00-$3F for inverse (uppercase + symbols only).
@@ -36,7 +45,10 @@
 #define PAGE_SIZE 2048                           /* text page 1, main + aux */
 
 static uint8_t s_shadow[OSD_SIZE];               /* linear copy, telnet mirror */
-static uint8_t s_page[PAGE_SIZE];                /* the FPGA page (space is WO) */
+static uint8_t s_page[PAGE_SIZE];                /* the page as drawn */
+static uint8_t s_sent[PAGE_SIZE];                /* the page as the FPGA has it */
+static bool    s_sent_valid = false;             /* s_sent known (after a full write) */
+static bool    s_batch = false;                  /* inside begin/end_frame */
 static volatile uint32_t s_gen;                  /* bumped on any shadow write
                                                     (telnet mirror repaint cue) */
 static int cursor_h = 0;
@@ -77,9 +89,46 @@ static void set_cell(int x, int y, uint8_t code)
     s_page[page_addr(x, y)] = code;
 }
 
+/* Send page bytes [addr, addr + len) unless a frame is being drawn */
+static void send(uint32_t addr, uint32_t len)
+{
+    if (s_batch || len == 0)
+        return;
+    fpga_mem_write(A2SPACE_OSD, addr, &s_page[addr], (uint16_t)len);
+    memcpy(&s_sent[addr], &s_page[addr], len);
+}
+
 static void write_page(void)
 {
-    fpga_mem_write(A2SPACE_OSD, 0, s_page, PAGE_SIZE);
+    if (s_batch)
+        return;
+    send(0, PAGE_SIZE);
+    s_sent_valid = true;
+}
+
+void fpga_screen_begin_frame(void)
+{
+    s_batch = true;
+}
+
+void fpga_screen_end_frame(void)
+{
+    s_batch = false;
+    if (!s_sent_valid) {
+        write_page();
+        return;
+    }
+    for (int y = 0; y < SCREEN_H; y++) {
+        uint32_t base = page_addr(0, y);
+        int first = -1, last = -1;
+        for (int i = 0; i < 2 * SCREEN_W; i++)
+            if (s_page[base + i] != s_sent[base + i]) {
+                if (first < 0) first = i;
+                last = i;
+            }
+        if (first >= 0)
+            send(base + (uint32_t)first, (uint32_t)(last - first + 1));
+    }
 }
 
 void fpga_screen_clear(void)
@@ -120,10 +169,8 @@ static void newline(void)
  * one contiguous XFER: main, aux, main, ... ending on the last main byte. */
 static void flush_line(int start_h, int start_v, int nchars)
 {
-    if (nchars > 0) {
-        uint32_t addr = page_addr(start_h, start_v);
-        fpga_mem_write(A2SPACE_OSD, addr, &s_page[addr], (uint16_t)(2 * nchars - 1));
-    }
+    if (nchars > 0)
+        send(page_addr(start_h, start_v), (uint32_t)(2 * nchars - 1));
 }
 
 void fpga_screen_putchar(uint8_t c)
@@ -136,10 +183,9 @@ void fpga_screen_putchar(uint8_t c)
 
     if (wrap_pending) newline();
 
-    uint32_t addr = page_addr(cursor_h, cursor_v);
     set_cell(cursor_h, cursor_v, screen_code(c));
     s_gen++;
-    fpga_mem_write(A2SPACE_OSD, addr, &s_page[addr], 1);
+    send(page_addr(cursor_h, cursor_v), 1);
 
     cursor_h++;
     if (cursor_h >= SCREEN_W) {
