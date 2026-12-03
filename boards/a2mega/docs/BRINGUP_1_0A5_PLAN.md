@@ -605,7 +605,14 @@ samples loses the cycle is what this build measures:
   first fault. This names the failing SAMPLE per lost write and makes the
   two sweeps direct (M2B0_WRONG against `slotcap m2b0 <n>`, M2SEL_MISSED
   against `gs set 2 <n>`). It replaces the capture-side matcher (one
-  consumer, no capture-event path: smaller). Bench: 21 cases PASS.
+  consumer, no capture-event path: smaller). Bench: 21 cases PASS. With
+  the pin check (0926b3c8, cherry-picked) every seed of that source still
+  split clk_mem_w across PBR0/PBR1 (hr_ck_pin -0.824 on all three), and
+  the region-constraint experiment Ed chose (GROUP/GRP_LOC on i_hr_ctrl)
+  died in Gowin's constraint reader at the 50-min CPU cap before any
+  placement (grammar and verdict in docs/gotchas.md). The instrument was
+  then cut further for placement room: no timeline rows, two fault
+  records, window 58 = 83 bytes; one farm under the same gate.
 - **Builds of record**: roll 3 of the first farm (seed 20261129154042, sha
   `1a3b73a5…`, 0/0, clk_sym +0.011 / clk_gs +0.047) = the single-pixel
   garbage on board #2 (section 6.2 row, `clk_mem_w` on two quadrants). Final

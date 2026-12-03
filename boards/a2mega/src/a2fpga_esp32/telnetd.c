@@ -337,7 +337,7 @@ static void tn_console_line(void *ctx, const char *line)
  * in E1 lost its M2B0 (the "last !E1" capture holds it), one in E1 but not in PUSH
  * hit a full shadow FIFO (reg 0x74 counts those too). */
 #define SLOTCAP_IDX  58
-#define SLOTCAP_LEN  139
+#define SLOTCAP_LEN  83
 
 static void slotcap_read(uint8_t b[SLOTCAP_LEN])
 {
@@ -400,7 +400,7 @@ void slotcap_format_all(const uint8_t b[SLOTCAP_LEN], uint32_t posted, void (*ou
     static const char *kind[8] = { "?", "M2SEL_MISSED", "M2B0_WRONG", "DATA_WRONG", "NOT_SEEN", "?", "?", "?" };
     static const char *pcls[4] = { "park read", "sync read", "sync write", "posted write" };
     unsigned n = b[58] & 0x0F;
-    if (n > 4) n = 4;
+    if (n > 2) n = 2;
     for (unsigned i = 0; i < n; i++) {
         const uint8_t *r = b + 67 + 8 * i;
         if (!(r[3] & 0x80)) break;
@@ -415,18 +415,6 @@ void slotcap_format_all(const uint8_t b[SLOTCAP_LEN], uint32_t posted, void (*ou
         out(ctx, l);
     }
     if (n == 0) out(ctx, "SLOTCAP FAULT: none since the clear");
-    /* 6: the frozen timeline: five 64-column rows, oldest left, the fault clk one column from the right */
-    static const char *nm[5] = { "M2SELn", "M2B0  ", "PHI0  ", "RWn   ", "LATCH " };
-    const uint8_t *tl = b + 99;
-    bool any = false;
-    for (int i = 0; i < 40; i++) any |= tl[i] != 0;
-    if (!any) { out(ctx, "SLOTCAP TL: not frozen since the clear (no fault)"); return; }
-    for (int w = 4; w >= 0; w--) {
-        int nn = snprintf(l, sizeof(l), "SLOTCAP TL %s ", nm[w]);
-        for (int i = 63; i >= 0; i--) l[nn++] = (tl[w * 8 + (i >> 3)] >> (i & 7)) & 1 ? '1' : '0';
-        l[nn] = 0;
-        out(ctx, l);
-    }
 }
 
 static void slotcap_osd_line(void *ctx, const char *line) { (void)ctx; osd_log("%s", line); }

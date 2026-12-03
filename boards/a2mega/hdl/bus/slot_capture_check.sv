@@ -19,8 +19,8 @@
 //   NOT_SEEN       no write cycle with the address within TIMEOUT_CLKS (the FPI never put it on
 //                  the bus, or the card's address sample missed it; the next write's cycle or the
 //                  timeout pops it)
-// The first fault of any kind freezes apple_bus's raw-pin timeline (tl_trig_o) and the first four
-// faults are held with the slot-cycle stamp, the samples as taken, and the class of the socket cycle
+// The first fault of any kind pulses tl_trig_o (unused since the timeline rows were cut for size, 12-03)
+// and the first two faults are held with the slot-cycle stamp, the samples as taken, and the class of the socket cycle
 // before the write (Ed's socket-side hypothesis). 2026-12-03, replacing the capture-side matcher:
 // this names the failing SAMPLE instead of inferring it from what apple_memory decoded.
 module slot_capture_check #(
@@ -57,8 +57,8 @@ module slot_capture_check #(
     // the first 4 faults after a clear, 64 bits each:
     // {samples {m2sel_n_a, m2sel_n_d, m2b0_q, m2b0_d, 0000}, sampled data, stamp[15:0],
     //  flags {valid, class[2:0] (1 M2SEL_MISSED, 2 M2B0_WRONG, 3 DATA_WRONG, 4 NOT_SEEN), e1, prev[2:0]}, posted data, addr}
-    output reg  [255:0] fault_rec_o,
-    output reg  [3:0]   fault_n_o,           // records held (0-4)
+    output reg  [127:0] fault_rec_o,
+    output reg  [3:0]   fault_n_o,           // records held (0-2)
     output reg  [15:0]  first_ok_stamp_o,    // the stamp of the first SEEN_OK after a clear (0xFFFF = none yet)
     output reg  [63:0]  ok_prev_o,           // SEEN_OK by the predecessor's class, 16 bits each: {posted, sync write, sync read, park}
     output reg         tl_trig_o,            // one clk at the first fault after a clear
@@ -123,7 +123,7 @@ module slot_capture_check #(
     reg [9:0]  age_r;
     reg        pop_r, pop2_r;          // pop the head / pop two
     reg        rec_we_q;
-    reg [1:0]  rec_idx_q;
+    reg        rec_idx_q;
     reg [63:0] rec_d_q;
     reg [3:0]  op_inc_q;
     wire hit_head_w = cyc_q && !empty_w && (cyc_a_q == head_a_w);
@@ -140,8 +140,8 @@ module slot_capture_check #(
     endfunction
     task automatic fault(input [2:0] cls, input has_cyc, input e1, input [2:0] prev, input [7:0] d, input [15:0] a);
         if (fault_n_o == 4'd0) tl_trig_o <= 1'b1;
-        if (fault_n_o < 4'd4) begin
-            rec_we_q <= 1'b1; rec_idx_q <= fault_n_o[1:0]; rec_d_q <= rec(cls, has_cyc, e1, prev, d, a);
+        if (fault_n_o < 4'd2) begin
+            rec_we_q <= 1'b1; rec_idx_q <= fault_n_o[0]; rec_d_q <= rec(cls, has_cyc, e1, prev, d, a);
             fault_n_o <= fault_n_o + 4'd1;
         end
     endtask
@@ -159,7 +159,7 @@ module slot_capture_check #(
         if (!rst_n) begin
             rptr_b <= 5'd0; rptr_g <= 5'd0; wptr_g_s0 <= 5'd0; wptr_g_s1 <= 5'd0;
             cyc_q <= 1'b0; cyc_a_q <= '0; cyc_d_q <= '0; cyc_s_q <= '0; last_a_r <= 16'hFFFF; age_r <= 10'd0;
-            pop_r <= 1'b0; pop2_r <= 1'b0; rec_we_q <= 1'b0; rec_idx_q <= 2'd0; rec_d_q <= '0; op_inc_q <= 4'd0; tl_trig_o <= 1'b0;
+            pop_r <= 1'b0; pop2_r <= 1'b0; rec_we_q <= 1'b0; rec_idx_q <= 1'b0; rec_d_q <= '0; op_inc_q <= 4'd0; tl_trig_o <= 1'b0;
             ok_cnt_o <= '0; m2sel_missed_cnt_o <= '0; m2sel_late_cnt_o <= '0; m2b0_wrong_cnt_o <= '0; data_wrong_cnt_o <= '0;
             not_seen_cnt_o <= '0; echo_cnt_o <= '0; fault_rec_o <= '0; fault_n_o <= 4'd0; first_ok_stamp_o <= 16'hFFFF; ok_prev_o <= '0;
         end else begin

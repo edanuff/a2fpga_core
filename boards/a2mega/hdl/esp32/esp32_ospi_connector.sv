@@ -131,7 +131,7 @@ module esp32_ospi_connector #(
     // a write of 56 pushes a key byte, a write of 57 with bit 7 set flushes the
     // queue, a read of either returns kbd_stat_i.  Tie kbd_stat_i low without it.
     // Slot-capture instrumentation (apple_bus / apple_memory / slot_capture_check, 2026-11-29):
-    // 139 quasi-static bytes read through window index 58 (R = the byte at the index; W = the
+    // 83 quasi-static bytes read through window index 58 (R = the byte at the index; W = the
     // index 0-127, or 0x80 = clear the counters and captures) and 59 (W = the index, all 8 bits;
     // R = the index). Counters are 24-bit little-endian, read byte by byte (a counting one tears).
     //   0-2 SEL  slot writes $2000-$9FFF with M2SEL at the address sample     3-5 E1   of those, M2B0 | aux
@@ -149,13 +149,13 @@ module esp32_ospi_connector #(
     //        49-51 NOT_SEEN (no write cycle with the address: the next write's cycle or 8 us popped it), 52-54 ECHO
     //        (idle slow cycles repeating the last scored address with /M2SEL high)
     //  55 the queue level  56-57 stamp (PH1 rises) of the first SEEN_OK after a clear (FFFF = none)
-    //  58 fault records held (0-4)  59-66 SEEN_OK by the predecessor class, 16 bits each: park, sync read, sync write, posted
-    //  67-98 the first 4 faults, 8 bytes each: addr lo, hi, posted data, flags {valid, class[2:0] (1 M2SEL_MISSED,
+    //  58 fault records held (0-2)  59-66 SEEN_OK by the predecessor class, 16 bits each: park, sync read, sync write, posted
+    //  67-82 the first 2 faults, 8 bytes each: addr lo, hi, posted data, flags {valid, class[2:0] (1 M2SEL_MISSED,
     //        2 M2B0_WRONG, 3 DATA_WRONG, 4 NOT_SEEN), e1, prev class[1:0], prev bank0}, stamp lo, hi, sampled data,
     //        samples {m2sel_n@addr, m2sel_n@data, m2b0@latch, m2b0@data, 0000} (NOT_SEEN: no samples, 0)
-    //  99-138 raw-pin timeline frozen at the first fault: /M2SEL (99-106), M2B0 (107-114), PHI0 (115-122),
-    //        R/W (123-130), M2B0-latch marker (131-138); 64 samples each, one clk_logic per bit, bit 1 = the fault clk
-    input  wire [1111:0] dbg_slotcap_i,
+    //  (the raw-pin timeline rows and records 3-4 were cut on 12-03 for placement room: the first instrument cores
+    //   pushed the HyperRAM controller across the clock quadrant)
+    input  wire [663:0] dbg_slotcap_i,
     output wire         slotcap_clr_o,       // one clk
     // M2B0 sample point (window 60, RW): {count mode, 0, count[5:0]}; power-up 0 = the parameter path (apple_bus)
     output wire [7:0]   slotcap_cfg_o,
@@ -452,9 +452,9 @@ module esp32_ospi_connector #(
     reg [63:0] slotcap_grp_r;
     reg [2:0]  slotcap_lo_r;
     reg [7:0]  slotcap_byte_r;
-    wire [1151:0] dbg_slotcap_pad_w = {40'h0, dbg_slotcap_i};      // 144 bytes = 18 groups
+    wire [703:0] dbg_slotcap_pad_w = {40'h0, dbg_slotcap_i};       // 88 bytes = 11 groups
     always @(posedge clk) begin
-        slotcap_grp_r  <= (slotcap_idx_r[7:3] < 5'd18) ? dbg_slotcap_pad_w[64*slotcap_idx_r[7:3] +: 64] : 64'h0;
+        slotcap_grp_r  <= (slotcap_idx_r[7:3] < 5'd11) ? dbg_slotcap_pad_w[64*slotcap_idx_r[7:3] +: 64] : 64'h0;
         slotcap_lo_r   <= slotcap_idx_r[2:0];
         slotcap_byte_r <= slotcap_grp_r[8*slotcap_lo_r +: 8];
     end

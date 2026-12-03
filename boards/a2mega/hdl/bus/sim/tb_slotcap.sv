@@ -29,7 +29,6 @@ module tb_slotcap;
 
     logic slotcap_clr = 1'b0;
     wire [23:0] nosel_cnt, late_cnt, nosel_b1_cnt, sel_cnt, e1_cnt, push_cnt, noe1_hi_cnt;
-    wire [319:0] tl_fail;
     logic m2b0_mode = 1'b0; logic [5:0] m2b0_count = 6'd0;   // window 60
     wire [15:0] stamp;
     wire [23:0] rw_late_cnt, addr_moved_cnt;
@@ -38,7 +37,7 @@ module tb_slotcap;
     logic sw_evt = 0, sw_pw = 0; logic [23:0] sw_addr = '0; logic [7:0] sw_data = '0; logic [2:0] sw_prev = 3'b110; wire [63:0] chk_ok_prev;
     wire cyc_evt, cyc_wr, cyc_m2sel_n_a, cyc_m2sel_n_d, cyc_m2b0_q, cyc_m2b0_d; wire [15:0] cyc_addr; wire [7:0] cyc_data;
     wire [23:0] chk_ok, chk_m2sel_missed, chk_m2sel_late, chk_m2b0_wrong, chk_data_wrong, chk_not_seen, chk_echo;
-    wire [255:0] chk_fault_rec; wire [3:0] chk_fault_n; wire [15:0] chk_first_ok; wire [3:0] chk_level; wire chk_trig;
+    wire [127:0] chk_fault_rec; wire [3:0] chk_fault_n; wire [15:0] chk_first_ok; wire [3:0] chk_level; wire chk_trig;
     wire [1:0] raw_at_data;
     wire [7:0] text_ss, drop_cnt, rd_state;
 
@@ -52,7 +51,6 @@ module tb_slotcap;
         .slotcap_clr_i(slotcap_clr), .m2b0_mode_i(m2b0_mode), .m2b0_count_i(m2b0_count), .cycle_stamp_o(stamp),
         .dbg_wr_nosel_cnt_o(nosel_cnt), .dbg_wr_late_cnt_o(late_cnt),
         .dbg_wr_nosel_b1_cnt_o(nosel_b1_cnt),
-        .tl_trig_i(chk_trig), .dbg_tl_fail_o(tl_fail),
         .dbg_rw_late_cnt_o(rw_late_cnt), .dbg_addr_moved_cnt_o(addr_moved_cnt),
         .cyc_evt_o(cyc_evt), .cyc_addr_o(cyc_addr), .cyc_wr_o(cyc_wr), .cyc_m2sel_n_a_o(cyc_m2sel_n_a), .cyc_m2sel_n_d_o(cyc_m2sel_n_d),
         .cyc_m2b0_q_o(cyc_m2b0_q), .cyc_m2b0_d_o(cyc_m2b0_d), .cyc_data_o(cyc_data),
@@ -142,16 +140,6 @@ module tb_slotcap;
     task automatic expect_u(input string what, input int got, input int want);
         if (got !== want) begin errors++; $display("ERROR %s = %0d, want %0d", what, got, want); end
     endtask
-    function automatic string bits64(input [63:0] v);
-        return $sformatf("%b", v);
-    endfunction
-    task automatic show_tl(input string name, input [319:0] tl);
-        $display("  %s LATCH %s", name, bits64(tl[319:256]));
-        $display("  %s RWn   %s", name, bits64(tl[255:192]));
-        $display("  %s PHI0  %s", name, bits64(tl[191:128]));
-        $display("  %s M2B0  %s", name, bits64(tl[127:64]));
-        $display("  %s M2SELn %s   (one clk_logic per bit, oldest left, bit 1 = the clk of the fault)", name, bits64(tl[63:0]));
-    endtask
 
     initial begin
         #(200); rst_n = 1'b1;
@@ -212,7 +200,6 @@ module tb_slotcap;
         settle_timeout();
         expect_u("T9 RW_LATE", rw_late_cnt, 1); expect_u("T9 NOT_SEEN", chk_not_seen, 1); expect_u("T9 OK", chk_ok, 0);
         expect_u("T9 rec0 addr", chk_fault_rec[15:0], 16'h7801); expect_u("T9 rec0 class", chk_fault_rec[30:28], 4); expect_u("T9 records", chk_fault_n, 1);
-        if (tl_fail == 320'd0) begin errors++; $display("ERROR T9 timeline not frozen"); end
         $display("---- T10 stale data at the data sample (00 instead of DD): DATA_WRONG with the sampled byte in the record");
         clear();
         post(24'h017802, 8'hDD, 1);
@@ -261,8 +248,6 @@ module tb_slotcap;
         expect_u("T16 M2B0_WRONG", chk_m2b0_wrong, 1); expect_u("T16 rec0 class", chk_fault_rec[30:28], 2); expect_u("T16 rec0 e1", chk_fault_rec[27], 1);
         expect_u("T16 rec0 samples m2b0@latch", chk_fault_rec[61], 0); expect_u("T16 rec0 prev", chk_fault_rec[26:24], 3'b110);
         expect_u("T16 NOE1_HI", noe1_hi_cnt, 1); expect_u("T16 PUSH", push_cnt, 0);
-        if (tl_fail == 320'd0) begin errors++; $display("ERROR T16 timeline not frozen"); end
-        show_tl("m2b0", tl_fail);
         m2b0_mode = 1'b1;
         $display("---- T17 count mode, sample BEFORE the pulse (count 6 ~ 110 ns): a true 1 reads 0 -> M2B0_WRONG");
         m2b0_count = 6'd6; clear();
@@ -290,8 +275,6 @@ module tb_slotcap;
         post(24'h01780D, 8'hDD, 1);
         slot_write(16'h780D, 8'hDD, 40.0, 2.0*T_PHASE - 20.0, 210.0, 350.0);
         expect_u("T20 M2B0_WRONG", chk_m2b0_wrong, 1);
-        if (tl_fail == 320'd0) begin errors++; $display("ERROR T20 timeline not frozen"); end
-        show_tl("late", tl_fail);
         $display("---- T21 back to the Q3-edge sample (window 60 = 0): the T8 case again");
         m2b0_mode = 1'b0; m2b0_count = 6'd0; clear();
         post(24'h01780E, 8'hDD, 1);

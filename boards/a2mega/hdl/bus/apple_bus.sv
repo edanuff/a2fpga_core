@@ -113,11 +113,6 @@ module apple_bus #(
     // the FIRST nosel cycle with M2B0 = 1 after a clear: its record {valid, m2b0_r, /M2SEL@data,
     // M2B0@data, 4'b0, data, addr} (a count only otherwise: M2B0 is a Mega-II-cycle pulse, so the
     // class is not selective for bank-01 writes)
-    // the raw-pin timeline: 64 clk_logic samples (1.18 us, a bus cycle and a bit) of {R/W, PHI0, M2B0, /M2SEL,
-    // the clk m2b0_r was latched in} ending a clk after tl_trig_i (the slot-capture check's first fault),
-    // bit 1 = the fault clk; frozen until a clear
-    input          tl_trig_i,
-    output [319:0] dbg_tl_fail_o,      // {latch[63:0], rw_n[63:0], phi0[63:0], m2b0[63:0], m2sel_n[63:0]}
     // RW_LATE: in-range cycles with /M2SEL low at the address sample where R/W read HIGH there (latched as a
     // read: in no counter) and LOW at the data sample; ADDR_MOVED: qualified writes whose address pins at the
     // data sample differ from the latched address
@@ -329,46 +324,22 @@ module apple_bus #(
             if (m2b0_r) wr_nosel_b1_cnt_r <= wr_nosel_b1_cnt_r + 24'd1;
         end
     end
-    // ---- raw-pin timeline (see the port comment), RW_LATE, ADDR_MOVED
-    localparam int TLN = 64;
-    reg [TLN-1:0] tl_m2sel_r = '0, tl_m2b0_r = '0, tl_phi0_r = '0, tl_rw_r = '0, tl_latch_r = '0;
-    reg [TLN-1:0] tlf_m2sel_r = '0, tlf_m2b0_r = '0, tlf_phi0_r = '0, tlf_rw_r = '0, tlf_latch_r = '0;
+    // ---- RW_LATE, ADDR_MOVED, the slot-cycle stamp
     reg [15:0]  cycle_stamp_r = 16'd0;
     always @(posedge a2bus_if.clk_logic) if (a2bus_if.phi1_posedge) cycle_stamp_r <= cycle_stamp_r + 16'd1;
     assign cycle_stamp_o = cycle_stamp_r;
-    reg         tlf_valid_r = 1'b0;
     reg [23:0]  rw_late_cnt_r = 24'd0, addr_moved_cnt_r = 24'd0;
     wire in_range_w = (addr_r[15:10] inside {6'b000001, 6'b000010}) || (addr_r[15:13] inside {3'b001, 3'b010, 3'b011, 3'b100});
-    // the frozen copy is taken a clk after the trigger from per-row copies of the enable (one enable to every
-    // timeline flop failed clk_logic on a roll)
-    (* syn_preserve = 1 *) reg [4:0] tl_copy_q = 5'd0;
-    always @(posedge a2bus_if.clk_logic) begin
-        tl_copy_q  <= {5{tl_trig_i && !tlf_valid_r}};
-        tl_m2sel_r <= {tl_m2sel_r[TLN-2:0], a2_m2sel_n};
-        tl_m2b0_r  <= {tl_m2b0_r[TLN-2:0],  a2_mb20};
-        tl_phi0_r  <= {tl_phi0_r[TLN-2:0],  a2bus_if.phi0};
-        tl_rw_r    <= {tl_rw_r[TLN-2:0],    a2_rw_n_i};
-        tl_latch_r <= {tl_latch_r[TLN-2:0], m2b0_latch_r};
-        if (tl_copy_q[0]) tlf_m2sel_r <= tl_m2sel_r;
-        if (tl_copy_q[1]) tlf_m2b0_r  <= tl_m2b0_r;
-        if (tl_copy_q[2]) tlf_phi0_r  <= tl_phi0_r;
-        if (tl_copy_q[3]) tlf_rw_r    <= tl_rw_r;
-        if (tl_copy_q[4]) tlf_latch_r <= tl_latch_r;
-    end
     always @(posedge a2bus_if.clk_logic or negedge device_reset_n_i) begin
         if (!device_reset_n_i) begin
-            tlf_valid_r <= 1'b0; rw_late_cnt_r <= 24'd0; addr_moved_cnt_r <= 24'd0;
+            rw_late_cnt_r <= 24'd0; addr_moved_cnt_r <= 24'd0;
         end else if (slotcap_clr_i) begin
-            tlf_valid_r <= 1'b0; rw_late_cnt_r <= 24'd0; addr_moved_cnt_r <= 24'd0;
-        end else begin
-            if (tl_trig_i && !tlf_valid_r) tlf_valid_r <= 1'b1;
-            if (a2_data_in_valid_w && a2_gs && in_range_w && !m2sel_n_r) begin
-                if (rw_n_r && !a2_rw_n_i)         rw_late_cnt_r    <= rw_late_cnt_r + 24'd1;
-                if (!rw_n_r && (a2_a_i != addr_r)) addr_moved_cnt_r <= addr_moved_cnt_r + 24'd1;
-            end
+            rw_late_cnt_r <= 24'd0; addr_moved_cnt_r <= 24'd0;
+        end else if (a2_data_in_valid_w && a2_gs && in_range_w && !m2sel_n_r) begin
+            if (rw_n_r && !a2_rw_n_i)         rw_late_cnt_r    <= rw_late_cnt_r + 24'd1;
+            if (!rw_n_r && (a2_a_i != addr_r)) addr_moved_cnt_r <= addr_moved_cnt_r + 24'd1;
         end
     end
-    assign dbg_tl_fail_o = tlf_valid_r ? {tlf_latch_r, tlf_rw_r, tlf_phi0_r, tlf_m2b0_r, tlf_m2sel_r} : 320'd0;
     assign dbg_rw_late_cnt_o = rw_late_cnt_r;
     assign dbg_addr_moved_cnt_o = addr_moved_cnt_r;
 
