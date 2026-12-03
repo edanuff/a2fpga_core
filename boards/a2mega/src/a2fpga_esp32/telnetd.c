@@ -389,29 +389,29 @@ void slotcap_format_all(const uint8_t b[SLOTCAP_LEN], uint32_t posted, void (*ou
         if (bins) { size_t k = strlen(l); snprintf(l + k, sizeof(l) - k, " bins %d-%d", lo, hi); }
         out(ctx, l);
     }
-    /* 4: the check */
-    snprintf(l, sizeof(l), "SLOTCAP CHECK MATCH %lu MISS %lu MISS_TO %lu DATA_MISMATCH %lu BANK E1->E0 %lu BANK E0->E1 %lu EXTRA %lu fifo %u first-match stamp %04X",
-             U24(b, 34), U24(b, 37), U24(b, 40), U24(b, 43), U24(b, 49), U24(b, 52), U24(b, 46), b[55] & 0x0F, U16(b, 56));
+    /* 4: the scoreboard: the socket's writes against the slot cycle as sampled */
+    snprintf(l, sizeof(l), "SLOTCAP SCORE SEEN_OK %lu M2SEL_MISSED %lu (LATE %lu) M2B0_WRONG %lu DATA_WRONG %lu NOT_SEEN %lu ECHO %lu fifo %u first-ok stamp %04X",
+             U24(b, 34), U24(b, 37), U24(b, 40), U24(b, 43), U24(b, 46), U24(b, 49), U24(b, 52), b[55] & 0x0F, U16(b, 56));
     out(ctx, l);
-    snprintf(l, sizeof(l), "SLOTCAP MATCH by predecessor: park %u sync-read %u sync-write %u posted %u",
+    snprintf(l, sizeof(l), "SLOTCAP SEEN_OK by predecessor: park %u sync-read %u sync-write %u posted %u",
              U16(b, 59), U16(b, 61), U16(b, 63), U16(b, 65));
     out(ctx, l);
     /* 5: the fault records */
-    static const char *kind[4] = { "MISS", "MISS_TO", "BANK E1->E0", "BANK E0->E1" };
+    static const char *kind[8] = { "?", "M2SEL_MISSED", "M2B0_WRONG", "DATA_WRONG", "NOT_SEEN", "?", "?", "?" };
     static const char *pcls[4] = { "park read", "sync read", "sync write", "posted write" };
     unsigned n = b[58] & 0x0F;
     if (n > 4) n = 4;
     for (unsigned i = 0; i < n; i++) {
         const uint8_t *r = b + 67 + 8 * i;
         if (!(r[3] & 0x80)) break;
-        unsigned k = (r[3] >> 5) & 3;
-        if (k == 1)
-            snprintf(l, sizeof(l), "SLOTCAP FAULT %u: %s lost %s %02X%02X=%02X stamp %04X (no capture); before it: %s bank%u", i, kind[k],
-                     (r[3] & 0x10) ? "E1" : "E0", r[1], r[0], r[2], U16(r, 4), pcls[(r[3] >> 1) & 3], r[3] & 1);
+        unsigned k = (r[3] >> 4) & 7;
+        if (k == 4)
+            snprintf(l, sizeof(l), "SLOTCAP FAULT %u: %s %s %02X%02X=%02X stamp %04X (no slot cycle with the address); before it: %s bank%u", i, kind[k],
+                     (r[3] & 0x08) ? "E1" : "E0", r[1], r[0], r[2], U16(r, 4), pcls[(r[3] >> 1) & 3], r[3] & 1);
         else
-            snprintf(l, sizeof(l), "SLOTCAP FAULT %u: %s lost %s %02X%02X=%02X stamp %04X; capture held %s =%02X rw_n=%u m2sel_n=%u m2b0=%u; before it: %s bank%u", i, kind[k],
-                     (r[3] & 0x10) ? "E1" : "E0", r[1], r[0], r[2], U16(r, 4),
-                     (r[7] & 0x40) ? "E1" : "E0", r[6], (r[7] >> 5) & 1, (r[7] >> 4) & 1, (r[7] >> 3) & 1, pcls[(r[3] >> 1) & 3], r[3] & 1);
+            snprintf(l, sizeof(l), "SLOTCAP FAULT %u: %s %s %02X%02X=%02X stamp %04X; sampled m2sel_n@addr=%u @data=%u m2b0@latch=%u @data=%u data=%02X; before it: %s bank%u", i, kind[k],
+                     (r[3] & 0x08) ? "E1" : "E0", r[1], r[0], r[2], U16(r, 4),
+                     (r[7] >> 7) & 1, (r[7] >> 6) & 1, (r[7] >> 5) & 1, (r[7] >> 4) & 1, r[6], pcls[(r[3] >> 1) & 3], r[3] & 1);
         out(ctx, l);
     }
     if (n == 0) out(ctx, "SLOTCAP FAULT: none since the clear");

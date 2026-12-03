@@ -123,6 +123,17 @@ module apple_bus #(
     // data sample differ from the latched address
     output [23:0]  dbg_rw_late_cnt_o,
     output [23:0]  dbg_addr_moved_cnt_o,
+    // every slot cycle as this module sampled it, one clk after DATA_COUNT (slot_capture_check scores
+    // the socket's writes against it): the latched address and R/W, /M2SEL at the address sample and at
+    // the data sample, M2B0 at its latch and at the data sample, the data pins at the data sample
+    output         cyc_evt_o,
+    output [15:0]  cyc_addr_o,
+    output         cyc_wr_o,
+    output         cyc_m2sel_n_a_o,
+    output         cyc_m2sel_n_d_o,
+    output         cyc_m2b0_q_o,
+    output         cyc_m2b0_d_o,
+    output [7:0]   cyc_data_o,
     output [1:0]  dbg_raw_at_data_o
 
 );
@@ -360,6 +371,21 @@ module apple_bus #(
     assign dbg_tl_fail_o = tlf_valid_r ? {tlf_latch_r, tlf_rw_r, tlf_phi0_r, tlf_m2b0_r, tlf_m2sel_r} : 320'd0;
     assign dbg_rw_late_cnt_o = rw_late_cnt_r;
     assign dbg_addr_moved_cnt_o = addr_moved_cnt_r;
+
+    // ---- the slot cycle as sampled (see the port comment)
+    reg        cyc_evt_r = 1'b0, cyc_wr_r = 1'b0, cyc_m2sel_n_a_r = 1'b1, cyc_m2sel_n_d_r = 1'b1, cyc_m2b0_q_r = 1'b0, cyc_m2b0_d_r = 1'b0;
+    reg [15:0] cyc_addr_r = 16'h0;
+    reg [7:0]  cyc_data_r = 8'h0;
+    always @(posedge a2bus_if.clk_logic) begin
+        cyc_evt_r <= a2_data_in_valid_w && a2_gs;
+        if (a2_data_in_valid_w) begin
+            cyc_addr_r <= addr_r; cyc_wr_r <= !rw_n_r; cyc_m2sel_n_a_r <= m2sel_n_r; cyc_m2sel_n_d_r <= a2_m2sel_n;
+            cyc_m2b0_q_r <= m2b0_r; cyc_m2b0_d_r <= a2_mb20; cyc_data_r <= a2_d_i;
+        end
+    end
+    assign cyc_evt_o = cyc_evt_r; assign cyc_addr_o = cyc_addr_r; assign cyc_wr_o = cyc_wr_r;
+    assign cyc_m2sel_n_a_o = cyc_m2sel_n_a_r; assign cyc_m2sel_n_d_o = cyc_m2sel_n_d_r;
+    assign cyc_m2b0_q_o = cyc_m2b0_q_r; assign cyc_m2b0_d_o = cyc_m2b0_d_r; assign cyc_data_o = cyc_data_r;
 
     assign dbg_wr_nosel_cnt_o  = wr_nosel_cnt_r;
     assign dbg_wr_late_cnt_o   = wr_late_cnt_r;

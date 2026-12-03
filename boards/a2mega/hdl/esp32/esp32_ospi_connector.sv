@@ -142,13 +142,17 @@ module esp32_ospi_connector #(
     //  22 HyperRAM {init_done, cal_ok, 0, rd_arrival[4:0]}, 23 cal_tap, 24-27 cal_map (the spine cores; 0 elsewhere)
     //  28-30 RW_LATE (a write latched as a read: R/W high at the address sample, low at the data sample)
     //  31-33 ADDR_MOVED (address pins at the data sample != the latched address)
-    //  34-36 MATCH 37-39 MISS 40-42 MISS_TO 43-45 DATA_MISMATCH 46-48 EXTRA (slot_capture_check)
-    //  49-51 BANK_MISMATCH posted 01/E1 captured not-E1 (M2B0 read 0)   52-54 posted 00/E0 captured E1 (read 1)
-    //  55 the check's FIFO level  56-57 stamp (PH1 rises) of the first MATCH after a clear (FFFF = none)
-    //  58 fault records held (0-4)  59-66 MATCHes by the predecessor class, 16 bits each: park, sync read, sync write, posted
-    //  67-98 the first 4 faults, 8 bytes each: lost addr lo, hi, data, flags {valid, kind[1:0] (0 MISS, 1 MISS_TO,
-    //        2 BANK E1->E0, 3 BANK E0->E1), posted e1, captured e1, prev class[1:0], prev bank0}, stamp lo, hi,
-    //        cap data, cap flags {valid, e1, rw_n, m2sel_n, m2b0, 000}
+    //  34-54 slot_capture_check, the socket's writes scored against the slot cycle as sampled (clk_gs -> queue ->
+    //        the first write cycle with the head's address): 34-36 SEEN_OK, 37-39 M2SEL_MISSED (/M2SEL high at the
+    //        address sample), 40-42 M2SEL_LATE (of those, low at the data sample), 43-45 M2B0_WRONG (the latched M2B0
+    //        is not the bank bit), 46-48 DATA_WRONG (the pins at the data sample are not the posted byte),
+    //        49-51 NOT_SEEN (no write cycle with the address: the next write's cycle or 8 us popped it), 52-54 ECHO
+    //        (idle slow cycles repeating the last scored address with /M2SEL high)
+    //  55 the queue level  56-57 stamp (PH1 rises) of the first SEEN_OK after a clear (FFFF = none)
+    //  58 fault records held (0-4)  59-66 SEEN_OK by the predecessor class, 16 bits each: park, sync read, sync write, posted
+    //  67-98 the first 4 faults, 8 bytes each: addr lo, hi, posted data, flags {valid, class[2:0] (1 M2SEL_MISSED,
+    //        2 M2B0_WRONG, 3 DATA_WRONG, 4 NOT_SEEN), e1, prev class[1:0], prev bank0}, stamp lo, hi, sampled data,
+    //        samples {m2sel_n@addr, m2sel_n@data, m2b0@latch, m2b0@data, 0000} (NOT_SEEN: no samples, 0)
     //  99-138 raw-pin timeline frozen at the first fault: /M2SEL (99-106), M2B0 (107-114), PHI0 (115-122),
     //        R/W (123-130), M2B0-latch marker (131-138); 64 samples each, one clk_logic per bit, bit 1 = the fault clk
     input  wire [1111:0] dbg_slotcap_i,

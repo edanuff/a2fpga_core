@@ -1,24 +1,30 @@
-// slot_capture_check - cross-check the accelerator's socket writes against the slot capture.
+// slot_capture_check - score the accelerator's socket writes against what the slot capture SAW.
 //
-// Both ends live in this FPGA: the accelerator (clk_gs) puts a posted write (a shadowed
-// bank-00/01 store the FPI forwards into E0/E1) or a direct E0/E1 write on the IIgs socket,
-// the FPI drives it on the slot bus as a Mega II cycle, and apple_bus / apple_memory
-// (clk_logic) capture it into the video shadow.  Every socket write the capture should see
-// (banks 00/01 posted, E0/E1 direct; $0400-$0BFF or $2000-$9FFF) is queued here at its PHI2
-// fall and compared, in order, with the slot writes apple_memory decodes:
-//   MATCH          same address, same E1 side, same data
-//   DATA_MISMATCH  same address and side, other data (a stale data sample stores the previous bus byte)
-//   BANK_MISMATCH  same address, the other side: posted to bank 01/E1, captured as not-E1 (M2B0 read 0 - the
-//                  capture then DROPS a $6000-$9FFF byte, which is the dashes' shape), or the reverse
-//   MISS           the head was never captured: a capture for a later write arrived (up to 4 heads popped
-//                  per capture), or the head is older than TIMEOUT_CLKS with no capture at all (MISS_TO)
-//   EXTRA          a capture with nothing queued (a write the socket did not issue, or a queue desync)
-// The first MISS after a clear freezes apple_bus's raw-pin timeline (tl_trig_o) and holds its
-// record: the lost write {E1, addr, data} and what the capture had decoded at that moment.
-// 2026-11-29, the GS/OS desktop dashes: 11 posted 0xDD writes of ~76000 lost in one launcher
-// transition with every slot-side counter clean - this names the lost cycle.
+// Both ends live in this FPGA. The accelerator (clk_gs) puts a posted write (a shadowed bank-00/01
+// store the FPI forwards into E0/E1) or a direct E0/E1 write on the IIgs socket; the FPI drives it
+// on the slot bus as a Mega II cycle; apple_bus samples that cycle (address, R/W and /M2SEL at
+// ADDR_COUNT, M2B0 at its latch, /M2SEL, M2B0 and the data pins at DATA_COUNT). So for every such
+// write the card knows what the slot must show: R/W low, that address, /M2SEL low, M2B0 = the
+// bank bit, that byte. The writes are queued here at their PHI2 fall (through an async FIFO) and
+// every slot cycle apple_bus reports is held against the queue's head (and the entry behind it, so
+// a write that never shows does not desynchronise the queue): the first write cycle with the
+// head's address is that write's slot cycle - the idle slow cycles that echo the last address
+// come after it and carry no /M2SEL - and it is classified from the samples alone:
+//   SEEN_OK        /M2SEL low at the address sample, M2B0 as expected, data as posted
+//   M2SEL_MISSED   /M2SEL high at the address sample (the cycle apple_memory never qualifies);
+//                  M2SEL_LATE counts those where it read low at the data sample
+//   M2B0_WRONG     /M2SEL fine, the latched M2B0 is not the expected bank bit (the dashes' shape:
+//                  a bank-01 write read as E0 is dropped, since bank 00 has nothing at $6000-$9FFF)
+//   DATA_WRONG     /M2SEL and M2B0 fine, the data pins at the data sample are not the posted byte
+//   NOT_SEEN       no write cycle with the address within TIMEOUT_CLKS (the FPI never put it on
+//                  the bus, or the card's address sample missed it; the next write's cycle or the
+//                  timeout pops it)
+// The first fault of any kind freezes apple_bus's raw-pin timeline (tl_trig_o) and the first four
+// faults are held with the slot-cycle stamp, the samples as taken, and the class of the socket cycle
+// before the write (Ed's socket-side hypothesis). 2026-12-03, replacing the capture-side matcher:
+// this names the failing SAMPLE instead of inferring it from what apple_memory decoded.
 module slot_capture_check #(
-    parameter int TIMEOUT_CLKS = 432          // 8 us at 54 MHz: no capture for that long = the head is lost
+    parameter int TIMEOUT_CLKS = 432          // 8 us at 54 MHz: no slot cycle with the address for that long = not seen
 ) (
     // socket side (clk_gs)
     input  wire        clk_gs,
@@ -27,37 +33,38 @@ module slot_capture_check #(
     input  wire        sock_wr_pw_i,         // it was the broker's posted write (else a direct write)
     input  wire [23:0] sock_wr_addr_i,
     input  wire [7:0]  sock_wr_data_i,
-    input  wire [2:0]  sock_wr_prev_i,        // {class[1:0], bank0} of the socket cycle before it (gs_accel)
-    // capture side (clk_logic)
+    input  wire [2:0]  sock_wr_prev_i,       // {class[1:0], bank0} of the socket cycle before it (gs_accel)
+    // slot side (clk_logic): the cycle as apple_bus sampled it
     input  wire        clk,
     input  wire        rst_n,
     input  wire        clr_i,                // window-58 clear: counters, records, trigger
-    input  wire        cap_evt_i,            // one clk: apple_memory decoded a slot write in range
-    input  wire        cap_e1_i,
-    input  wire [15:0] cap_addr_i,
-    input  wire [7:0]  cap_data_i,
-    input  wire        cap_rw_n_i,           // the capture's latched R/W, /M2SEL, M2B0 at that moment (for the record)
-    input  wire        cap_m2sel_n_i,
-    input  wire        cap_m2b0_i,
+    input  wire        cyc_evt_i,
+    input  wire [15:0] cyc_addr_i,
+    input  wire        cyc_wr_i,
+    input  wire        cyc_m2sel_n_a_i,
+    input  wire        cyc_m2sel_n_d_i,
+    input  wire        cyc_m2b0_q_i,
+    input  wire        cyc_m2b0_d_i,
+    input  wire [7:0]  cyc_data_i,
     input  wire [15:0] stamp_i,              // apple_bus's PH1-rise counter: the records' time stamp
-    output reg  [23:0] match_cnt_o,
-    output reg  [23:0] miss_cnt_o,
-    output reg  [23:0] miss_to_cnt_o,
-    output reg  [23:0] dmism_cnt_o,
-    output reg  [23:0] bmism_e1_cnt_o,       // BANK_MISMATCH posted 01/E1, captured not-E1 (M2B0 read 0: the dashes' shape)
-    output reg  [23:0] bmism_e0_cnt_o,       // BANK_MISMATCH posted 00/E0, captured E1 (M2B0 read 1 on a ridge)
-    // the first 4 faults (MISS, MISS_TO, either BANK_MISMATCH) after a clear, 64 bits each:
-    // {cap flags {valid, e1, rw_n, m2sel_n, m2b0, 000}, cap data, stamp[15:0], lost flags {valid, kind[1:0], posted e1,
-    //  captured e1, 000}, lost data, lost addr}; kind 0 MISS, 1 MISS_TO (no capture: cap bytes 0), 2 BANK E1->E0, 3 BANK E0->E1
+    output reg  [23:0] ok_cnt_o,
+    output reg  [23:0] m2sel_missed_cnt_o,
+    output reg  [23:0] m2sel_late_cnt_o,     // of the missed, /M2SEL low at the data sample
+    output reg  [23:0] m2b0_wrong_cnt_o,
+    output reg  [23:0] data_wrong_cnt_o,
+    output reg  [23:0] not_seen_cnt_o,
+    output reg  [23:0] echo_cnt_o,           // write cycles repeating the last scored address with /M2SEL high (idle slow cycles)
+    // the first 4 faults after a clear, 64 bits each:
+    // {samples {m2sel_n_a, m2sel_n_d, m2b0_q, m2b0_d, 0000}, sampled data, stamp[15:0],
+    //  flags {valid, class[2:0] (1 M2SEL_MISSED, 2 M2B0_WRONG, 3 DATA_WRONG, 4 NOT_SEEN), e1, prev[2:0]}, posted data, addr}
     output reg  [255:0] fault_rec_o,
     output reg  [3:0]   fault_n_o,           // records held (0-4)
-    output reg  [15:0]  first_match_stamp_o, // the stamp of the first MATCH after a clear (0xFFFF = none yet)
-    output reg  [63:0]  match_prev_o,        // MATCHes by the predecessor's class, 16 bits each: {posted, sync write, sync read, park}
-    output reg  [23:0] extra_cnt_o,
-    output reg         tl_trig_o,            // one clk at the first MISS after a clear
+    output reg  [15:0]  first_ok_stamp_o,    // the stamp of the first SEEN_OK after a clear (0xFFFF = none yet)
+    output reg  [63:0]  ok_prev_o,           // SEEN_OK by the predecessor's class, 16 bits each: {posted, sync write, sync read, park}
+    output reg         tl_trig_o,            // one clk at the first fault after a clear
     output wire [3:0]  fifo_level_o
 );
-    // ---- socket -> capture: a 16-deep async FIFO (gray pointers, two-flop synchronisers)
+    // ---- socket -> slot: a 16-deep async FIFO (gray pointers, two-flop synchronisers), registered push
     localparam int W = 3 + 1 + 1 + 16 + 8;   // {prev, posted, e1 side, addr, data}
     wire        in_range_w = (sock_wr_addr_i[15:10] inside {6'b000001, 6'b000010}) ||      // $0400-$0BFF
                              (sock_wr_addr_i[15:13] inside {3'b001, 3'b010, 3'b011, 3'b100}); // $2000-$9FFF
@@ -67,15 +74,14 @@ module slot_capture_check #(
     wire [W-1:0] push_d_w  = {sock_wr_prev_i, sock_wr_pw_i, sock_wr_addr_i[16], sock_wr_addr_i[15:0], sock_wr_data_i};
 
     reg [W-1:0] mem [0:15];
-    reg [4:0]   wptr_g = 5'd0, wptr_b = 5'd0;              // gray / binary write pointers (clk_gs)
-    reg [4:0]   rptr_g = 5'd0, rptr_b = 5'd0;              // (clk)
-    reg [4:0]   wptr_g_s0 = 5'd0, wptr_g_s1 = 5'd0;        // write pointer into clk
-    reg [4:0]   rptr_g_s0 = 5'd0, rptr_g_s1 = 5'd0;        // read pointer into clk_gs
+    reg [4:0]   wptr_g = 5'd0, wptr_b = 5'd0;
+    reg [4:0]   rptr_g = 5'd0, rptr_b = 5'd0;
+    reg [4:0]   wptr_g_s0 = 5'd0, wptr_g_s1 = 5'd0;
+    reg [4:0]   rptr_g_s0 = 5'd0, rptr_g_s1 = 5'd0;
     function automatic [4:0] bin2gray(input [4:0] b); bin2gray = b ^ (b >> 1); endfunction
     function automatic [4:0] gray2bin(input [4:0] g); gray2bin = g ^ (g >> 1) ^ (g >> 2) ^ (g >> 3) ^ (g >> 4); endfunction
     wire [4:0] rptr_b_gs_w = gray2bin(rptr_g_s1);
     wire       full_w      = (wptr_b[3:0] == rptr_b_gs_w[3:0]) && (wptr_b[4] != rptr_b_gs_w[4]);
-    // the push decision is registered (the address decode + the full compare fed 16 x 29 write enables in one clk)
     reg          push_q = 1'b0;
     reg [W-1:0]  push_d_q = '0;
     always @(posedge clk_gs or negedge rst_gs_n) begin
@@ -95,111 +101,111 @@ module slot_capture_check #(
     wire [4:0] wptr_b_lg_w = gray2bin(wptr_g_s1);
     wire       empty_w     = (wptr_b_lg_w == rptr_b);
     wire [3:0] level_w     = wptr_b_lg_w[3:0] - rptr_b[3:0];
+    wire       two_w       = level_w >= 4'd2;
     assign fifo_level_o = level_w;
-    wire [W-1:0] head_w    = mem[rptr_b[3:0]];
+    wire [W-1:0] head_w = mem[rptr_b[3:0]];
+    wire [W-1:0] next_w = mem[rptr_b[3:0] + 4'd1];
     wire [2:0]   head_prev_w = head_w[W-1:W-3];
-    wire         head_pw_w = head_w[W-4];
-    wire         head_e1_w = head_w[W-5];
-    wire [15:0]  head_a_w  = head_w[23:8];
-    wire [7:0]   head_d_w  = head_w[7:0];
+    wire         head_e1_w   = head_w[W-5];
+    wire [15:0]  head_a_w    = head_w[23:8];
+    wire [7:0]   head_d_w    = head_w[7:0];
+    wire [2:0]   next_prev_w = next_w[W-1:W-3];
+    wire         next_e1_w   = next_w[W-5];
+    wire [15:0]  next_a_w    = next_w[23:8];
+    wire [7:0]   next_d_w    = next_w[7:0];
 
-    // ---- the matcher (clk)
-    reg        pend_r;                 // a capture waits to be matched
-    reg        pend_e1_r;
-    reg [15:0] pend_a_r;
-    reg [7:0]  pend_d_r;
-    reg [2:0]  pend_flags_r;           // {rw_n, m2sel_n, m2b0} as decoded
-    reg [2:0]  pops_r;                 // heads popped for this capture
-    reg [9:0]  age_r;                  // clks since the last pop or capture while the FIFO is not empty
-    reg        pop_r;
-    wire head_same_w = !empty_w && (head_a_w == pend_a_r) && (head_e1_w == pend_e1_r);
-    wire head_bank_w = !empty_w && (head_a_w == pend_a_r) && (head_e1_w != pend_e1_r);
-    // one fault record: {cap flags, cap data, stamp, lost flags, lost data, lost addr}
-    reg         rec_we_q = 1'b0;          // the record write, a clk after the decision
-    reg [1:0]   rec_idx_q = 2'd0;
-    reg [63:0]  rec_d_q = '0;
-    reg [3:0]   mp_inc_q = 4'd0;          // one-hot: the MATCH's predecessor class, a clk after
-    function automatic [63:0] rec(input [1:0] kind, input has_cap);
-        rec = {has_cap, pend_e1_r & has_cap, pend_flags_r & {3{has_cap}}, 3'b0, pend_d_r & {8{has_cap}}, stamp_i,
-               1'b1, kind, head_e1_w, pend_e1_r & has_cap, head_prev_w, head_d_w, head_a_w};
+    // ---- the scoreboard (clk): the slot cycle is held for a clk, the decision registered, the pop a clk later
+    reg        cyc_q;                  // a write cycle waits to be scored
+    reg [15:0] cyc_a_q;
+    reg [7:0]  cyc_d_q;
+    reg [3:0]  cyc_s_q;                // {m2sel_n_a, m2sel_n_d, m2b0_q, m2b0_d}
+    reg [15:0] last_a_r;               // the last scored address (echo detection)
+    reg [9:0]  age_r;
+    reg        pop_r, pop2_r;          // pop the head / pop two
+    reg        rec_we_q;
+    reg [1:0]  rec_idx_q;
+    reg [63:0] rec_d_q;
+    reg [3:0]  op_inc_q;
+    wire hit_head_w = cyc_q && !empty_w && (cyc_a_q == head_a_w);
+    wire hit_next_w = cyc_q && two_w && !hit_head_w && (cyc_a_q == next_a_w);
+    // the class of a scored write from its samples: 0 ok, 1 m2sel missed, 2 m2b0 wrong, 3 data wrong
+    function automatic [2:0] score(input e1, input [7:0] d);
+        if (cyc_s_q[3])                 score = 3'd1;
+        else if (cyc_s_q[1] != e1)      score = 3'd2;
+        else if (cyc_d_q != d)          score = 3'd3;
+        else                            score = 3'd0;
     endfunction
+    function automatic [63:0] rec(input [2:0] cls, input has_cyc, input e1, input [2:0] prev, input [7:0] d, input [15:0] a);
+        rec = {cyc_s_q & {4{has_cyc}}, 4'b0, cyc_d_q & {8{has_cyc}}, stamp_i, 1'b1, cls, e1, prev, d, a};
+    endfunction
+    task automatic fault(input [2:0] cls, input has_cyc, input e1, input [2:0] prev, input [7:0] d, input [15:0] a);
+        if (fault_n_o == 4'd0) tl_trig_o <= 1'b1;
+        if (fault_n_o < 4'd4) begin
+            rec_we_q <= 1'b1; rec_idx_q <= fault_n_o[1:0]; rec_d_q <= rec(cls, has_cyc, e1, prev, d, a);
+            fault_n_o <= fault_n_o + 4'd1;
+        end
+    endtask
+    task automatic count(input [2:0] cls, input [2:0] prev);
+        case (cls)
+            3'd0: begin ok_cnt_o <= ok_cnt_o + 24'd1; op_inc_q <= 4'b0001 << prev[2:1];
+                        if (first_ok_stamp_o == 16'hFFFF) first_ok_stamp_o <= stamp_i; end
+            3'd1: begin m2sel_missed_cnt_o <= m2sel_missed_cnt_o + 24'd1; if (!cyc_s_q[2]) m2sel_late_cnt_o <= m2sel_late_cnt_o + 24'd1; end
+            3'd2: m2b0_wrong_cnt_o <= m2b0_wrong_cnt_o + 24'd1;
+            3'd3: data_wrong_cnt_o <= data_wrong_cnt_o + 24'd1;
+            default: ;
+        endcase
+    endtask
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             rptr_b <= 5'd0; rptr_g <= 5'd0; wptr_g_s0 <= 5'd0; wptr_g_s1 <= 5'd0;
-            pend_r <= 1'b0; pops_r <= 3'd0; age_r <= 10'd0; pop_r <= 1'b0; tl_trig_o <= 1'b0;
-            pend_e1_r <= 1'b0; pend_a_r <= '0; pend_d_r <= '0; pend_flags_r <= '0;
-            match_cnt_o <= '0; miss_cnt_o <= '0; miss_to_cnt_o <= '0; dmism_cnt_o <= '0; extra_cnt_o <= '0;
-            bmism_e1_cnt_o <= '0; bmism_e0_cnt_o <= '0;
-            fault_rec_o <= '0; fault_n_o <= 4'd0; first_match_stamp_o <= 16'hFFFF; match_prev_o <= '0;
+            cyc_q <= 1'b0; cyc_a_q <= '0; cyc_d_q <= '0; cyc_s_q <= '0; last_a_r <= 16'hFFFF; age_r <= 10'd0;
+            pop_r <= 1'b0; pop2_r <= 1'b0; rec_we_q <= 1'b0; rec_idx_q <= 2'd0; rec_d_q <= '0; op_inc_q <= 4'd0; tl_trig_o <= 1'b0;
+            ok_cnt_o <= '0; m2sel_missed_cnt_o <= '0; m2sel_late_cnt_o <= '0; m2b0_wrong_cnt_o <= '0; data_wrong_cnt_o <= '0;
+            not_seen_cnt_o <= '0; echo_cnt_o <= '0; fault_rec_o <= '0; fault_n_o <= 4'd0; first_ok_stamp_o <= 16'hFFFF; ok_prev_o <= '0;
         end else begin
             wptr_g_s0 <= wptr_g; wptr_g_s1 <= wptr_g_s0;
-            pop_r <= 1'b0; tl_trig_o <= 1'b0; rec_we_q <= 1'b0; mp_inc_q <= 4'd0;
-            if (pop_r) begin rptr_b <= rptr_b + 5'd1; rptr_g <= bin2gray(rptr_b + 5'd1); end
+            pop_r <= 1'b0; pop2_r <= 1'b0; rec_we_q <= 1'b0; op_inc_q <= 4'd0; tl_trig_o <= 1'b0; cyc_q <= 1'b0;
+            if (pop_r)  begin rptr_b <= rptr_b + 5'd1; rptr_g <= bin2gray(rptr_b + 5'd1); end
+            if (pop2_r) begin rptr_b <= rptr_b + 5'd2; rptr_g <= bin2gray(rptr_b + 5'd2); end
             if (rec_we_q) fault_rec_o[64*rec_idx_q +: 64] <= rec_d_q;
-            if (mp_inc_q[0]) match_prev_o[15:0]  <= match_prev_o[15:0]  + 16'd1;
-            if (mp_inc_q[1]) match_prev_o[31:16] <= match_prev_o[31:16] + 16'd1;
-            if (mp_inc_q[2]) match_prev_o[47:32] <= match_prev_o[47:32] + 16'd1;
-            if (mp_inc_q[3]) match_prev_o[63:48] <= match_prev_o[63:48] + 16'd1;
+            if (op_inc_q[0]) ok_prev_o[15:0]  <= ok_prev_o[15:0]  + 16'd1;
+            if (op_inc_q[1]) ok_prev_o[31:16] <= ok_prev_o[31:16] + 16'd1;
+            if (op_inc_q[2]) ok_prev_o[47:32] <= ok_prev_o[47:32] + 16'd1;
+            if (op_inc_q[3]) ok_prev_o[63:48] <= ok_prev_o[63:48] + 16'd1;
             if (clr_i) begin
-                match_cnt_o <= '0; miss_cnt_o <= '0; miss_to_cnt_o <= '0; dmism_cnt_o <= '0; extra_cnt_o <= '0;
-                bmism_e1_cnt_o <= '0; bmism_e0_cnt_o <= '0;
-                fault_rec_o <= '0; fault_n_o <= 4'd0; first_match_stamp_o <= 16'hFFFF; match_prev_o <= '0;
+                ok_cnt_o <= '0; m2sel_missed_cnt_o <= '0; m2sel_late_cnt_o <= '0; m2b0_wrong_cnt_o <= '0; data_wrong_cnt_o <= '0;
+                not_seen_cnt_o <= '0; echo_cnt_o <= '0; fault_rec_o <= '0; fault_n_o <= 4'd0; first_ok_stamp_o <= 16'hFFFF; ok_prev_o <= '0;
             end
-            // a new capture: latch it (one at a time; a second one while pending is counted EXTRA)
-            if (cap_evt_i) begin
-                if (pend_r) begin
-                    extra_cnt_o <= extra_cnt_o + 24'd1;
-                end else begin
-                    pend_r <= 1'b1; pend_e1_r <= cap_e1_i; pend_a_r <= cap_addr_i; pend_d_r <= cap_data_i;
-                    pend_flags_r <= {cap_rw_n_i, cap_m2sel_n_i, cap_m2b0_i}; pops_r <= 3'd0;
+            // a slot write cycle arrives: hold it for the decision clk
+            if (cyc_evt_i && cyc_wr_i) begin
+                cyc_q <= 1'b1; cyc_a_q <= cyc_addr_i; cyc_d_q <= cyc_data_i;
+                cyc_s_q <= {cyc_m2sel_n_a_i, cyc_m2sel_n_d_i, cyc_m2b0_q_i, cyc_m2b0_d_i};
+            end
+            // the decision
+            if (cyc_q && !pop_r && !pop2_r) begin
+                if (hit_head_w) begin
+                    count(score(head_e1_w, head_d_w), head_prev_w);
+                    if (score(head_e1_w, head_d_w) != 3'd0) fault(score(head_e1_w, head_d_w), 1'b1, head_e1_w, head_prev_w, head_d_w, head_a_w);
+                    last_a_r <= head_a_w; pop_r <= 1'b1; age_r <= 10'd0;
+                end else if (hit_next_w) begin
+                    // the head never showed: NOT_SEEN; the cycle is the next write's
+                    not_seen_cnt_o <= not_seen_cnt_o + 24'd1;
+                    fault(3'd4, 1'b0, head_e1_w, head_prev_w, head_d_w, head_a_w);
+                    count(score(next_e1_w, next_d_w), next_prev_w);
+                    // (a second fault in the same clk would need a second record write: the next write's own
+                    //  fault, if any, is counted but not recorded)
+                    last_a_r <= next_a_w; pop2_r <= 1'b1; age_r <= 10'd0;
+                end else if (cyc_a_q == last_a_r && cyc_s_q[3]) begin
+                    echo_cnt_o <= echo_cnt_o + 24'd1;      // the idle slow cycle repeating the last write
                 end
-                age_r <= 10'd0;
-            end else if (pend_r && !pop_r) begin
-                if (empty_w) begin
-                    extra_cnt_o <= extra_cnt_o + 24'd1;
-                    pend_r <= 1'b0;
-                end else if (head_same_w) begin
-                    if (head_d_w == pend_d_r) begin
-                        match_cnt_o <= match_cnt_o + 24'd1;
-                        if (first_match_stamp_o == 16'hFFFF) first_match_stamp_o <= stamp_i;
-                        mp_inc_q <= 4'b0001 << head_prev_w[2:1];
-                    end else begin
-                        dmism_cnt_o <= dmism_cnt_o + 24'd1;
-                    end
-                    pop_r <= 1'b1; pend_r <= 1'b0;
-                end else if (head_bank_w) begin
-                    if (head_e1_w) bmism_e1_cnt_o <= bmism_e1_cnt_o + 24'd1; else bmism_e0_cnt_o <= bmism_e0_cnt_o + 24'd1;
-                    if (fault_n_o == 4'd0) tl_trig_o <= 1'b1;        // the timeline: the first fault of any kind
-                    if (fault_n_o < 4'd4) begin
-                        rec_we_q <= 1'b1; rec_idx_q <= fault_n_o[1:0]; rec_d_q <= rec(head_e1_w ? 2'd2 : 2'd3, 1'b1);
-                        fault_n_o <= fault_n_o + 4'd1;
-                    end
-                    pop_r <= 1'b1; pend_r <= 1'b0;
-                end else if (pops_r == 3'd4) begin
-                    // nothing within four heads: the capture is the odd one out, keep the queue
-                    extra_cnt_o <= extra_cnt_o + 24'd1;
-                    pend_r <= 1'b0;
-                end else begin
-                    // the head was never captured
-                    miss_cnt_o <= miss_cnt_o + 24'd1;
-                    if (fault_n_o == 4'd0) tl_trig_o <= 1'b1;
-                    if (fault_n_o < 4'd4) begin
-                        rec_we_q <= 1'b1; rec_idx_q <= fault_n_o[1:0]; rec_d_q <= rec(2'd0, 1'b1);
-                        fault_n_o <= fault_n_o + 4'd1;
-                    end
-                    pop_r <= 1'b1; pops_r <= pops_r + 3'd1;
-                end
-            end else if (!pend_r && !empty_w && !pop_r) begin
-                // nothing captured for TIMEOUT_CLKS while a write waits: it is lost
+            end
+            // nothing with the head's address for TIMEOUT_CLKS: not seen
+            if (!empty_w && !pop_r && !pop2_r) begin
                 if (age_r == TIMEOUT_CLKS[9:0]) begin
-                    miss_to_cnt_o <= miss_to_cnt_o + 24'd1;
-                    if (fault_n_o == 4'd0) tl_trig_o <= 1'b1;
-                    if (fault_n_o < 4'd4) begin
-                        rec_we_q <= 1'b1; rec_idx_q <= fault_n_o[1:0]; rec_d_q <= rec(2'd1, 1'b0);
-                        fault_n_o <= fault_n_o + 4'd1;
-                    end
+                    not_seen_cnt_o <= not_seen_cnt_o + 24'd1;
+                    fault(3'd4, 1'b0, head_e1_w, head_prev_w, head_d_w, head_a_w);
                     pop_r <= 1'b1; age_r <= 10'd0;
-                end else age_r <= age_r + 10'd1;
+                end else if (!(cyc_q && (hit_head_w || hit_next_w))) age_r <= age_r + 10'd1;
             end else if (empty_w) age_r <= 10'd0;
         end
     end

@@ -403,16 +403,16 @@ module top #(
     wire [23:0] slotcap_nosel_b1_cnt_w, slotcap_noe1_hi_cnt_w, slotcap_rw_late_cnt_w, slotcap_addr_moved_cnt_w;
     wire [7:0]  slotcap_text_ss_w;
     wire [319:0] slotcap_tl_fail_w;                               // {latch, R/W, PHI0, M2B0, /M2SEL} x 64 samples
-    wire [23:0]  chk_match_w, chk_miss_w, chk_miss_to_w, chk_dmism_w, chk_extra_w, chk_bmism_e1_w, chk_bmism_e0_w;
+    wire [23:0]  chk_ok_w, chk_m2sel_missed_w, chk_m2sel_late_w, chk_m2b0_wrong_w, chk_data_wrong_w, chk_not_seen_w, chk_echo_w;
     wire [255:0] chk_fault_rec_w;
     wire [3:0]   chk_fault_n_w, chk_level_w;
-    wire [15:0]  chk_first_match_w, slotcap_stamp_w;
-    wire [63:0]  chk_match_prev_w;
+    wire [15:0]  chk_first_ok_w, slotcap_stamp_w;
+    wire [63:0]  chk_ok_prev_w;
     wire [7:0]   slotcap_cfg_w;                                   // window 60: the M2B0 sample point
     wire         chk_tl_trig_w;
-    wire         cap_evt_w, cap_e1_w;                             // apple_memory's decoded slot writes
-    wire [15:0]  cap_addr_w;
-    wire [7:0]   cap_data_w;
+    wire         cyc_evt_w, cyc_wr_w, cyc_m2sel_n_a_w, cyc_m2sel_n_d_w, cyc_m2b0_q_w, cyc_m2b0_d_w;   // apple_bus's sampled slot cycle
+    wire [15:0]  cyc_addr_w;
+    wire [7:0]   cyc_data_w;
     wire         acc_sw_evt_w, acc_sw_pw_w;                       // gs_accel's socket writes (clk_gs)
     wire [23:0]  acc_sw_addr_w;
     wire [7:0]   acc_sw_data_w;
@@ -467,6 +467,8 @@ module top #(
         .dbg_tl_fail_o(slotcap_tl_fail_w),
         .dbg_rw_late_cnt_o(slotcap_rw_late_cnt_w),
         .dbg_addr_moved_cnt_o(slotcap_addr_moved_cnt_w),
+        .cyc_evt_o(cyc_evt_w), .cyc_addr_o(cyc_addr_w), .cyc_wr_o(cyc_wr_w), .cyc_m2sel_n_a_o(cyc_m2sel_n_a_w),
+        .cyc_m2sel_n_d_o(cyc_m2sel_n_d_w), .cyc_m2b0_q_o(cyc_m2b0_q_w), .cyc_m2b0_d_o(cyc_m2b0_d_w), .cyc_data_o(cyc_data_w),
         .dbg_raw_at_data_o(slotcap_raw_at_data_w)
     );
 
@@ -610,8 +612,7 @@ module top #(
         .dbg_wr_e1_cnt_o(slotcap_e1_cnt_w),
         .dbg_wr_push_cnt_o(slotcap_push_cnt_w),
         .dbg_wr_noe1_hi_cnt_o(slotcap_noe1_hi_cnt_w),
-        .dbg_text_ss_o(slotcap_text_ss_w),
-        .cap_evt_o(cap_evt_w), .cap_e1_o(cap_e1_w), .cap_addr_o(cap_addr_w), .cap_data_o(cap_data_w)
+        .dbg_text_ss_o(slotcap_text_ss_w)
     );
 
     wire [7:0] shadow_dbg_rd_state_w;
@@ -2350,9 +2351,9 @@ module top #(
 `else
     wire [47:0] dbg_slotcap_cal_w = 48'h0;     // DDR3 cores: no HyperRAM calibration to show
 `endif
-    wire [1111:0] dbg_slotcap_w = {slotcap_tl_fail_w, chk_fault_rec_w, chk_match_prev_w, 4'd0, chk_fault_n_w, chk_first_match_w,
-                                   4'd0, chk_level_w, chk_bmism_e0_w, chk_bmism_e1_w, chk_extra_w, chk_dmism_w, chk_miss_to_w,
-                                   chk_miss_w, chk_match_w, slotcap_addr_moved_cnt_w, slotcap_rw_late_cnt_w, dbg_slotcap_cal_w,
+    wire [1111:0] dbg_slotcap_w = {slotcap_tl_fail_w, chk_fault_rec_w, chk_ok_prev_w, 4'd0, chk_fault_n_w, chk_first_ok_w,
+                                   4'd0, chk_level_w, chk_echo_w, chk_not_seen_w, chk_data_wrong_w, chk_m2b0_wrong_w, chk_m2sel_late_w,
+                                   chk_m2sel_missed_w, chk_ok_w, slotcap_addr_moved_cnt_w, slotcap_rw_late_cnt_w, dbg_slotcap_cal_w,
                                    slotcap_text_ss_w, slotcap_noe1_hi_cnt_w, slotcap_nosel_b1_cnt_w, slotcap_late_cnt_w,
                                    slotcap_nosel_cnt_w, slotcap_push_cnt_w, slotcap_e1_cnt_w, slotcap_sel_cnt_w};
 
@@ -2621,11 +2622,12 @@ module top #(
         .sock_wr_evt_i(acc_sw_evt_w), .sock_wr_pw_i(acc_sw_pw_w), .sock_wr_addr_i(acc_sw_addr_w), .sock_wr_data_i(acc_sw_data_w),
         .sock_wr_prev_i(acc_sw_prev_w),
         .clk(clk_logic_w), .rst_n(device_reset_n_w), .clr_i(slotcap_clr_w),
-        .cap_evt_i(cap_evt_w), .cap_e1_i(cap_e1_w), .cap_addr_i(cap_addr_w), .cap_data_i(cap_data_w),
-        .cap_rw_n_i(a2bus_if.rw_n), .cap_m2sel_n_i(a2bus_if.m2sel_n), .cap_m2b0_i(a2bus_if.m2b0), .stamp_i(slotcap_stamp_w),
-        .match_cnt_o(chk_match_w), .miss_cnt_o(chk_miss_w), .miss_to_cnt_o(chk_miss_to_w), .dmism_cnt_o(chk_dmism_w), .extra_cnt_o(chk_extra_w),
-        .bmism_e1_cnt_o(chk_bmism_e1_w), .bmism_e0_cnt_o(chk_bmism_e0_w),
-        .fault_rec_o(chk_fault_rec_w), .fault_n_o(chk_fault_n_w), .first_match_stamp_o(chk_first_match_w), .match_prev_o(chk_match_prev_w),
+        .cyc_evt_i(cyc_evt_w), .cyc_addr_i(cyc_addr_w), .cyc_wr_i(cyc_wr_w), .cyc_m2sel_n_a_i(cyc_m2sel_n_a_w),
+        .cyc_m2sel_n_d_i(cyc_m2sel_n_d_w), .cyc_m2b0_q_i(cyc_m2b0_q_w), .cyc_m2b0_d_i(cyc_m2b0_d_w), .cyc_data_i(cyc_data_w),
+        .stamp_i(slotcap_stamp_w),
+        .ok_cnt_o(chk_ok_w), .m2sel_missed_cnt_o(chk_m2sel_missed_w), .m2sel_late_cnt_o(chk_m2sel_late_w),
+        .m2b0_wrong_cnt_o(chk_m2b0_wrong_w), .data_wrong_cnt_o(chk_data_wrong_w), .not_seen_cnt_o(chk_not_seen_w), .echo_cnt_o(chk_echo_w),
+        .fault_rec_o(chk_fault_rec_w), .fault_n_o(chk_fault_n_w), .first_ok_stamp_o(chk_first_ok_w), .ok_prev_o(chk_ok_prev_w),
         .tl_trig_o(chk_tl_trig_w), .fifo_level_o(chk_level_w)
     );
 
@@ -2722,8 +2724,8 @@ module top #(
     end
     assign gs_trace_w = {gs_twp_s1, gs_trace_data_w};
     assign kbd_stat_w = 8'h00;
-    assign {chk_match_w, chk_miss_w, chk_miss_to_w, chk_dmism_w, chk_extra_w, chk_bmism_e1_w, chk_bmism_e0_w} = '0;
-    assign {chk_fault_rec_w, chk_fault_n_w, chk_first_match_w, chk_match_prev_w} = '0;
+    assign {chk_ok_w, chk_m2sel_missed_w, chk_m2sel_late_w, chk_m2b0_wrong_w, chk_data_wrong_w, chk_not_seen_w, chk_echo_w} = '0;
+    assign {chk_fault_rec_w, chk_fault_n_w, chk_first_ok_w, chk_ok_prev_w} = '0;
     assign chk_level_w = 4'd0; assign chk_tl_trig_w = 1'b0;   // (no accelerator: no socket writes to check)
      // (no accelerator: no keyboard queue)
 `endif  // A2MEGA_GS_ACCEL
@@ -2731,8 +2733,8 @@ module top #(
     assign gs_tele_w = 160'd0;
     assign gs_trace_w = 48'd0;
     assign kbd_stat_w = 8'h00;
-    assign {chk_match_w, chk_miss_w, chk_miss_to_w, chk_dmism_w, chk_extra_w, chk_bmism_e1_w, chk_bmism_e0_w} = '0;
-    assign {chk_fault_rec_w, chk_fault_n_w, chk_first_match_w, chk_match_prev_w} = '0;
+    assign {chk_ok_w, chk_m2sel_missed_w, chk_m2sel_late_w, chk_m2b0_wrong_w, chk_data_wrong_w, chk_not_seen_w, chk_echo_w} = '0;
+    assign {chk_fault_rec_w, chk_fault_n_w, chk_first_ok_w, chk_ok_prev_w} = '0;
     assign chk_level_w = 4'd0; assign chk_tl_trig_w = 1'b0;   // (no accelerator: no socket writes to check)
 
 `endif

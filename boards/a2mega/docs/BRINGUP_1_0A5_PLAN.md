@@ -590,6 +590,22 @@ samples loses the cycle is what this build measures:
   after, only if the data points there: a console-settable posted-write gap
   in the broker (N idle socket cycles forced after a posted write, default
   0) as both the A/B test and a possible fix; it needs its own bench cases.
+- **The scoreboard (2026-12-03, Ed)**: since both ends are in the FPGA,
+  the card can derive for every socket write what the slot must show and
+  compare the slot cycle as sampled against it, instead of inferring the
+  loss from what apple_memory decoded. `slot_capture_check` now queues the
+  posted bank-00/01 and direct E0/E1 writes at their PHI2 fall, and the
+  first slot write cycle carrying the head's address (the idle echoes of the
+  last address come after it, without /M2SEL) is classified from the
+  samples alone: SEEN_OK, M2SEL_MISSED (with LATE: low again at the data
+  sample), M2B0_WRONG, DATA_WRONG, NOT_SEEN (popped by the next write's
+  cycle or by 8 µs, so a write that never reaches the slot cannot
+  desynchronise the queue), ECHO. The four fault records hold the samples
+  as taken, the stamp and the predecessor class; the timeline freezes on the
+  first fault. This names the failing SAMPLE per lost write and makes the
+  two sweeps direct (M2B0_WRONG against `slotcap m2b0 <n>`, M2SEL_MISSED
+  against `gs set 2 <n>`). It replaces the capture-side matcher (one
+  consumer, no capture-event path: smaller). Bench: 21 cases PASS.
 - **Builds of record**: roll 3 of the first farm (seed 20261129154042, sha
   `1a3b73a5…`, 0/0, clk_sym +0.011 / clk_gs +0.047) = the single-pixel
   garbage on board #2 (section 6.2 row, `clk_mem_w` on two quadrants). Final

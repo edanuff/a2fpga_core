@@ -70,13 +70,7 @@ module apple_memory #(
     // write whose M2B0 sample failed would count here, beside the E0 hires-2 writes)
     output [23:0] dbg_wr_noe1_hi_cnt_o,
     // text-page decode help for the console's `screen`: {0, 0, ALTCHAR, COL80, STORE80, PAGE2, MIXED, TEXT}
-    output [7:0]  dbg_text_ss_o,
-    // every slot write decoded in the shadowed ranges (text page or $2000-$9FFF), for slot_capture_check:
-    // one clk with its E1 side, address and byte
-    output        cap_evt_o,
-    output        cap_e1_o,
-    output [15:0] cap_addr_o,
-    output [7:0]  cap_data_o
+    output [7:0]  dbg_text_ss_o
 );
 
     wire write_strobe = !a2bus_if.rw_n && a2bus_if.data_in_strobe;
@@ -386,10 +380,6 @@ module apple_memory #(
     assign dbg_wr_e1_cnt_o    = wr_e1_cnt_r;
     assign dbg_wr_push_cnt_o  = wr_push_cnt_r;
     assign dbg_wr_noe1_hi_cnt_o = wr_noe1_hi_cnt_r;
-    assign cap_evt_o  = write_strobe && (bus_addr_0400_0BFF || bus_addr_2000_9FFF);
-    assign cap_e1_o   = E1;
-    assign cap_addr_o = a2bus_if.addr;
-    assign cap_data_o = a2bus_if.data;
     assign dbg_text_ss_o = {2'b00, a2mem_if.ALTCHAR, a2mem_if.COL80, a2mem_if.STORE80,
                             a2mem_if.PAGE2, a2mem_if.MIXED_MODE, a2mem_if.TEXT_MODE};
 
