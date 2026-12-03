@@ -612,7 +612,20 @@ samples loses the cycle is what this build measures:
   died in Gowin's constraint reader at the 50-min CPU cap before any
   placement (grammar and verdict in docs/gotchas.md). The instrument was
   then cut further for placement room: no timeline rows, two fault
-  records, window 58 = 83 bytes; one farm under the same gate.
+  records, window 58 = 83 bytes (16e90cf3); one farm under the same gate
+  (13:00, three seeds, PnR CPU 36-48 m, 35.7-36.0 K LUT / 30.2 K REG):
+  **the pin check failed on every seed again** - hr_ck_pin setup -0.824 ns
+  on hr_dq_7 and hr_dq_1 (hold +1.745) on all three, `clk_mem_w` on
+  PBR0 + PBR1 on all three (`clk_mem_90_w` PBR1 alone), rolls 1 and 2
+  otherwise 9 setup violations, roll 3 56. The identical -0.824 on the same
+  two pins across seeds says the figure is the two-quadrant clock skew
+  itself, not placement luck: with the HyperRAM controller split across
+  PBR0/PBR1 no re-roll of this source size passes, and the cut bought
+  nothing (the 23:05 instrument was 36.2 K LUT, this one 35.7 K; 11bec917
+  is 33.8 K). Nothing offerable; the board stays on 11bec917 and the
+  instrument waits for the PHY-side fix (an IO-only clock net for the
+  HyperRAM IOLOGIC, or the controller placed by hand) rather than more
+  rolls.
 - **Builds of record**: roll 3 of the first farm (seed 20261129154042, sha
   `1a3b73a5…`, 0/0, clk_sym +0.011 / clk_gs +0.047) = the single-pixel
   garbage on board #2 (section 6.2 row, `clk_mem_w` on two quadrants). Final
