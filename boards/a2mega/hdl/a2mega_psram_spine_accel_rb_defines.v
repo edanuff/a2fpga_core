@@ -17,15 +17,16 @@
 //   A2MEGA_SLOTCAP            the slot-capture instrument (slot_capture_check, the
 //                             slot-cycle counters in apple_bus / apple_memory, the
 //                             fault records, OSPI window 58-60): the desktop-dashes
-//                             scoreboard of 2026-12-03..05. This is the instrument
-//                             core; the benchmax FAR_BRAM core leaves it out
-//                             (~2,600 LUT / 1,600 REG, 2026-12-05).
+//                             scoreboard of 2026-12-03..05. OFF by default since
+//                             12-05 (Ed: gate it out; ~2,600 LUT / 1,600 REG cost the
+//                             merged cores their timing, rb 0/3 and fb 0/3). Uncomment
+//                             the define below for an instrument build of this core.
 `define A2MEGA_PSRAM_SPINE
 `define A2MEGA_GS_ACCEL
 `define A2MEGA_GS_ACCEL_ROM_BRAM
 `define F65C816_MCODE_ROM
 `define A2MEGA_HR_CK_SINGLE_CLOCK
-`define A2MEGA_SLOTCAP
+// `define A2MEGA_SLOTCAP
 // 164 taps: the 2026-12-04 build measured 184 taps as 3.120 ns (slow) /
 // 2.080 ns (fast); 164 centres the CK-to-data offset in tDS..T/2-tDH
 // (1.1..3.53 ns) at both corners, about 0.75 ns each side.
