@@ -1,8 +1,8 @@
 # a2mega 1.0a4 — board revision requirements (rev gate)
 
-**Ship gate (2026-10-25): two bench items remain before the send,
-both listed under *Remaining gates* below — item 4b (the power-path
-DMM) and USB host through the dock. The 2026-08-20 exercise plan that
+**Ship gate (2026-11-02): one bench item remains before the send,
+item 4b (the power-path DMM); USB host through the dock PASSED on
+2026-11-02 (gate 2 below). The 2026-08-20 exercise plan that
 used to gate this document is done otherwise (video steadiness, the
 65C816 socket) and is archived at
 `archive/dp-bringup-2026-08/PRE_REV_EXERCISE_PLAN.md`.** (Original gate
@@ -21,18 +21,34 @@ inherits — see [a2p25_carryover_2026-10-11.md](a2p25_carryover_2026-10-11.md).
    identify the element that passes the phantom VBUS backfeed. Decides whether
    the LM66100/TPS2553 arrangement stays (plus item 4's blocking eFuse) or is
    replaced. Still OPEN, uncharacterized.
-2. **USB host through the dock, on this board.** The a2mega has one port and
+2. **USB host through the dock, on this board — PASSED 2026-11-02.** Fresh
+   1.0a3 + 138K in the IIgs slot, Anker mini dock (HDMI out) with a USB stick
+   and the XING WEI remote dongle on its USB-A ports, no charger on the dock:
+   PD `DP-ACTIVE SRC/DFP` (the card sourced VBUS for the whole dock through the
+   TPS2553), picture on the HDMI monitor, `USB HOST MODE ON USB1`, stick
+   `090C:1000 [08/06/50]` -> `STORAGE 30145 MB` -> mounted, disk1/disk2/hdd1
+   mounted RW, `A2: RESET RELEASED`, Total Replay booted from the stick, the
+   remote `1915:1025` drives the menu; the dock's RTL8153 Ethernet (`0BDA:8153`)
+   enumerated as well. WiFi/telnet survived the bus-powered hub start. Nothing
+   on this gate points at the netlist. Still to run from the runbook: sustained
+   stick writes under video with the DP telemetry watched, and hot-plug. Runbook
+   and log lines: [usb_host_through_dock_test.md](usb_host_through_dock_test.md).
+   History: the a2mega has one port and
    will never get a second one, so keyboard, gamepad and mass storage must reach
    the ESP32 through the alt-mode dock's downstream ports while DP video runs.
-   Proven so far: USB 2.0 data through the dock's upstream port with the ESP32
-   as a *device* (firmware reflashed over the Anker hub with DP up, test log
-   row 62, 2026-08-20); the ESP32 *host* stack with hub-class enumeration,
-   XInput, HID and MSC (`usbhost.cpp`, shared firmware) on the a2p25 with a
-   plain hub (2026-10-12). Not yet done: the two together on the a2mega — the
-   port in host role behind the dock (role policy: device for 5 s after boot,
-   then host unless a PC enumerated us; VBUS sourced through the TPS2553 or the
-   dock self-powered). A bench session with the current firmware; any failure
-   that points at the connector, mux or VBUS path is a 1.0a4 netlist item.
+   Proven before this: the ESP32 *host* stack with hub-class enumeration, XInput,
+   HID and MSC (`usbhost.cpp`, shared firmware) on the a2p25 with a plain hub
+   (2026-10-12). **Nothing on the a2mega**: no USB data has ever passed
+   through a dock on this board in either role. (A 2026-10-25 version of this
+   item cited test log row 62 as "firmware reflashed over the Anker hub with
+   DP up"; that row is a bitstream flash with the Mac on the port, the hub was
+   attached afterwards, and the ESP32 firmware column is unchanged. Corrected
+   2026-10-29.) To do: the port in host role behind the dock while DP runs
+   (role policy: device for 5 s after boot, then host unless a PC enumerated
+   us; VBUS sourced through the TPS2553 or the dock self-powered). Runbook
+   with pass criteria: [usb_host_through_dock_test.md](usb_host_through_dock_test.md).
+   Any failure that points at the connector, mux or VBUS path is a 1.0a4
+   netlist item.
 
 ## CONFIRMED changes (evidence in hand)
 
