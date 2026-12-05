@@ -5,34 +5,34 @@
 1. PnR Messages
 
   <Report Title>: PnR Report
-  <Design File>: /private/tmp/claude-501/s/612483110627/scratchpad/rolls18/roll_3/boards/a2mega/impl/gwsynthesis/a2mega_138B_1_0a5_psram_accel_rb.vg
-  <Physical Constraints File>: /private/tmp/claude-501/s/612483110627/scratchpad/rolls18/roll_3/boards/a2mega/hdl/a2mega_138b_1_0a5_psram_accel.cst
-  <Timing Constraints File>: /private/tmp/claude-501/s/612483110627/scratchpad/rolls18/roll_3/boards/a2mega/hdl/a2mega_138b_psram_accel_rb.sdc
+  <Design File>: /private/tmp/claude-501/s/612483110627/scratchpad/rolls19/roll_2/boards/a2mega/impl/gwsynthesis/a2mega_138B_1_0a5_psram_accel_rb.vg
+  <Physical Constraints File>: /private/tmp/claude-501/s/612483110627/scratchpad/rolls19/roll_2/boards/a2mega/hdl/a2mega_138b_1_0a5_psram_accel.cst
+  <Timing Constraints File>: /private/tmp/claude-501/s/612483110627/scratchpad/rolls19/roll_2/boards/a2mega/hdl/a2mega_138b_psram_accel_rb.sdc
   <Tool Version>: V1.9.12.01
   <Part Number>: GW5AST-LV138PG484AC1/I0
   <Device>: GW5AST-138
   <Device Version>: B
-  <Created Time>:Sat Dec  5 10:18:36 2026
+  <Created Time>:Sat Dec  5 12:03:16 2026
 
 
 2. PnR Details
 
   Running placement:
-    Placement Phase 0: CPU time = 0h 1m 0s, Elapsed time = 0h 2m 0s
-    Placement Phase 1: CPU time = 0h 0m 6s, Elapsed time = 0h 0m 21s
-    Placement Phase 2: CPU time = 0h 1m 56s, Elapsed time = 0h 3m 52s
-    Placement Phase 3: CPU time = 0h 5m 19s, Elapsed time = 0h 10m 39s
-    Total Placement: CPU time = 0h 8m 20s, Elapsed time = 0h 16m 51s
+    Placement Phase 0: CPU time = 0h 1m 0s, Elapsed time = 0h 2m 15s
+    Placement Phase 1: CPU time = 0h 0m 6s, Elapsed time = 0h 0m 12s
+    Placement Phase 2: CPU time = 0h 1m 51s, Elapsed time = 0h 3m 49s
+    Placement Phase 3: CPU time = 0h 5m 38s, Elapsed time = 0h 11m 37s
+    Total Placement: CPU time = 0h 8m 36s, Elapsed time = 0h 17m 53s
  Running routing:
-    Routing Phase 0: CPU time = 0h 0m 0.398s, Elapsed time = 0h 0m 0.399s
-    Routing Phase 1: CPU time = 0h 10m 4s, Elapsed time = 0h 10m 5s
-    Routing Phase 2: CPU time = 0h 0m 0.434s, Elapsed time = 0h 0m 0.434s
+    Routing Phase 0: CPU time = 0h 0m 1s, Elapsed time = 0h 0m 3s
+    Routing Phase 1: CPU time = 0h 8m 56s, Elapsed time = 0h 11m 56s
+    Routing Phase 2: CPU time = 0h 0m 0.457s, Elapsed time = 0h 0m 0.461s
     Routing Phase 3: CPU time = 0h 0m 0s, Elapsed time = 0h 0m 0s
-    Total Routing: CPU time = 0h 10m 5s, Elapsed time = 0h 10m 5s
+    Total Routing: CPU time = 0h 8m 58s, Elapsed time = 0h 11m 59s
  Generate output files:
     CPU time = 0h 0m 8s, Elapsed time = 0h 0m 8s
 
- Total Time and Memory Usage: CPU time = 0h 18m 32s, Elapsed time = 0h 27m 4s, Peak memory usage = 1949MB
+ Total Time and Memory Usage: CPU time = 0h 17m 42s, Elapsed time = 0h 30m 0s, Peak memory usage = 1772MB
 
 
 3. Resource Usage Summary
@@ -40,15 +40,15 @@
   --------------------------------------------------------------------------------
   Resources                   | Usage                               | Utilization
   --------------------------------------------------------------------------------
-  Logic                       | 36211/138240                        |  27%
-    --LUT,ALU,ROM16           | 36211(32421 LUT, 3766 ALU, 24 ROM16)| -
+  Logic                       | 35714/138240                        |  26%
+    --LUT,ALU,ROM16           | 35714(31928 LUT, 3762 ALU, 24 ROM16)| -
     --SSRAM(RAM16)            | 0                                   | -
-  Register                    | 30274/139095                        |  22%
+  Register                    | 30289/139095                        |  22%
     --Logic Register as Latch | 0/138240                            |  0%
-    --Logic Register as FF    | 30274/138240                        |  22%
+    --Logic Register as FF    | 30289/138240                        |  22%
     --I/O Register as Latch   | 0/855                               |  0%
     --I/O Register as FF      | 0/855                               |  0%
-  CLS                         | 32141/69120                         |  47%
+  CLS                         | 31673/69120                         |  46%
   I/O Port                    | 170/297                             |  58%
   I/O Buf                     | 157                                 | -
     --Input Buf               | 40                                  | -
@@ -119,7 +119,7 @@
   clk_pixel_w    | PRIMARY        |  PTR1 PTR2 PBR1 PBR2
   clk_gs_w       | PRIMARY        |  PTR0 PTR1 PBR0 PBR1 PBR2
   u_board_plls/clk_pixel_pll_w| PRIMARY        |  PBR0
-  i_dp/tx_symbol_clk| PRIMARY        |  PTR0 PTR1 PTR2 PBR1 PBR2
+  i_dp/tx_symbol_clk| PRIMARY        |  PTR0 PTR1 PBR1 PBR2
   clk_d          | LW             |  -
   a2bus_if.device_reset_n| LW             |  -
   n1799_7        | LW             |  -
