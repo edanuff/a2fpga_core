@@ -55,7 +55,6 @@ follow links into the topic you need.
 
 | Doc | What's in it |
 |---|---|
-| [gameport-dongle.md](gameport-dongle.md) | USB game-port dongle design note (gamepad to joystick hardware path) + schematic in `images/` |
 
 ## Deep references
 
