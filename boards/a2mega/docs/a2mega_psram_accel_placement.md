@@ -320,3 +320,5 @@ The two SANE tests came back to within 0.4 and 1.7 ticks of the accelerator-only
 set is now identical to that card's; what remains is the full core's spine beside it), 4.4 ticks
 and 0.43 MHz under the ROM_BRAM core and 26 ticks under the GS Turbo's published 391. The card's
 best full-core number so far: 50.42 MHz average, 185.6 % improvement.
+After the benchmark-to-Launcher transition (the dashes' case) SHR rows 100-199 were dumped from the
+shadow: no zero byte inside the $DD dither, render unbroken — the issue-delay-0 fix holds on this core.
