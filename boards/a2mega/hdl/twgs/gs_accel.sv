@@ -172,8 +172,11 @@ module gs_accel #(
                                          // its {VDA, VPA, VP, /IRQ, R/W}
     output logic [1:0]  trace_stat_o,    // (TRACE) {the ring stands still, the trigger fired}
     // Socket write cycles for the slot-capture check (clk domain, 2026-11-29): one clk at the
-    // PHI2 fall of a posted write (the broker's buffer, sock_wr_pw_o = 1) or of a direct write
-    // to bank E0/E1 (sock_wr_pw_o = 0); the address and the byte written.
+    // PHY's ISSUE of a write cycle to bank 00/01/E0/E1 outside $Cxxx - a posted write (the
+    // broker's buffer, sock_wr_pw_o = 1) or a sync write (sock_wr_pw_o = 0); the address and the
+    // byte written. Taken at the issue, not the PHI2 fall: the slot side reports the cycle at its
+    // data sample (~810 ns in), the fall comes ~170 ns later, and an event queued after its own
+    // cycle scores against the next one (hardware 2026-12-04: 62 % NOT_SEEN in an idle machine).
     output logic        sock_wr_evt_o,
     output logic        sock_wr_pw_o,
     output logic [23:0] sock_wr_addr_o,
@@ -309,11 +312,14 @@ module gs_accel #(
     logic [23:0] brk_pw_addr;
     logic [7:0]  brk_pw_data;
     logic [1:0]  brk_cyc_kind;
+    logic        brk_issue_pw;                   // the cycle being issued is the posted write
     logic [2:0]  sw_prev_q, sw_cur_q;          // {class, bank0} of the last two cycles that ended
-    // the socket write cycles the slot capture should see (see the port comment)
+    // the socket write cycles the slot capture should see (see the port comment): at the issue clk
+    // phy_a / phy_d_out / phy_we_n are the issuing cycle's (as the trace takes them)
     logic        sw_we_n_q;                      // R/W of the cycle on the bus, from its issue
     always_ff @(posedge clk) if (issue_evt) sw_we_n_q <= phy_we_n;
-    wire sw_direct_w = fall_evt & ~sw_we_n_q & (last_addr_o[23:17] == 7'h70) & enabled & running;
+    wire sw_issue_w = issue_evt & ~phy_we_n & enabled & running &
+                      ((phy_a[23:17] == 7'h70) | (phy_a[23:17] == 7'h00)) & (phy_a[15:12] != 4'hC);
     wire [1:0] sw_class_w = (brk_cyc_kind == 2'd2) ? 2'd3 : (brk_cyc_kind == 2'd1) ? (sw_we_n_q ? 2'd1 : 2'd2) : 2'd0;
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -321,11 +327,11 @@ module gs_accel #(
             sw_prev_q <= '0; sw_cur_q <= '0;
         end else begin
             if (fall_evt) begin sw_prev_q <= sw_cur_q; sw_cur_q <= {sw_class_w, last_addr_o[16]}; end
-            sock_wr_evt_o  <= brk_pw_done | sw_direct_w;
-            sock_wr_pw_o   <= brk_pw_done;
-            sock_wr_addr_o <= brk_pw_done ? brk_pw_addr : last_addr_o;
-            sock_wr_data_o <= brk_pw_done ? brk_pw_data : tr_d_f;
-            sock_wr_prev_o <= sw_cur_q;                  // (registered with the event: the cycle before the one ending now)
+            sock_wr_evt_o  <= sw_issue_w;
+            sock_wr_pw_o   <= brk_issue_pw;
+            sock_wr_addr_o <= phy_a;
+            sock_wr_data_o <= phy_d_out;
+            sock_wr_prev_o <= sw_cur_q;                  // (registered with the event: the cycle that ended before this issue)
         end
     end
 
@@ -356,7 +362,7 @@ module gs_accel #(
         .nm_dwen_o(nm_dwen), .nm_lfill_o(nm_lfill), .lm_risrom_o(lm_risrom),
         .lm_rexp_o(lm_rexp), .lm_rwait_i(x_rwait), .lm_wbusy_i(x_wbusy),
         .fast_o(brk_fast), .step_evt_o(), .sock_evt_o(), .sock_idle_o(), .pw_busy_o(),
-        .pw_done_o(brk_pw_done), .pw_addr_o(brk_pw_addr), .pw_data_o(brk_pw_data), .cyc_kind_o(brk_cyc_kind),
+        .pw_done_o(brk_pw_done), .pw_addr_o(brk_pw_addr), .pw_data_o(brk_pw_data), .cyc_kind_o(brk_cyc_kind), .issue_pw_o(brk_issue_pw),
         .verify_miss_o(), .verify_addr_o(verify_addr), .verify_count_o(verify_count_o),
         .verify_any_o(vm_evt), .verify_rcount_o(verify_rcount), .verify_laddr_o(verify_laddr),
         .verify_card_o(vm_card), .verify_sock_o(vm_sock), .verify_phys_o(vm_phys), .verify_src_o(vm_src),

@@ -125,8 +125,18 @@ module tb_slotcap;
         a_bus = 16'h0000; d_bus = 8'h00; rw_n = 1'b1; m2sel_n = 1'b1; m2b0 = 1'b0;
         repeat (40) @(posedge clk);                 // let the FIFO drain and the counters settle
     endtask
-    task automatic post(input [23:0] addr, input [7:0] data, input bit pw);   // a socket write ended (clk_gs)
+    task automatic post(input [23:0] addr, input [7:0] data, input bit pw);   // a socket write issued (clk_gs)
         @(posedge clk_gs); sw_addr = addr; sw_data = data; sw_pw = pw; sw_evt = 1'b1; @(posedge clk_gs); sw_evt = 1'b0;
+    endtask
+    // the same cycle with the socket event only after the slot's data sample (the PHI2-fall timing the
+    // instrument had until 2026-12-04): the event arrives behind its own cycle
+    task automatic slot_write_late_post(input [15:0] addr, input [7:0] data);
+        c_addr = addr; c_data = data; c_sel_a = 40.0; c_sel_b = 2.0*T_PHASE - 20.0; c_b0_a = Q3_FALL - 70.0; c_b0_b = Q3_FALL + 70.0; c_go = 1'b1;
+        @(posedge phi1); #5; c_go = 1'b0;
+        #(2.0*T_PHASE - 60.0); post({8'h01, addr}, data, 1);    // ~110 ns after the data sample, before the cycle ends
+        @(posedge phi1); #1;
+        a_bus = 16'h0000; d_bus = 8'h00; rw_n = 1'b1; m2sel_n = 1'b1; m2b0 = 1'b0;
+        repeat (40) @(posedge clk);
     endtask
     task automatic settle_timeout();   // longer than TIMEOUT_CLKS of clk_logic
         repeat (520) @(posedge clk);
@@ -280,6 +290,12 @@ module tb_slotcap;
         post(24'h01780E, 8'hDD, 1);
         slot_write(16'h780E, 8'hDD, 40.0, 2.0*T_PHASE - 20.0, Q3_FALL - 70.0, Q3_FALL + 70.0);
         expect_u("T21 OK", chk_ok, 1); expect_u("T21 E1", e1_cnt, 1); expect_u("T21 OK by predecessor posted", chk_ok_prev[63:48], 1);
+        $display("---- T22 the socket event queued AFTER its own cycle (PHI2-fall timing): the slot saw the write, the scoreboard cannot pair it");
+        clear();
+        slot_write_late_post(16'h780F, 8'hDD);
+        expect_u("T22 E1", e1_cnt, 1); expect_u("T22 OK before timeout", chk_ok, 0); expect_u("T22 level", chk_level, 1);
+        settle_timeout();
+        expect_u("T22 NOT_SEEN", chk_not_seen, 1); expect_u("T22 OK", chk_ok, 0);
         if (errors == 0) $display("PASS"); else $display("FAIL: %0d errors", errors);
         $finish;
     end

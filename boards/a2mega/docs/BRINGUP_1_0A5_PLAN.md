@@ -651,6 +651,32 @@ samples loses the cycle is what this build measures:
   unchanged (eye readout, then a dot-free SHR dump and clean 40-column
   text before any transition is read): the pin check is a static-timing
   argument and the IODELAY tap step is uncalibrated across PVT.
+- **On the board (2026-12-04 ~19:40, Ed's go through eager-austin): the
+  PHY gate PASSED, the scoreboard did not.** Flashed per the 138K rules
+  (serial 90:DA:72:49:CE:08 on the Mac's USB, IIgs off, firmware by
+  arduino-cli upload of the prebuilt image, hash verified, then plain
+  `tools/flash.sh` with verify). Stamp 20261129230546 read back; PSRAM
+  init_done 1 cal_ok 1, tap 80 then 76 with the machine on, eye 21 then 20
+  bins at bins 0-20 / 0-19 (against bin 0: the CK phase moved by design and
+  the readout cannot see below tap 0; a CK_DLY calibration should look).
+  IIgs on (cable to the hub): 0x2F 8F, link + video 03, accelerator FAST 9A,
+  stalls 0. SHR rows 0-39 dumped from the shadow = BenchmarkV2's title bar
+  and text, crisp, no stray dots; Ed: 40-column text and SHR clean by eye.
+  So CK_MODE 1 holds with `clk_mem_w` on PBR0 + PBR1 on the instrument
+  build as well. The scoreboard, cleared with the machine idle at the
+  benchmark's menu, ran at ~115 K events/s: NOT_SEEN 62 %, DATA_WRONG 25 %,
+  SEEN_OK 13 %, M2B0_WRONG 0, and the event count equalled the slot side's
+  SEL count exactly - every write was seen, none could be paired. Cause:
+  both socket-event sources fired at the END of the slot cycle (the
+  broker's `pw_done` and the PHI2 fall of a direct write), ~170 ns after
+  the slot side reports the cycle at its data sample (~810 ns), so each
+  event met the NEXT cycle (same address = SEEN_OK or DATA_WRONG, else
+  NOT_SEEN by timeout). The bench had fed events before their cycles.
+  Fix: the event is taken at the PHY's issue (`phy_a` / `phy_d_out` /
+  `phy_we_n` are the issuing cycle's in that clk, as the trace takes them;
+  the broker exports `issue_pw_o` = the one-hot it drives the PHY from),
+  for writes to banks 00/01/E0/E1 outside $Cxxx; bench T22 reproduces the
+  late-event failure (NOT_SEEN by timeout) and the 22 cases PASS.
 - **Builds of record**: roll 3 of the first farm (seed 20261129154042, sha
   `1a3b73a5…`, 0/0, clk_sym +0.011 / clk_gs +0.047) = the single-pixel
   garbage on board #2 (section 6.2 row, `clk_mem_w` on two quadrants). Final
