@@ -800,6 +800,21 @@ samples loses the cycle is what this build measures:
   0.5 ns uncertainty); rolls 1 and 2 27 and 69 violations (clk_gs -0.560
   / -1.705). **Roll 3 is the build of record**; firmware recompiled for
   `slotcap rec`.
+- **The fix on the board (2026-12-05 ~11:00, Ed at the machine)**: roll 3
+  `3965dedb…` + firmware 26585952 flashed (serial checked, plain
+  flash.sh, verify Done; four hashes verified). Power-up on USB: stamp
+  20261205094829, `gs` shows out_extra 0 with nothing written, records
+  take posted writes. IIgs on: link + video, cal 0x1E (tap 76, bins
+  0-19), 40-col clean (Ed), SHR rows 0-39 crisp (the same byte counts as
+  take 4's gate), NOT_SEEN 0 over the whole boot (4.1 M writes scored).
+  Then the transition with NO register write, records set to
+  `slotcap rec notseen`, counters cleared at the prompt: **Launcher up, no
+  dashes; NOT_SEEN 0, RW_LATE 0, M2B0_WRONG 0, no record taken**
+  (133 K posted writes, 4.1 M writes scored). SHR rows 100-199 dumped:
+  dither unbroken (the extra zero bytes against last night's run 4 are a
+  disk dialog over the Launcher, Eject / Initialize). **The dashes are
+  fixed at power-up.** Still ~7.8 % M2SEL_MISSED (FAST-cycle addresses
+  through the always-on buffers, by Krue; harmless), LATE 0.
 - **Builds of record**: roll 3 of the first farm (seed 20261129154042, sha
   `1a3b73a5…`, 0/0, clk_sym +0.011 / clk_gs +0.047) = the single-pixel
   garbage on board #2 (section 6.2 row, `clk_mem_w` on two quadrants). Final
