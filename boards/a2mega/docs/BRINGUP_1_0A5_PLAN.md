@@ -815,6 +815,34 @@ samples loses the cycle is what this build measures:
   disk dialog over the Launcher, Eject / Initialize). **The dashes are
   fixed at power-up.** Still ~7.8 % M2SEL_MISSED (FAST-cycle addresses
   through the always-on buffers, by Krue; harmless), LATE 0.
+- **The ~8 % "M2SEL_MISSED" was never a miss (2026-12-05 12:00-13:40, Ed's
+  call: "we're in the clear from a compatibility standpoint" has to be
+  shown for the disk and sound registers, not inferred from the clean
+  desktop)**: the scoreboard (d2439a4d) now KEEPS a queued write across
+  sightings of its address with /M2SEL high at the address sample (the
+  socket's address through the FPI's always-on slow-bus buffers one PH0
+  cycle ahead of its Mega II cycle, by Krue) and counts them as
+  M2SEL_EARLY; M2SEL_MISSED is a true miss (sighted unselected, never
+  selected: popped by the next write or the 8 µs timeout, record with the
+  bus cycle). Bench T11/T12/T23 rewritten, 23 PASS. Farm rolls19 of
+  d2439a4d: roll 2 seed 20261205112955 sha `229b481a…` 0/0, hr_pin_check
+  PASS, clk_logic +0.615 / clk_sym +0.147 / clk_pix +0.107 / clk_gs
+  +0.062 (fatter than 3965dedb on every thin clock; roll 1 clean but
+  clk_gs +0.015, roll 3 8 violations) = build of record (b60bcf5e), flashed
+  with firmware fae2ea0c (serial checked, plain flash.sh, verify Done, four
+  hashes verified). Gate: stamp 20261205112955, 0x8F / 0x03 / 0x1E, tap
+  76 bins 0-19, out_extra 0. **At the idle prompt after boot: 9.11 M
+  writes scored, SEEN_OK 9,112,517, M2SEL_EARLY 742,367 (8.1 %, kept),
+  M2SEL_MISSED 0, NOT_SEEN 0, RW_LATE 0, no record.** Cleared at the
+  prompt with `slotcap rec notseen`; the transition to the Launcher (no
+  dashes, Ed): **7.60 M writes scored, 1.35 M posted bank-01 pushes,
+  M2SEL_EARLY 578,051 kept, M2SEL_MISSED 0, NOT_SEEN 0, RW_LATE 0,
+  M2B0_WRONG 0, no record taken.** Every write the socket queued was
+  captured on a selected cycle; the early sightings track NOSEL (574 K)
+  one for one. Verdict: no single-byte loss on the posted-write path at
+  issue delay 0 - disk, sound and I/O registers included, since they ride
+  the same SYNC-cycle capture. Owed only if dashes return: the AD3 scope of
+  PHI2 fall -> RWB/A0 at the socket.
 - **Builds of record**: roll 3 of the first farm (seed 20261129154042, sha
   `1a3b73a5…`, 0/0, clk_sym +0.011 / clk_gs +0.047) = the single-pixel
   garbage on board #2 (section 6.2 row, `clk_mem_w` on two quadrants). Final
