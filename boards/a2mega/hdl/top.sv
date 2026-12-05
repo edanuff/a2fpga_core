@@ -397,7 +397,7 @@ module top #(
 
     // Slot-capture instrumentation (apple_bus + apple_memory + slot_capture_check -> OSPI window 58/59/60,
     // layout in esp32_ospi_connector's port comment; 2026-11-29 desktop dashes). Built only with
-    // A2MEGA_SLOTCAP_INSTR: the dashes were the socket's issue point (fixed by the issue-delay-0
+    // A2MEGA_SLOTCAP: the dashes were the socket's issue point (fixed by the issue-delay-0
     // default, 2026-12-05), and the scoreboard cost the rb core its timing closure. Without the
     // define the checker is not instantiated, the counters and cycle samples have no loads (pruned),
     // the M2B0 sample point is the parameter's, and window 58 reads zero except the HyperRAM
@@ -462,7 +462,7 @@ module top #(
         .sleep_o(sleep_w),
 
         .slotcap_clr_i(slotcap_clr_w),
-        `ifdef A2MEGA_SLOTCAP_INSTR
+        `ifdef A2MEGA_SLOTCAP
         .m2b0_mode_i(slotcap_cfg_w[7]), .m2b0_count_i(slotcap_cfg_w[5:0]),
 `else
         .m2b0_mode_i(1'b0), .m2b0_count_i(6'd0),
@@ -2436,7 +2436,7 @@ module top #(
 `else
     wire [47:0] dbg_slotcap_cal_w = 48'h0;     // DDR3 cores: no HyperRAM calibration to show
 `endif
-`ifdef A2MEGA_SLOTCAP_INSTR
+`ifdef A2MEGA_SLOTCAP
     wire [663:0] dbg_slotcap_w = {chk_fault_rec_w, chk_ok_prev_w, 4'd0, chk_fault_n_w, chk_first_ok_w,
                                   4'd0, chk_level_w, chk_echo_w, chk_not_seen_w, chk_data_wrong_w, chk_m2b0_wrong_w, chk_m2sel_late_w,
                                   chk_m2sel_missed_w, chk_ok_w, slotcap_addr_moved_cnt_w, slotcap_rw_late_cnt_w, dbg_slotcap_cal_w,
@@ -2714,7 +2714,7 @@ module top #(
         .sock_wr_prev_o(acc_sw_prev_w)
     );
 
-`ifdef A2MEGA_SLOTCAP_INSTR
+`ifdef A2MEGA_SLOTCAP
     // the accelerator's socket writes against the slot capture (window 58 bytes 118-149, 2026-11-29)
     slot_capture_check u_slotcap_check (
         .clk_gs(clk_gs_w), .rst_gs_n(device_reset_n_w & gs_pll_lock_w),
@@ -2732,7 +2732,7 @@ module top #(
 `else
     assign {chk_ok_w, chk_m2sel_missed_w, chk_m2sel_late_w, chk_m2b0_wrong_w, chk_data_wrong_w, chk_not_seen_w, chk_echo_w} = '0;
     assign {chk_fault_rec_w, chk_fault_n_w, chk_first_ok_w, chk_ok_prev_w} = '0;
-    assign chk_level_w = 4'd0;   // (instrument not built: A2MEGA_SLOTCAP_INSTR)
+    assign chk_level_w = 4'd0;   // (instrument not built: A2MEGA_SLOTCAP)
 `endif
 
     // telemetry: accelerator domain -> connector domain (two flops per bit; a

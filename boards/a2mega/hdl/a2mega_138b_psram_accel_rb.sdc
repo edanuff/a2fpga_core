@@ -286,6 +286,9 @@ set_output_delay -clock clk_mem -max -9.259 [get_ports {hr_ck hr_cs_n hr_dq[*] h
 set_output_delay -clock clk_mem -min 0 [get_ports {hr_ck hr_cs_n hr_dq[*] hr_rwds}]
 
 report_timing -setup -max_paths 400 -max_common_paths 1
+// the worst hold paths, so a hold count in the summary is never unnamed (the 12-05 farm on
+// babf1b0e counted 2 hold-violated endpoints that no listed report showed)
+report_timing -hold -max_paths 50 -max_common_paths 1
 // the PSRAM output pins, both corners, read by tools/hr_pin_check.py
 // (4 paths per pin: a DQ/RWDS pin's least-delay path is its tristate enable
 // (ODDR Q1 -> buffer OE), not its data; the script keeps the Q0 data paths)

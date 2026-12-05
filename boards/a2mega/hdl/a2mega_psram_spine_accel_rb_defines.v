@@ -29,4 +29,4 @@
 // issue-delay-0 default, and with the video-bank OSD the instrumented core no longer closes
 // timing (farm f394a4f1: 30/72/50 violations). Define it again only to rebuild the
 // instrument; the PSRAM read-eye bytes in window 58 stay without it.
-// `define A2MEGA_SLOTCAP_INSTR
+// `define A2MEGA_SLOTCAP
