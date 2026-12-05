@@ -34,6 +34,7 @@ module slot_capture_check #(
     input  wire [23:0] sock_wr_addr_i,
     input  wire [7:0]  sock_wr_data_i,
     input  wire [2:0]  sock_wr_prev_i,       // {class[1:0], bank0} of the socket cycle before it (gs_accel)
+    input  wire        rec_all_i,            // 1: the fault records take any write; 0: posted writes only (the dashes' kind)
     // slot side (clk_logic): the cycle as apple_bus sampled it
     input  wire        clk,
     input  wire        rst_n,
@@ -65,13 +66,13 @@ module slot_capture_check #(
     output wire [3:0]  fifo_level_o
 );
     // ---- socket -> slot: a 16-deep async FIFO (gray pointers, two-flop synchronisers), registered push
-    localparam int W = 3 + 1 + 1 + 16 + 8;   // {prev, posted, e1 side, addr, data}
+    localparam int W = 3 + 1 + 1 + 1 + 16 + 8;   // {prev, posted, E bank, e1 side, addr, data}
     wire        in_range_w = (sock_wr_addr_i[15:10] inside {6'b000001, 6'b000010}) ||      // $0400-$0BFF
                              (sock_wr_addr_i[15:13] inside {3'b001, 3'b010, 3'b011, 3'b100}); // $2000-$9FFF
     wire        bank01_w   = sock_wr_addr_i[23:17] == 7'h00;    // banks 00/01
     wire        banke_w    = sock_wr_addr_i[23:17] == 7'h70;    // banks E0/E1
     wire        push_w     = sock_wr_evt_i && in_range_w && ((sock_wr_pw_i && bank01_w) || (!sock_wr_pw_i && banke_w));
-    wire [W-1:0] push_d_w  = {sock_wr_prev_i, sock_wr_pw_i, sock_wr_addr_i[16], sock_wr_addr_i[15:0], sock_wr_data_i};
+    wire [W-1:0] push_d_w  = {sock_wr_prev_i, sock_wr_pw_i, banke_w, sock_wr_addr_i[16], sock_wr_addr_i[15:0], sock_wr_data_i};
 
     reg [W-1:0] mem [0:15];
     reg [4:0]   wptr_g = 5'd0, wptr_b = 5'd0;
@@ -106,11 +107,15 @@ module slot_capture_check #(
     wire [W-1:0] head_w = mem[rptr_b[3:0]];
     wire [W-1:0] next_w = mem[rptr_b[3:0] + 4'd1];
     wire [2:0]   head_prev_w = head_w[W-1:W-3];
-    wire         head_e1_w   = head_w[W-5];
+    wire         head_pw_w   = head_w[W-4];
+    wire         head_eb_w   = head_w[W-5];
+    wire         head_e1_w   = head_w[W-6];
     wire [15:0]  head_a_w    = head_w[23:8];
     wire [7:0]   head_d_w    = head_w[7:0];
     wire [2:0]   next_prev_w = next_w[W-1:W-3];
-    wire         next_e1_w   = next_w[W-5];
+    wire         next_pw_w   = next_w[W-4];
+    wire         next_eb_w   = next_w[W-5];
+    wire         next_e1_w   = next_w[W-6];
     wire [15:0]  next_a_w    = next_w[23:8];
     wire [7:0]   next_d_w    = next_w[7:0];
 
@@ -135,14 +140,17 @@ module slot_capture_check #(
         else if (cyc_d_q != d)          score = 3'd3;
         else                            score = 3'd0;
     endfunction
-    function automatic [63:0] rec(input [2:0] cls, input has_cyc, input e1, input [2:0] prev, input [7:0] d, input [15:0] a);
-        rec = {cyc_s_q & {4{has_cyc}}, 4'b0, cyc_d_q & {8{has_cyc}}, stamp_i, 1'b1, cls, e1, prev, d, a};
+    // record: {samples[4], posted, E bank, 00, sampled data, stamp, valid, class[3], e1, prev[3], posted data, addr}
+    function automatic [63:0] rec(input [2:0] cls, input has_cyc, input pw, input eb, input e1, input [2:0] prev, input [7:0] d, input [15:0] a);
+        rec = {cyc_s_q & {4{has_cyc}}, pw, eb, 2'b0, cyc_d_q & {8{has_cyc}}, stamp_i, 1'b1, cls, e1, prev, d, a};
     endfunction
-    task automatic fault(input [2:0] cls, input has_cyc, input e1, input [2:0] prev, input [7:0] d, input [15:0] a);
-        if (fault_n_o == 4'd0) tl_trig_o <= 1'b1;
-        if (fault_n_o < 4'd2) begin
-            rec_we_q <= 1'b1; rec_idx_q <= fault_n_o[0]; rec_d_q <= rec(cls, has_cyc, e1, prev, d, a);
-            fault_n_o <= fault_n_o + 4'd1;
+    task automatic fault(input [2:0] cls, input has_cyc, input pw, input eb, input e1, input [2:0] prev, input [7:0] d, input [15:0] a);
+        if (pw || rec_all_i) begin
+            if (fault_n_o == 4'd0) tl_trig_o <= 1'b1;
+            if (fault_n_o < 4'd2) begin
+                rec_we_q <= 1'b1; rec_idx_q <= fault_n_o[0]; rec_d_q <= rec(cls, has_cyc, pw, eb, e1, prev, d, a);
+                fault_n_o <= fault_n_o + 4'd1;
+            end
         end
     endtask
     task automatic count(input [2:0] cls, input [2:0] prev);
@@ -185,12 +193,12 @@ module slot_capture_check #(
             if (cyc_q && !pop_r && !pop2_r) begin
                 if (hit_head_w) begin
                     count(score(head_e1_w, head_d_w), head_prev_w);
-                    if (score(head_e1_w, head_d_w) != 3'd0) fault(score(head_e1_w, head_d_w), 1'b1, head_e1_w, head_prev_w, head_d_w, head_a_w);
+                    if (score(head_e1_w, head_d_w) != 3'd0) fault(score(head_e1_w, head_d_w), 1'b1, head_pw_w, head_eb_w, head_e1_w, head_prev_w, head_d_w, head_a_w);
                     last_a_r <= head_a_w; pop_r <= 1'b1; age_r <= 10'd0;
                 end else if (hit_next_w) begin
                     // the head never showed: NOT_SEEN; the cycle is the next write's
                     not_seen_cnt_o <= not_seen_cnt_o + 24'd1;
-                    fault(3'd4, 1'b0, head_e1_w, head_prev_w, head_d_w, head_a_w);
+                    fault(3'd4, 1'b0, head_pw_w, head_eb_w, head_e1_w, head_prev_w, head_d_w, head_a_w);
                     count(score(next_e1_w, next_d_w), next_prev_w);
                     // (a second fault in the same clk would need a second record write: the next write's own
                     //  fault, if any, is counted but not recorded)
@@ -203,7 +211,7 @@ module slot_capture_check #(
             if (!empty_w && !pop_r && !pop2_r) begin
                 if (age_r == TIMEOUT_CLKS[9:0]) begin
                     not_seen_cnt_o <= not_seen_cnt_o + 24'd1;
-                    fault(3'd4, 1'b0, head_e1_w, head_prev_w, head_d_w, head_a_w);
+                    fault(3'd4, 1'b0, head_pw_w, head_eb_w, head_e1_w, head_prev_w, head_d_w, head_a_w);
                     pop_r <= 1'b1; age_r <= 10'd0;
                 end else if (!(cyc_q && (hit_head_w || hit_next_w))) age_r <= age_r + 10'd1;
             end else if (empty_w) age_r <= 10'd0;

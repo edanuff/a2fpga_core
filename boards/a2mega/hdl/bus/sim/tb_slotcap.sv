@@ -67,7 +67,7 @@ module tb_slotcap;
 
     slot_capture_check #(.TIMEOUT_CLKS(432)) u_chk (
         .clk_gs(clk_gs), .rst_gs_n(rst_n), .sock_wr_evt_i(sw_evt), .sock_wr_pw_i(sw_pw), .sock_wr_addr_i(sw_addr), .sock_wr_data_i(sw_data), .sock_wr_prev_i(sw_prev),
-        .clk(clk), .rst_n(rst_n), .clr_i(slotcap_clr),
+        .clk(clk), .rst_n(rst_n), .clr_i(slotcap_clr), .rec_all_i(1'b0),
         .cyc_evt_i(cyc_evt), .cyc_addr_i(cyc_addr), .cyc_wr_i(cyc_wr), .cyc_m2sel_n_a_i(cyc_m2sel_n_a), .cyc_m2sel_n_d_i(cyc_m2sel_n_d),
         .cyc_m2b0_q_i(cyc_m2b0_q), .cyc_m2b0_d_i(cyc_m2b0_d), .cyc_data_i(cyc_data), .stamp_i(stamp),
         .ok_cnt_o(chk_ok), .m2sel_missed_cnt_o(chk_m2sel_missed), .m2sel_late_cnt_o(chk_m2sel_late), .m2b0_wrong_cnt_o(chk_m2b0_wrong),

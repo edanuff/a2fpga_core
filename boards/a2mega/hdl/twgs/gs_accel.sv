@@ -320,18 +320,26 @@ module gs_accel #(
     always_ff @(posedge clk) if (issue_evt) sw_we_n_q <= phy_we_n;
     wire sw_issue_w = issue_evt & ~phy_we_n & enabled & running &
                       ((phy_a[23:17] == 7'h70) | (phy_a[23:17] == 7'h00)) & (phy_a[15:12] != 4'hC);
+    // the write data is what the PHY drives: with WDATA_LATE it takes phy_d_out again the clk after the
+    // issue (the broker's DATA_LATE path), so the event goes out one clk after the issue with that value
+    // (on the board 12-04 the issue-clk value scored half of the sync writes DATA_WRONG)
+    logic        sw_issue_q, sw_pw_q;
+    logic [23:0] sw_a_q;
+    logic [2:0]  sw_prev_q2;
     wire [1:0] sw_class_w = (brk_cyc_kind == 2'd2) ? 2'd3 : (brk_cyc_kind == 2'd1) ? (sw_we_n_q ? 2'd1 : 2'd2) : 2'd0;
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             sock_wr_evt_o <= 1'b0; sock_wr_pw_o <= 1'b0; sock_wr_addr_o <= '0; sock_wr_data_o <= '0; sock_wr_prev_o <= '0;
-            sw_prev_q <= '0; sw_cur_q <= '0;
+            sw_prev_q <= '0; sw_cur_q <= '0; sw_issue_q <= 1'b0; sw_pw_q <= 1'b0; sw_a_q <= '0; sw_prev_q2 <= '0;
         end else begin
             if (fall_evt) begin sw_prev_q <= sw_cur_q; sw_cur_q <= {sw_class_w, last_addr_o[16]}; end
-            sock_wr_evt_o  <= sw_issue_w;
-            sock_wr_pw_o   <= brk_issue_pw;
-            sock_wr_addr_o <= phy_a;
-            sock_wr_data_o <= phy_d_out;
-            sock_wr_prev_o <= sw_cur_q;                  // (registered with the event: the cycle that ended before this issue)
+            sw_issue_q <= sw_issue_w;
+            if (sw_issue_w) begin sw_a_q <= phy_a; sw_pw_q <= brk_issue_pw; sw_prev_q2 <= sw_cur_q; end
+            sock_wr_evt_o  <= sw_issue_q;
+            sock_wr_pw_o   <= sw_pw_q;
+            sock_wr_addr_o <= sw_a_q;
+            sock_wr_data_o <= phy_d_out;                 // the clk after the issue (see above)
+            sock_wr_prev_o <= sw_prev_q2;                // the cycle that ended before this issue
         end
     end
 

@@ -405,12 +405,15 @@ void slotcap_format_all(const uint8_t b[SLOTCAP_LEN], uint32_t posted, void (*ou
         const uint8_t *r = b + 67 + 8 * i;
         if (!(r[3] & 0x80)) break;
         unsigned k = (r[3] >> 4) & 7;
+        /* r[7] bits 3/2 (cores from 2026-12-04 21:30): the write was posted / its bank is E0/E1 */
+        const char *wk = (r[7] & 0x08) ? "posted" : "sync";
+        const char *bk = (r[7] & 0x04) ? ((r[3] & 0x08) ? "E1" : "E0") : ((r[3] & 0x08) ? "01" : "00");
         if (k == 4)
-            snprintf(l, sizeof(l), "SLOTCAP FAULT %u: %s %s %02X%02X=%02X stamp %04X (no slot cycle with the address); before it: %s bank%u", i, kind[k],
-                     (r[3] & 0x08) ? "E1" : "E0", r[1], r[0], r[2], U16(r, 4), pcls[(r[3] >> 1) & 3], r[3] & 1);
+            snprintf(l, sizeof(l), "SLOTCAP FAULT %u: %s %s %s/%02X%02X=%02X stamp %04X (no slot cycle with the address); before it: %s bank%u", i, kind[k],
+                     wk, bk, r[1], r[0], r[2], U16(r, 4), pcls[(r[3] >> 1) & 3], r[3] & 1);
         else
-            snprintf(l, sizeof(l), "SLOTCAP FAULT %u: %s %s %02X%02X=%02X stamp %04X; sampled m2sel_n@addr=%u @data=%u m2b0@latch=%u @data=%u data=%02X; before it: %s bank%u", i, kind[k],
-                     (r[3] & 0x08) ? "E1" : "E0", r[1], r[0], r[2], U16(r, 4),
+            snprintf(l, sizeof(l), "SLOTCAP FAULT %u: %s %s %s/%02X%02X=%02X stamp %04X; sampled m2sel_n@addr=%u @data=%u m2b0@latch=%u @data=%u data=%02X; before it: %s bank%u", i, kind[k],
+                     wk, bk, r[1], r[0], r[2], U16(r, 4),
                      (r[7] >> 7) & 1, (r[7] >> 6) & 1, (r[7] >> 5) & 1, (r[7] >> 4) & 1, r[6], pcls[(r[3] >> 1) & 3], r[3] & 1);
         out(ctx, l);
     }
