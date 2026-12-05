@@ -24,7 +24,9 @@
 // before the write (Ed's socket-side hypothesis). 2026-12-03, replacing the capture-side matcher:
 // this names the failing SAMPLE instead of inferring it from what apple_memory decoded.
 module slot_capture_check #(
-    parameter int TIMEOUT_CLKS = 432          // 8 us at 54 MHz: no slot cycle with the address for that long = not seen
+    parameter int TIMEOUT_CLKS = 432,         // 8 us at 54 MHz: no slot cycle with the address for that long = not seen
+    parameter int HC_MIN_CLKS  = 44           // the bus cycle a NOT_SEEN record shows: the first reported this long (~810 ns, a slot
+                                              // cycle's data sample) after the head arrived - a report sooner is the PREVIOUS cycle's
 ) (
     // socket side (clk_gs)
     input  wire        clk_gs,
@@ -35,6 +37,8 @@ module slot_capture_check #(
     input  wire [7:0]  sock_wr_data_i,
     input  wire [2:0]  sock_wr_prev_i,       // {class[1:0], bank0} of the socket cycle before it (gs_accel)
     input  wire        rec_all_i,            // 1: the fault records take any write; 0: posted writes only (the dashes' kind)
+    input  wire        rec_ns_i,             // 1: the fault records take NOT_SEEN faults only (on the board the posted $07F8 writes at the
+                                             // prompt, M2SEL_MISSED, filled both records before the transition began, 2026-12-05 00:10)
     // slot side (clk_logic): the cycle as apple_bus sampled it
     input  wire        clk,
     input  wire        rst_n,
@@ -155,7 +159,7 @@ module slot_capture_check #(
         else         rec = {hc_s & {4{hc_v}}, pw, eb, hc_wr & hc_v, hc_v, hc_d & {8{hc_v}}, hc_v ? hc_a : stamp_i, 1'b1, cls, e1, prev, d, a};
     endfunction
     task automatic fault(input [2:0] cls, input has_cyc, input pw, input eb, input e1, input [2:0] prev, input [7:0] d, input [15:0] a);
-        if (pw || rec_all_i) begin
+        if ((pw || rec_all_i) && (!rec_ns_i || cls == 3'd4)) begin
             if (fault_n_o == 4'd0) tl_trig_o <= 1'b1;
             if (fault_n_o < 4'd2) begin
                 rec_we_q <= 1'b1; rec_idx_q <= fault_n_o[0]; rec_d_q <= rec(cls, has_cyc, pw, eb, e1, prev, d, a);
@@ -197,7 +201,7 @@ module slot_capture_check #(
             end
             // the head's own bus cycle: the first one reported after the head arrived (any R/W)
             if (pop_r || pop2_r || empty_w) hc_v <= 1'b0;
-            else if (cyc_evt_i && !hc_v) begin
+            else if (cyc_evt_i && !hc_v && age_r >= HC_MIN_CLKS[9:0]) begin
                 hc_v <= 1'b1; hc_a <= cyc_addr_i; hc_wr <= cyc_wr_i; hc_d <= cyc_data_i;
                 hc_s <= {cyc_m2sel_n_a_i, cyc_m2sel_n_d_i, cyc_m2b0_q_i, cyc_m2b0_d_i};
             end

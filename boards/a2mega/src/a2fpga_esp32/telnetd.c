@@ -440,6 +440,7 @@ static void slotcap_cfg_line(int fd)
     uint8_t c = gs_rd(SLOTCAP_IDX + 2);
     if (c & 0x80) tn_printf(fd, "SLOTCAP M2B0 sample: count mode, %u clks into PH1 (~%u ns raw)\r\n", c & 0x3F, (unsigned)((c & 0x3F) * 185 / 10));
     else          tn_printf(fd, "SLOTCAP M2B0 sample: the raw pin at the Q3 fall in PH1 (power-up; window 60 = 0x%02X)\r\n", c);
+    tn_printf(fd, "SLOTCAP records take: %s%s\r\n", (c & 0x40) ? "any write" : "posted writes", (c & 0x20) ? ", NOT_SEEN faults only" : "");
 }
 
 static void slotcap_cmd(int fd, bool clear)
@@ -562,7 +563,7 @@ static void tn_exec_line(int fd, char *line)
     if (nt == 0)
         return;
     if (!strcmp(tok[0], "help") || !strcmp(tok[0], "?")) {
-        tn_puts(fd, "spireg <reg> [val] | screen | slotcap [clear | m2b0 q3|<n>] | gs | gs set <idx> <val> | gs arm|listen|off|auto|mode <0-3>|hold <ms>|autotrig on|off|clear|freeze|run|trig|untrig | gs trace | gs events|evclear | gs type [-p <ms>] <text> | gs kbd [flush] | ble [pair|cancel|list|connect <n>|forget|radio on|off] | usb [retry on|off | probe <lba> [read]] | meminfo | fusb [reg [val]]\r\n");
+        tn_puts(fd, "spireg <reg> [val] | screen | slotcap [clear | m2b0 q3|<n> | rec posted|any|notseen|anyns] | gs | gs set <idx> <val> | gs arm|listen|off|auto|mode <0-3>|hold <ms>|autotrig on|off|clear|freeze|run|trig|untrig | gs trace | gs events|evclear | gs type [-p <ms>] <text> | gs kbd [flush] | ble [pair|cancel|list|connect <n>|forget|radio on|off] | usb [retry on|off | probe <lba> [read]] | meminfo | fusb [reg [val]]\r\n");
         return;
     }
     if (!strcmp(tok[0], "fusb")) {     /* raw FUSB302B register access (bench) */
@@ -644,6 +645,17 @@ static void tn_exec_line(int fd, char *line)
             if (!strcmp(tok[2], "q3")) gs_wr(SLOTCAP_IDX + 2, 0x00);
             else if (parse_num(tok[2], &n) && n < 64) gs_wr(SLOTCAP_IDX + 2, (uint8_t)(0x80 | n));
             else { tn_puts(fd, "usage: slotcap m2b0 q3 | slotcap m2b0 <0..63>\r\n"); return; }
+            slotcap_cfg_line(fd);
+            return;
+        }
+        if (nt >= 3 && !strcmp(tok[1], "rec")) {     /* window 60 bits 6:5: which faults the two records take */
+            uint8_t c = gs_rd(SLOTCAP_IDX + 2) & 0x9F;
+            if      (!strcmp(tok[2], "posted"))  ;
+            else if (!strcmp(tok[2], "any"))     c |= 0x40;
+            else if (!strcmp(tok[2], "notseen")) c |= 0x20;
+            else if (!strcmp(tok[2], "anyns"))   c |= 0x60;
+            else { tn_puts(fd, "usage: slotcap rec posted | any | notseen | anyns\r\n"); return; }
+            gs_wr(SLOTCAP_IDX + 2, c);
             slotcap_cfg_line(fd);
             return;
         }

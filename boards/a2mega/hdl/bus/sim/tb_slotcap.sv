@@ -28,6 +28,8 @@ module tb_slotcap;
     assign video_if.available = 1'b1; assign video_if.ready = 1'b0; assign video_if.q = '0;
 
     logic slotcap_clr = 1'b0;
+
+    logic rec_ns = 1'b0;   // records take NOT_SEEN only
     wire [23:0] nosel_cnt, late_cnt, nosel_b1_cnt, sel_cnt, e1_cnt, push_cnt, noe1_hi_cnt;
     logic m2b0_mode = 1'b0; logic [5:0] m2b0_count = 6'd0;   // window 60
     wire [15:0] stamp;
@@ -67,7 +69,7 @@ module tb_slotcap;
 
     slot_capture_check #(.TIMEOUT_CLKS(432)) u_chk (
         .clk_gs(clk_gs), .rst_gs_n(rst_n), .sock_wr_evt_i(sw_evt), .sock_wr_pw_i(sw_pw), .sock_wr_addr_i(sw_addr), .sock_wr_data_i(sw_data), .sock_wr_prev_i(sw_prev),
-        .clk(clk), .rst_n(rst_n), .clr_i(slotcap_clr), .rec_all_i(1'b0),
+        .clk(clk), .rst_n(rst_n), .clr_i(slotcap_clr), .rec_all_i(1'b0), .rec_ns_i(rec_ns),
         .cyc_evt_i(cyc_evt), .cyc_addr_i(cyc_addr), .cyc_wr_i(cyc_wr), .cyc_m2sel_n_a_i(cyc_m2sel_n_a), .cyc_m2sel_n_d_i(cyc_m2sel_n_d),
         .cyc_m2b0_q_i(cyc_m2b0_q), .cyc_m2b0_d_i(cyc_m2b0_d), .cyc_data_i(cyc_data), .stamp_i(stamp),
         .ok_cnt_o(chk_ok), .m2sel_missed_cnt_o(chk_m2sel_missed), .m2sel_late_cnt_o(chk_m2sel_late), .m2b0_wrong_cnt_o(chk_m2b0_wrong),
@@ -300,6 +302,23 @@ module tb_slotcap;
         expect_u("T22 E1", e1_cnt, 1); expect_u("T22 OK before timeout", chk_ok, 0); expect_u("T22 level", chk_level, 1);
         settle_timeout();
         expect_u("T22 NOT_SEEN", chk_not_seen, 1); expect_u("T22 OK", chk_ok, 0);
+        // ---- T23: records take NOT_SEEN only (window 60 bit 5): an M2SEL_MISSED fault leaves no record,
+        //          the NOT_SEEN that follows is record 0 and carries the bus cycle in its place
+        $display("---- T23 records take NOT_SEEN only: a missed /M2SEL leaves no record, the late R/W's read is record 0");
+        clear(); rec_ns = 1'b1;
+        post(24'h017A00, 8'h11, 1);
+        slot_write(16'h7A00, 8'h11, -1.0, -1.0, Q3_FALL - 70.0, Q3_FALL + 70.0);   // /M2SEL never low
+        expect_u("T23 M2SEL_MISSED", chk_m2sel_missed, 1); expect_u("T23 records after a missed", chk_fault_n, 0);
+        post(24'h017A02, 8'h22, 1);
+        c_rw_late = 1'b1;
+        slot_write(16'h7A02, 8'h5A, 40.0, 2.0*T_PHASE - 20.0, Q3_FALL - 70.0, Q3_FALL + 70.0);   // a READ at the address
+        c_rw_late = 1'b0;
+        settle_timeout();
+        expect_u("T23 NOT_SEEN", chk_not_seen, 1); expect_u("T23 records", chk_fault_n, 1);
+        expect_u("T23 rec0 class", chk_fault_rec[30:28], 4); expect_u("T23 rec0 addr", chk_fault_rec[15:0], 16'h7A02);
+        expect_u("T23 rec0 bus valid", chk_fault_rec[56], 1); expect_u("T23 rec0 bus write", chk_fault_rec[57], 0);
+        expect_u("T23 rec0 bus addr", chk_fault_rec[47:32], 16'h7A02); expect_u("T23 rec0 bus data", chk_fault_rec[55:48], 8'h5A);
+        rec_ns = 1'b0;
         if (errors == 0) $display("PASS"); else $display("FAIL: %0d errors", errors);
         $finish;
     end

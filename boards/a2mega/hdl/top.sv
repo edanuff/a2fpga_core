@@ -2625,7 +2625,7 @@ module top #(
         .clk_gs(clk_gs_w), .rst_gs_n(device_reset_n_w & gs_pll_lock_w),
         .sock_wr_evt_i(acc_sw_evt_w), .sock_wr_pw_i(acc_sw_pw_w), .sock_wr_addr_i(acc_sw_addr_w), .sock_wr_data_i(acc_sw_data_w),
         .sock_wr_prev_i(acc_sw_prev_w),
-        .clk(clk_logic_w), .rst_n(device_reset_n_w), .clr_i(slotcap_clr_w), .rec_all_i(slotcap_cfg_w[6]),
+        .clk(clk_logic_w), .rst_n(device_reset_n_w), .clr_i(slotcap_clr_w), .rec_all_i(slotcap_cfg_w[6]), .rec_ns_i(slotcap_cfg_w[5]),
         .cyc_evt_i(cyc_evt_w), .cyc_addr_i(cyc_addr_w), .cyc_wr_i(cyc_wr_w), .cyc_m2sel_n_a_i(cyc_m2sel_n_a_w),
         .cyc_m2sel_n_d_i(cyc_m2sel_n_d_w), .cyc_m2b0_q_i(cyc_m2b0_q_w), .cyc_m2b0_d_i(cyc_m2b0_d_w), .cyc_data_i(cyc_data_w),
         .stamp_i(slotcap_stamp_w),
