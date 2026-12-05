@@ -112,6 +112,16 @@ uint32_t gs_accel_word(unsigned n);
 uint8_t gs_socket_reg_read(uint8_t idx);
 void    gs_socket_reg_write(uint8_t idx, uint8_t val);
 
+/* Keyboard injection (accelerator gateware with gs_kbd_inject, window 56/57):
+ * type text on the IIgs as keypresses.  Escapes: \r \n Return, \e Escape,
+ * \t Tab, \b left arrow, \f right arrow, \cX Ctrl-X, \xHH, \\.  After each
+ * Return the queue must drain before the next line goes in, then line_pause_ms
+ * passes.  Returns the keys queued, or -1 when the queue made no room / did not
+ * drain in time (the core is not reading the keyboard); *left = keys still queued. */
+int     gs_kbd_type(const char *text, unsigned line_pause_ms, unsigned *left);
+uint8_t gs_kbd_status(void);      /* {full, offered, 0, count[4:0]} */
+void    gs_kbd_flush(void);
+
 #ifdef __cplusplus
 }
 #endif

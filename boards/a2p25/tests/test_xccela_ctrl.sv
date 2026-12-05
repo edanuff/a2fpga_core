@@ -35,6 +35,8 @@ module test_xccela_ctrl;
     localparam ADDR_WIDTH = 21;
     localparam [ADDR_WIDTH-1:0] CAL_ADDR = {ADDR_WIDTH{1'b1}} - 15;
     parameter  PROTOCOL = 1;
+    parameter  HS_RETIME = 0;      // 1: retimed done handshake (hyperram_ctrl HS_RETIME)
+    parameter  CK_MODE = 0;        // 1: single-clock CK (hyperram_phy_gw5a CK_MODE)
 
     // ---------------------------------------------------------------------
     // Harness + DUT
@@ -109,6 +111,8 @@ module test_xccela_ctrl;
         .CLK_HZ     (54_000_000),
         .ADDR_WIDTH (ADDR_WIDTH),
         .PROTOCOL   (PROTOCOL),
+        .HS_RETIME  (HS_RETIME),
+        .CK_MODE    (CK_MODE),
         .XC_RLC     (5),
         .XC_WLC     (5)
     ) u_dut (

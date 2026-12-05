@@ -63,6 +63,8 @@ module gs_accel_romcopy #(
     output logic [23:0] idle_a_o,
     input  logic        held_i,
     input  logic        idle_stb_i,
+    input  logic        wbusy_i,         // (FAR_DDR) the queue the bytes go to is nearly full: the byte is not taken
+                                         // (the broker reads the same address again); tie low otherwise
     input  logic [7:0]  idle_d_i,
     output logic        nm_flush_o,
     output logic [NEAR_AW-1:0] nm_flush_idx_o,
@@ -119,7 +121,7 @@ module gs_accel_romcopy #(
                 end
                 C_COPY: begin
                     if (!ready_i | !held_i) cs <= C_IDLE;
-                    else if (idle_stb_i) begin
+                    else if (idle_stb_i & ~wbusy_i) begin
                         we_sr[0] <= 1'b1;
                         rom_wa_o <= ROM3 ? n : {1'b1, n[16:0]};
                         rom_wd_o <= idle_d_i;
@@ -144,7 +146,7 @@ module gs_accel_romcopy #(
     end
 `ifdef VERILATOR
     always @(posedge clk) if (rst_n) begin
-        if (cs == C_COPY && idle_stb_i && n_last !== (n[AW-1:0] == '1)) begin $display("ERROR: gs_accel_romcopy: n_last is stale"); $finish; end
+        if (cs == C_COPY && idle_stb_i && !wbusy_i && n_last !== (n[AW-1:0] == '1)) begin $display("ERROR: gs_accel_romcopy: n_last is stale"); $finish; end
         if (cs == C_FLUSH && f2 && f_last !== (f == '1))                begin $display("ERROR: gs_accel_romcopy: f_last is stale"); $finish; end
     end
 `endif

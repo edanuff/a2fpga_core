@@ -40,6 +40,14 @@ working in these areas. **When you discover a new one, add it here** — that's 
   `a2p25_psram_test_ck108_xc` missed by 0.8 ns in `a2p25.gprj` (2026-11-05 → 11-13). Any change
   to a shared module on a knife-edge clock needs the full-core rebuild before it is called closed
   (see `boards/a2p25/docs/MODERNIZATION_PLAN.md` §8).
+- **A new `.gprj` that instantiates the GW5A SERDES PHY fails PnR with `ERROR (CM2031): csr file
+  should be specified`** unless the generated IP's `.csr` sidecar is registered in the project's
+  `.gprj.user` (`<ResultFile ResultFileType="RES.serdes.csr" ResultFilePath="hdl/gowin/<die>/
+  dp_serdes/dp_serdes.csr"/>`). `*.user` is gitignored, so the SERDES projects' `.gprj.user`
+  files are force-tracked (`git add -f`); when cloning a project (a `_1_0a5` variant, a probe),
+  copy the parent's `.gprj.user` with the output names substituted and force-add it. gw_sh
+  rewrites the file with a minimal one on every run, which is how the entry gets lost
+  (a2mega 1.0a5 variants, 2026-11-27).
 
 ## Interface / array traps
 
@@ -59,6 +67,14 @@ working in these areas. **When you discover a new one, add it here** — that's 
   max_delay marginal).
 
 ## Video pipeline
+
+- **DP packer `SCHED_ROM=1` needs `SCHED_HEX` for the resolution; the module default is the
+  720p schedule.** A 1080p stream walked with the 720p ROM trains the link perfectly (CR/EQ
+  done, symbol-error counters 0, `D:2E`) and the sink reports **no valid stream** (DPCD 0x205
+  bit 0 clear, telemetry `K:02`): black screen with every link indicator green. The a2mega
+  `dp_test` benches carried this from 2026-09-03 (switched to the ROM "like the core" without
+  the hex) to 2026-11-27; the shipping cores always named it. The `.hex` must also be listed in
+  the `.gprj` (`file.other`). Symptom key: link up + `K:02` = stream content, not the link.
 
 - **`vgc_gen` `active` must be COMBINATIONAL.** A registered `active` creates a phase mismatch
   with `framebuffer_writer`'s pixel-tick sampling.
@@ -136,6 +152,15 @@ working in these areas. **When you discover a new one, add it here** — that's 
 - [architecture.md](architecture.md) — the pipeline these traps live in
 - `boards/<board>/TODO.md` — current, board-specific open issues
 
+## a2mega: a wedged JTAG chain after a flash-phase operation clears with `reconfig`
+
+After a failed flash write (or any flash-phase op) the GW5A's TAP reads "Chain empty" /
+"TDO is stuck at 0" until the configuration logic is reset. On boards whose ESP32 owns
+RECONFIG_N (a2p25, a2mega 1.0a5 with firmware rev 105) the CLI command `reconfig` (`+++`,
+then `reconfig`, 1 ms low pulse) does that without a USB replug: the chain answered with the
+idcode on the next scan (1.0a5 bench, 2026-11-27). Only a power cycle verifies the flash
+contents, though — the heartbeat LED after a cold start is still the write verifier.
+
 ## a2mega: recovering from a corrupt/interrupted config-flash write (GW5A)
 
 An interrupted `openFPGALoader` flash write leaves a half-written image. The
@@ -190,3 +215,29 @@ constraints on this device/toolchain; close timing in RTL instead
 video_stream_packer.v`). `tools/build.sh` now enforces
 `BUILD_TIMEOUT` (default 30 min) so a thrashing PnR fails loudly instead
 of eating a workday.
+
+The grammar, for when a region is tried anyway (2026-12-03, the HyperRAM
+controller on the 1.0a5 spine): `GROUP grp = {"i_hr_ctrl/*"};` (bare quoted
+instance patterns, no `inst` keyword: that reads as an object named `inst`,
+CT1135) and `GRP_LOC grp R[60:107]C[60:110];` (no `=`: CT2000 near `=`).
+A wrong spelling is cheap to find with a PnR-only run on the existing
+netlist (`printf 'open_project X.gprj\nrun pnr\nexit\n' | gw_sh`, a minute
+to the constraint reader's first complaint). With the grammar right, the
+same run then sat in "Reading constraint file" until the 50-minute CPU cap
+killed it, before any placement message: on this device the thrash begins
+in the constraint reader's handling of a ~1 k-cell wildcard group, so the
+rectangle's correctness never got tested. Region constraints are closed as
+a lever here, whatever the coordinates.
+
+## a2mega 1.0a5: BUS_PWR_ACTIVE (V19) takes no pull (2026-11-27)
+
+The slot-power supervisor is a TLV803E (open-drain, active-low) whose output
+node is a 22 K / 33 K divider off BUS_5V, so "machine on" is a 3.0 V level
+with a 13 kΩ source, and the same node is Q2's gate (the transceiver enable
+interlock) and the FPGA input V19. A `PULL_MODE=DOWN` on V19 loaded it below
+VIH: the register read 0 with the IIgs on, and Q2 starved, so the whole slot
+bus went offline (black screen) with a core that had just run Total Replay
+without the port. Constrain V19 `PULL_MODE=NONE`; never put a weak pull on an
+FPGA input that shares a resistor-divided node with other logic. Verified the
+same evening with `PULL_MODE=NONE`: window reg 0x2F reads 0x8F with the IIgs on
+and 0x88 with it off. See `boards/a2mega/docs/BRINGUP_1_0A5_PLAN.md` §6.1.

@@ -18,6 +18,9 @@ typedef struct {
     bool     rx_pending;
     usb_pd_message_t rx_message;
     usb_pd_message_t last_tx;
+    fusb302_cc_status_t cc_status[2];  /* what fusb302_measure_source_cc reports for CC1/CC2 */
+    int measure_calls, configure_source_calls;
+    fusb302_polarity_t configured_polarity;
     int init_calls, disable_calls, toggle_calls, tx_calls, verify_calls;
 } mock_fusb302_state_t;
 

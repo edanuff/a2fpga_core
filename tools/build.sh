@@ -246,6 +246,17 @@ if [[ "$stage" == "all" ]]; then
             exit 4
         fi
         echo "   OK: 0 violations. (Confirm Fmax >= constraint for each clock in the report.)"
+        # PSRAM/HyperRAM write pins (CK against DQ/RWDS): the analyzer cannot
+        # relate output pins to each other, so an SDC that asks for the
+        # per-pin reports gets this check as part of the gate (see
+        # tools/hr_pin_check.py and the end of a2mega_138b_psram_accel_rb.sdc).
+        if grep -q 'get_ports {hr_ck hr_cs_n' "$tr"; then
+            echo
+            if ! python3 "$here/hr_pin_check.py" "$tr"; then
+                echo "   !! PSRAM WRITE-PIN CHECK FAILED — build is NOT clean."
+                exit 4
+            fi
+        fi
     else
         echo "   Timing report not found at $tr — verify the PnR step completed."
         exit 4

@@ -84,6 +84,17 @@ int fusb302_start_drp_toggle(fusb302_t *device);
 int fusb302_configure_source(fusb302_t *device,
                              fusb302_polarity_t polarity,
                              bool enable_pd_receiver);
+/* What a CC pin carries while we source Rp on both: BC_LVL 00 = Ra (cable
+ * VCONN side), 01/10 = Rd (a sink), 11 = open. Default-Rp (80 uA) tier. */
+typedef enum {
+    FUSB302_CC_OPEN = 0,
+    FUSB302_CC_RA   = 1,
+    FUSB302_CC_RD   = 2,
+} fusb302_cc_status_t;
+int fusb302_measure_source_cc(fusb302_t *device, fusb302_polarity_t cc,
+                              fusb302_cc_status_t *status, uint8_t *bc_lvl);
+const char *fusb302_cc_status_name(fusb302_cc_status_t status);
+
 int fusb302_detect_source_orientation(fusb302_t *device,
                                       fusb302_polarity_t *polarity,
                                       bool *found);

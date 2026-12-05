@@ -93,6 +93,11 @@ module tb_gs_broker #(
                                        // a line (the broker's and gs_accel's NEAR_LINE)
     parameter bit SLOW_COPY = 1'b0,    // EXP_DDR, not NEAR_SPLIT: the card keeps a copy of the Mega II's RAM below $C000
                                        // in the expansion memory's first 128K, and serves reads of it with +slow
+    parameter bit FAR_DDR   = 1'b0,    // EXP_DDR, NEAR_LINE: banks 00/01 and the ROM image are in the expansion memory too
+                                       // (the broker's and gs_accel's FAR_DDR): every far read and write goes through the
+                                       // queue at the physical address (16 MB: the Mega II copy at E00000, the ROM at FE0000)
+    parameter bit ROM_BRAM  = 1'b0,    // FAR_DDR: ... except the ROM image, which stays in block RAM (the broker's and
+                                       // gs_accel's ROM_BRAM): ROM reads are its block memories', banks 00/01 the queue's
     parameter int ACC_EXP   = 0,       // ACCEL_SHADOW: gs_accel's expansion banks; it is compared in runs with +exp= this
     parameter bit ACC_TRACE = 1'b0,    // ACCEL_SHADOW: gs_accel with its trace of the socket's cycles (gs_accel_trace);
                                        // every entry is compared with the cycle the machine saw
@@ -247,7 +252,8 @@ module tb_gs_broker #(
     // it reads WRONG in the clk after the launch, like their bytes - and a fill is made
     // from the register)
     logic [127:0]       far_line = '0;
-    always_ff @(posedge clk) far_line <= (lm_risrom ? rom_line : xq_rsel ? xq_rline : ram_line) ^ {128{far_bad}};
+    localparam bit ROM_DDR = FAR_DDR & ~ROM_BRAM;    // the ROM image is in the expansion memory
+    always_ff @(posedge clk) far_line <= ((ROM_DDR & xq_rsel) ? xq_rline : lm_risrom ? rom_line : xq_rsel ? xq_rline : ram_line) ^ {128{far_bad}};
     // expansion memory behind gs_accel_exp (EXP_DDR)
     logic               lm_rexp, xq_rwait, xq_rsel, xq_wbusy, xq_ovf, xq_req, xq_skip_w, xq_mir;
     bit                 wb_en = 0;                    // +wbforce
@@ -294,7 +300,7 @@ module tb_gs_broker #(
 
     gs_accel_broker #(.STEP_CLKS(STEP_CLKS), .ADDR_CLKS(ADDR_CLKS), .PARK_ADDR(PARK), .DATA_LATE(DATA_LATE), .RA_COPIES(RA_COPIES), .CE_COPIES(4),
                       .NEAR(NEAR), .NEAR_AW(NEAR_AW), .NEAR_KW(NEAR_KW), .SOCK_PRE(SOCK_PRE), .FAR_CLKS(FAR_CLKS),
-                      .EXP_WAIT(EXP_DDR), .NEAR_SPLIT(NEAR_SPLIT), .NEAR_LINE(NEAR_LINE), .SLOW_COPY(SLOW_COPY)) u_brk (
+                      .EXP_WAIT(EXP_DDR), .FAR_DDR(FAR_DDR), .ROM_BRAM(ROM_BRAM), .NEAR_SPLIT(NEAR_SPLIT), .NEAR_LINE(NEAR_LINE), .SLOW_COPY(SLOW_COPY)) u_brk (
         .clk(clk), .rst_n(rst_n),
         .native_i(native_w), .mem_bypass_i(bypass_w),
         .cxrom_local_i(cfg_cxrom[0]), .exp_banks_i(cfg_exp[6:0]), .slow_local_i(slow_w),
@@ -304,14 +310,15 @@ module tb_gs_broker #(
         .phy_fall_evt_i(fall_evt), .phy_issue_evt_i(issue_evt),
         .phy_a_o(phy_a), .phy_d_out_o(phy_d_out), .phy_we_n_o(phy_we_n),
         .phy_vpa_o(phy_vpa), .phy_vda_o(phy_vda), .phy_vp_n_o(phy_vp_n),
-        .gs_d_i(gs_d_i_f), .gs_rdy_i(gs_rdy_f),
+        .gs_d_i(gs_d_i_f), .gs_rdy_i(gs_rdy_f), .kbd_sel_i(1'b0), .kbd_d_i(8'h00),
         .gs_irq_n_i(gs_irq_n_f), .gs_nmi_n_i(gs_nmi_n_f), .gs_abort_n_i(gs_abort_n_f),
         .cpu_rst_n_o(cpu_rst_n), .cpu_ce_o(cpu_ce), .cpu_ce_c_o(cpu_ce_c), .cpu_d_in_o(cpu_d_in),
         .cpu_irq_n_o(cpu_irq_n), .cpu_nmi_n_o(cpu_nmi_n), .cpu_abort_n_o(cpu_abort_n),
         .cpu_a_i(cpu_a), .cpu_d_out_i(cpu_d_out), .cpu_we_n_i(cpu_we_n),
         .cpu_vpa_i(cpu_vpa), .cpu_vda_i(cpu_vda), .cpu_vp_n_i(cpu_vp_n), .cpu_na_i(cpu_na), .cpu_nst_i(cpu_nst), .cpu_rdy_i(cpu_rdy_out),
         .lm_ren_o(lm_ren_c), .lm_ram_ra_o(lm_ram_ra_c), .lm_rom_ra_o(lm_rom_ra_c), .lm_raddr_o(lm_raddr),
-        .lm_ram_rdata_i(xq_rsel ? xq_rdata : (lm_ram_rdata ^ {8{far_bad}})), .lm_rom_rdata_i(lm_rom_rdata ^ {8{far_bad}}),
+        .lm_ram_rdata_i(xq_rsel ? xq_rdata : (lm_ram_rdata ^ {8{far_bad}})),
+        .lm_rom_rdata_i((ROM_DDR & xq_rsel) ? xq_rdata : (lm_rom_rdata ^ {8{far_bad}})),
         .lm_rexp_o(lm_rexp), .lm_rwait_i(xq_rwait), .lm_wbusy_i(xq_wbusy | wb_force),
         .nm_ren_hi_o(nm_ren_hi), .nm_ra_hi_o(nm_ra_hi),
         .nm_dwen_o(nm_dwen), .nm_lfill_o(nm_lfill), .lm_risrom_o(lm_risrom),
@@ -372,6 +379,7 @@ module tb_gs_broker #(
         .clk(clk), .rst_n(rst_n),
         .start_i(copy_start), .ready_i(enabled & running),
         .hold_o(copy_hold), .idle_a_o(copy_a), .held_i(copy_held), .idle_stb_i(copy_stb), .idle_d_i(copy_d),
+        .wbusy_i(ROM_DDR & xq_wbusy),
         .nm_flush_o(copy_flush), .nm_flush_idx_o(copy_fidx),
         .rom_we_o(copy_we), .rom_wa_o(copy_wa), .rom_wd_o(copy_wd),
         .busy_o(copy_busy), .valid_o(copy_valid), .usable_o(copy_usable), .sum_o(copy_sum), .copies_o(copy_copies)
@@ -379,7 +387,14 @@ module tb_gs_broker #(
 
     //---------------------------------------------------------------- expansion memory of varying latency (EXP_DDR)
     logic        xm_req, xm_ready, xm_we, xm_rvalid;
-    logic [22:0] xm_addr;
+    logic [23:0] xm_addr;
+    // a byte of the card's memory by its 24-bit expansion-memory address (FAR_DDR: the
+    // physical address; else the 8 MB map with the Mega II copy first)
+    function automatic logic [7:0] xmem_ref(input logic [23:0] a);
+        if (FAR_DDR) xmem_ref = (a[23:18] == 6'h3F) ? lrom[a[17:0]] : (a[23:17] == 7'h70) ? lslow[a[16:0]] :
+                                (a[23:17] == 7'd0) ? lram[a[16:0]] : lexp[23'(a - 24'h020000)];
+        else         xmem_ref = (a[23:17] == 7'd0) ? lslow[a[16:0]] : lexp[23'(a - 24'h020000)];
+    endfunction
     logic [7:0]  xm_wdata;
     logic [(NEAR_LINE ? 128 : 8)-1:0] xm_rdata;
     if (EXP_DDR) begin : g_x
@@ -394,45 +409,79 @@ module tb_gs_broker #(
             mir_a <= lm_waddr[16:0];
             mir_d <= lm_wdata;
         end
-        wire        x_wr = lm_wen & (|lm_waddr[23:17]);
-        wire [22:0] x_ra = (SLOW_COPY & lm_raddr[23]) ? {6'd0, lm_raddr[16:0]} : lm_raddr[22:0];
-        wire [22:0] x_wa = mir_q ? {6'd0, mir_a} : (SLOW_COPY & lm_waddr[23]) ? {6'd0, lm_waddr[16:0]} : lm_waddr[22:0];
-        always @(posedge clk) if (rst_n && mir_q && (x_wr || (lm_ren & lm_rexp))) begin
+        // (FAR_DDR) the ROM copy's bytes go to the queue too, one write each (copy_we is two
+        // clks wide), at the image's physical address, while the core is held
+        logic        copy_we_q = 1'b0;
+        always_ff @(posedge clk) copy_we_q <= copy_we;
+        wire        rc_wr = ROM_DDR & copy_we & ~copy_we_q;
+        wire        x_wr = lm_wen & (FAR_DDR | (|lm_waddr[23:17]));
+        wire [23:0] x_ra = FAR_DDR ? (lm_risrom ? {6'b111111, lm_rom_ra[17:0]} : lm_raddr) :
+                           (SLOW_COPY & lm_raddr[23]) ? {7'd0, lm_raddr[16:0]} : {1'b0, lm_raddr[22:0]};
+        wire [23:0] x_wa = FAR_DDR ? (mir_q ? {7'h70, mir_a} : rc_wr ? {6'b111111, copy_wa[17:0]} : lm_waddr) :
+                           mir_q ? {7'd0, mir_a} : (SLOW_COPY & lm_waddr[23]) ? {7'd0, lm_waddr[16:0]} : {1'b0, lm_waddr[22:0]};
+        always @(posedge clk) if (rst_n && mir_q && (x_wr || rc_wr || (lm_ren & lm_rexp))) begin
             $display("ERROR: the Mega II copy's forwarded write met another request of the expansion memory"); $finish;
         end
-        gs_accel_exp #(.AW(23), .LINE(NEAR_LINE)) u_xq (
+        always @(posedge clk) if (rst_n && rc_wr && (x_wr || (lm_ren & lm_rexp))) begin
+            $display("ERROR: a ROM copy write met the core's request of the expansion memory"); $finish;
+        end
+        // the addresses of the reads the queue took, in order (the memory answers in order)
+        logic [23:0] xa_q [$];
+        always @(posedge clk) if (rst_n && lm_ren && lm_rexp) xa_q.push_back(x_ra);
+        gs_accel_exp #(.AW(24), .LINE(NEAR_LINE)) u_xq (
             .clk(clk), .rst_n(rst_n), .run_i(cpu_rst_n),
             .rd_i(lm_ren & lm_rexp), .rnx_i(lm_ren & ~lm_rexp), .raddr_i(x_ra),
-            .wr_i(x_wr | mir_q), .waddr_i(x_wa), .wdata_i(mir_q ? mir_d : lm_wdata),
+            .wr_i(x_wr | mir_q | rc_wr), .waddr_i(x_wa), .wdata_i(mir_q ? mir_d : rc_wr ? copy_wd : lm_wdata),
             .rwait_o(xq_rwait), .rsel_o(xq_rsel), .rdata_o(xq_rdata), .rline_o(xq_rline), .wbusy_o(xq_wbusy), .ovf_o(xq_ovf), .busy_o(xq_req),
             .m_req_o(xm_req), .m_ready_i(xm_ready), .m_we_o(xm_we), .m_addr_o(xm_addr), .m_wdata_o(xm_wdata),
             .m_rvalid_i(xm_rvalid), .m_rdata_i(xm_rdata)
         );
-        gs_exp_mem_sim #(.AW(23), .LINE(NEAR_LINE)) u_xmem (
+        gs_exp_mem_sim #(.AW(24), .LINE(NEAR_LINE)) u_xmem (
             .clk(clk), .rst_n(rst_n), .m_req_i(xm_req), .m_ready_o(xm_ready), .m_we_i(xm_we), .m_addr_i(xm_addr),
             .m_wdata_i(xm_wdata), .m_rvalid_o(xm_rvalid), .m_rdata_o(xm_rdata)
         );
         assign xq_skip_w = (u_xq.skip != 4'd0);
         assign xq_mir    = mir_q | (SLOW_COPY & lm_wen & lm_wfwd);
-        initial begin #100; if (cfg_exp >= 126) u_xmem.mem[TOP_A[22:0]] = TOP_D; end
+        initial begin #100; if (cfg_exp >= 126) u_xmem.mem[TOP_A] = TOP_D; end
+        // (FAR_DDR) the ROM image is in the memory from the start where the bench presets it
+        initial begin wait (rom_loaded); #1; if (ROM_DDR && ROM_PRESET) for (int i = 0; i < (1<<17); i++) u_xmem.mem[24'hFE0000 + i] = rom_ref[i]; end
         always @(posedge clk) if (rst_n && xq_ovf) begin $display("ERROR: the expansion memory's queue overflowed"); $finish; end
-        // every byte the broker takes from it is the byte the mirror holds
-        always @(posedge clk) if (rst_n && xm_rvalid && u_xq.skip == 4'd0 && u_xq.pend) begin
-            for (int k = 0; k < (NEAR_LINE ? 16 : 1); k++) begin
-                logic [23:0] a;
-                a = NEAR_LINE ? {u_brk.ml_phys[23:4], 4'(k)} : u_brk.ml_phys;
-                if (xm_rdata[8*k +: 8] !== (a[23] ? lslow[a[16:0]] : lexp[23'(a - 24'h020000)]))
-                    begin $display("ERROR: expansion memory gave %02h for %06h, the mirror has %02h", xm_rdata[8*k +: 8], a, a[23] ? lslow[a[16:0]] : lexp[23'(a - 24'h020000)]); $finish; end
-            end
+        // every byte the broker takes from it is the byte the mirror holds (at the address the
+        // queue took the read at; the memory answers in order)
+        always @(posedge clk) if (rst_n && xm_rvalid) begin
+            logic [23:0] ra;
+            if (xa_q.size() == 0) begin $display("ERROR: the expansion memory answered a read nobody launched"); $finish; end
+            ra = xa_q.pop_front();
+            if (u_xq.skip == 4'd0 && u_xq.pend)
+                for (int k = 0; k < (NEAR_LINE ? 16 : 1); k++) begin
+                    logic [23:0] a;
+                    a = NEAR_LINE ? {ra[23:4], 4'(k)} : ra;
+                    if (xm_rdata[8*k +: 8] !== xmem_ref(a))
+                        begin $display("ERROR: expansion memory gave %02h for %06h, the mirror has %02h", xm_rdata[8*k +: 8], a, xmem_ref(a)); $finish; end
+                end
         end
         // at the end of the run: the memory holds what was written to it
         always @(posedge x_check) begin
             int k; k = 0;
-            for (int a = 0; a < cfg_exp * 65536; a++) if (u_xmem.mem[24'h020000 + a] !== lexp[a]) k++;
+            for (int a = 0; a < cfg_exp * 65536; a++) if (u_xmem.mem[24'h020000 + a] !== lexp[a]) begin
+                if (k < 2) $display("   expansion %06h: memory %02h, written %02h", 24'h020000 + a, u_xmem.mem[24'h020000 + a], lexp[a]);
+                k++;
+            end
             if (k != 0) err($sformatf("the expansion memory differs from what was written to it in %0d bytes", k));
             k = 0;
-            if (SLOW_COPY) for (int a = 0; a < (1<<17); a++) if (u_xmem.mem[a] !== lslow[a]) k++;
+            if (SLOW_COPY) for (int a = 0; a < (1<<17); a++) if (u_xmem.mem[(FAR_DDR ? 24'hE00000 : 24'h0) + a] !== lslow[a]) begin
+                if (k < 2) $display("   copy %05h: memory %02h, written %02h (queue busy %b, %0d reads pending)", a, u_xmem.mem[(FAR_DDR ? 24'hE00000 : 24'h0) + a], lslow[a], xq_req, xa_q.size());
+                k++;
+            end
             if (k != 0) err($sformatf("the expansion memory's copy of Mega II RAM differs from what was written to it in %0d bytes", k));
+            if (FAR_DDR) begin
+                k = 0;
+                for (int a = 0; a < (1<<17); a++) if (u_xmem.mem[a] !== lram[a]) k++;
+                if (k != 0) err($sformatf("the expansion memory's banks 00/01 differ from what was written to them in %0d bytes", k));
+                k = 0;
+                if (ROM_DDR) for (int a = 0; a < (1<<18); a++) if (u_xmem.mem[24'hFC0000 + a] !== lrom[a]) k++;
+                if (k != 0) err($sformatf("the expansion memory's ROM image differs from the design's in %0d bytes", k));
+            end
         end
     end else begin : g_x
         assign {xq_rwait, xq_rsel, xq_wbusy, xq_ovf, xq_req, xq_skip_w, xq_mir} = '0;
@@ -441,6 +490,12 @@ module tb_gs_broker #(
         assign xm_addr = '0; assign xm_wdata = '0; assign xm_rdata = '0;
     end
     longint n_xrd = 0, n_xwait = 0, n_xrep = 0, n_xrd_nat = 0, n_xbusy = 0, n_resetx = 0, n_xskip = 0;
+    // clks in a row with nothing in either design's expansion queue and no write on its
+    // way in (the queue's busy is a register a clk behind a write; the end-of-run checks
+    // compare the memories' contents and want every write applied)
+    logic am_busy_w;
+    int   xq_idle_n = 0;
+    always @(posedge clk) xq_idle_n <= (!xq_req && !lm_wen && !xq_mir && !am_busy_w) ? xq_idle_n + 1 : 0;
     logic [23:0] last_real_a = '0;
     bit          last_real_r = 0;
     always @(posedge clk) begin
@@ -1202,12 +1257,14 @@ module tb_gs_broker #(
                     seen_real = 1;
                     last_real_a = a24; last_real_r = rw_l;
                 end else if (EXP_DDR && rw_l && last_real_r && a24 == last_real_a && u_brk.mode_native &&
-                             ((a24[23:16] >= 8'h02 && a24[23:16] < 8'h02 + 8'(cfg_exp)) ||
+                             (FAR_DDR ||
+                              (a24[23:16] >= 8'h02 && a24[23:16] < 8'h02 + 8'(cfg_exp)) ||
                               (brk_slow && a24[23:17] == 7'h70 && a24[15:14] != 2'b11))) begin
                     // a native step waiting for its byte from the expansion memory: its
                     // socket cycle, a read of that RAM, issued again
                     // (... or of Mega II RAM below $C000, where the card's copy of it is
-                    // in that memory and its reads are the card's: a read of RAM there too)
+                    // in that memory and its reads are the card's: a read of RAM there too;
+                    // FAR_DDR: every far read is of that memory - the ROM's and banks 00/01's too)
                     n_xrep++;
                 end else if (rw_l && a24 == PARK) begin
                     n_idle++;
@@ -1328,7 +1385,8 @@ module tb_gs_broker #(
             end
             if (n_sl != 0) err($sformatf("the card's copy of Mega II RAM differs from the ideal machine in %0d bytes", n_sl));
         end
-        x_check = 1'b1;
+        // (the expansion memories are compared from the stimulus, once every queued
+        // write has been applied: x_check)
         if (cfg_native && !cfg_toggle) begin
             // every write went out: the motherboard's fast RAM is complete too
             n_mb = mach_diff(0, 0, (2 + cfg_mbexp) * 65536);
@@ -1359,7 +1417,7 @@ module tb_gs_broker #(
         // (the final moment also wants no write of the card's memory in flight: with the
         // near memory the write of the step that just completed is made in this clk)
         // (... nor a forwarded write on its way into the copy of Mega II RAM, a clk behind it)
-        if (expq.size() == 0 && (steps[7:0] == 8'd0 || (final_req && !final_done && !lm_wen && !xq_req && !xq_mir))) begin
+        if (expq.size() == 0 && (steps[7:0] == 8'd0 || (final_req && !final_done && !lm_wen && !xq_req && !xq_mir && xq_idle_n >= 4))) begin
             check_state_equal("no socket cycle outstanding");
             if (final_req) begin final_checks(); final_done = 1; end
         end
@@ -1512,15 +1570,17 @@ module tb_gs_broker #(
     logic [15:0] acc_verify;
     longint      n_acc_cmp = 0;
     logic        am_req, am_ready, am_we, am_rvalid;
-    logic [22:0] am_addr;
+    logic [23:0] am_addr;
     logic [7:0]  am_wdata;
     logic [(NEAR_LINE ? 128 : 8)-1:0] am_rdata;
     if (EXP_DDR) begin : g_am
-        gs_exp_mem_sim #(.AW(23), .LINE(NEAR_LINE)) u_amem (
+        gs_exp_mem_sim #(.AW(24), .LINE(NEAR_LINE)) u_amem (
             .clk(clk), .rst_n(rst_n), .m_req_i(am_req), .m_ready_o(am_ready), .m_we_i(am_we), .m_addr_i(am_addr),
             .m_wdata_i(am_wdata), .m_rvalid_o(am_rvalid), .m_rdata_o(am_rdata)
         );
-        initial begin #100; if (cfg_exp >= 126) u_amem.mem[TOP_A[22:0]] = TOP_D; end
+        initial begin #100; if (cfg_exp >= 126) u_amem.mem[TOP_A] = TOP_D; end
+        initial begin wait (rom_loaded); #1; if (ROM_DDR && ROM_PRESET) for (int i = 0; i < (1<<17); i++) u_amem.mem[24'hFE0000 + i] = rom_ref[i]; end
+        assign am_busy_w = u_acc.g_exp.u_exp.busy_o;
         // at the end of the run: gs_accel's expansion memory holds what the design's does -
         // the expansion banks, and (SLOW_COPY) the copy of Mega II RAM in its first 128K
         always @(posedge x_check) begin
@@ -1528,24 +1588,30 @@ module tb_gs_broker #(
             k = 0; k2 = 0;
             if (cfg_exp == ACC_EXP && !wb_en) begin
                 for (int a = 0; a < cfg_exp * 65536; a++) if (u_amem.mem[24'h020000 + a] !== lexp[a]) k++;
-                if (SLOW_COPY) for (int a = 0; a < (1<<17); a++) if (u_amem.mem[a] !== lslow[a]) k2++;
+                if (SLOW_COPY) for (int a = 0; a < (1<<17); a++) if (u_amem.mem[(FAR_DDR ? 24'hE00000 : 24'h0) + a] !== lslow[a]) k2++;
+                if (FAR_DDR) begin
+                    for (int a = 0; a < (1<<17); a++) if (u_amem.mem[a] !== lram[a]) k++;
+                    if (ROM_DDR) for (int a = 0; a < (1<<18); a++) if (u_amem.mem[24'hFC0000 + a] !== lrom[a]) k++;
+                end
             end
             if (k != 0) err($sformatf("gs_accel's expansion memory differs from the design's in %0d bytes", k));
             if (k2 != 0) err($sformatf("gs_accel's copy of Mega II RAM differs from the design's in %0d bytes", k2));
         end
     end else begin : g_noam
         assign {am_ready, am_rvalid} = '0; assign am_rdata = '0;
+        assign am_busy_w = 1'b0;
     end
-    gs_accel #(.NEAR_KW(NEAR_KW), .EXP_BANKS(ACC_EXP), .EXP_DDR(EXP_DDR), .NEAR_SPLIT(NEAR_SPLIT), .NEAR_LINE(NEAR_LINE), .SLOW_COPY(SLOW_COPY), .TRACE(ACC_TRACE), .SIM_ROM_VALID(ROM_PRESET)) u_acc (
+    gs_accel #(.NEAR_KW(NEAR_KW), .EXP_BANKS(ACC_EXP), .EXP_DDR(EXP_DDR), .NEAR_SPLIT(NEAR_SPLIT), .NEAR_LINE(NEAR_LINE), .SLOW_COPY(SLOW_COPY), .FAR_DDR(FAR_DDR), .ROM_BRAM(ROM_BRAM), .TRACE(ACC_TRACE), .SIM_ROM_VALID(ROM_PRESET)) u_acc (
         .exp_ready_i(1'b1), .m_req_o(am_req), .m_ready_i(am_ready), .m_we_o(am_we), .m_addr_o(am_addr),
         .m_wdata_o(am_wdata), .m_rvalid_i(am_rvalid), .m_rdata_i(am_rdata),
         .clk(clk), .rst_n(rst_n),
-        .arm_i(armed), .listen_i(1'b0), .out_extra_i(4'd0),
+        .arm_i(armed), .listen_i(1'b0), .out_extra_i(4'd1),   // (= the issue point of OUT_DELAY 2, every build before 2026-12-04)
         .cfg_fast_i(cfg_copy | ~native_i), .cfg_cardmem_i(cfg_copy | ~mem_bypass_i),
         .cfg_cxrom_i(cfg_cxrom[0]), .cfg_copy_i(copy_req), .cfg_slow_i(slow_req), .cfg_rules_i(cfg_rules), .clear_i(1'b0),
         .trace_freeze_i(1'b0), .trace_rq_i(24'h0), .sweep_tap_i(tb_tap),
         .gs_ph2_i(gs_ph2_f), .gs_rdy_i(gs_rdy_f), .gs_irq_n_i(gs_irq_n_f), .gs_nmi_n_i(gs_nmi_n_f),
         .gs_res_n_i(gs_res_n_f), .gs_abort_n_i(gs_abort_n_f), .gs_be_i(gs_be_f), .gs_d_i(gs_d_i_f),
+        .kbd_v_i(1'b0), .kbd_d_i(8'h00), .kbd_ack_o(),
         .gs_d_o(acc_d_o), .gs_d_oe_o(acc_d_oe), .gs_a_o(acc_a), .gs_rw_o(acc_rw), .gs_vp_o(acc_vp),
         .gs_rdy_out_o(acc_rdy_out), .gs_d_dir_o(acc_d_dir), .gs_data_oe_n_o(acc_data_oe_n),
         .gs_addr_oe_n_o(acc_addr_oe_n), .gs_ctl_oe_n_o(acc_ctl_oe_n),
@@ -1595,7 +1661,7 @@ module tb_gs_broker #(
         end
     end
     // (NEAR_LINE: sixteen bytes wide - word w of a line in block [w][k])
-    for (genvar w = 0; w < (NEAR_LINE ? 8 : 0); w++) begin : g_accw
+    for (genvar w = 0; w < ((NEAR_LINE && !ROM_DDR) ? 8 : 0); w++) begin : g_accw
         for (genvar k = 0; k < 8; k++) begin : g_acck
             initial begin
                 wait (rom_loaded);
@@ -1617,6 +1683,8 @@ module tb_gs_broker #(
                           gs_a_f, acc_a, gs_rw_f, acc_rw, gs_vp_f, acc_vp, gs_d_o_f, acc_d_o, gs_d_oe_f, acc_d_oe,
                           gs_d_dir_f, acc_d_dir, gs_data_oe_n_f, acc_data_oe_n, gs_addr_oe_n_f, acc_addr_oe_n));
     end
+`else
+    assign am_busy_w = 1'b0;
 `endif
 
     //---------------------------------------------------------------- stimulus
@@ -1630,7 +1698,7 @@ module tb_gs_broker #(
     endtask
 
     // expected test-program results ($0300...): -1 = depends on the configuration
-    int expect_tab [0:108] = '{
+    int expect_tab [0:123] = '{
         'hFF, 'h00, 'h5C, 'h3F, 'h11, 'hC3, 'h3C, 'hA5, 'hA6, 'hA7,
         'h77, 'h5A, 'h5A, 'h00, 'h30, 'hEE, 'h00, 'h11, 'h00, 'hB1,
         'hB1, 'hB1, 'h00, 'hB2, 'h00, 'hB3, 'hC8, 'h00, 'hC9, 'hD1,
@@ -1641,11 +1709,13 @@ module tb_gs_broker #(
         'h00, 'h22, 'h11, 'hE1, -1,   'hE1, 'hE2, 'h01, 'h36, 'h13, -1, 'h00, -1, -1, -1, -1,
         'h71, 'h72, 'h12, 'h33, 'h66, 'h55, 'h66, 'h44, 'h88, 'hA4,
         'h00, 'h16, 'h00, 'h00, 'h1C, 'h00, 'h1A, 'h00, 'hD1, 'hD4, 'hD1, 'h1E,
-        'h00 };
+        'h00,
+        'hC7, 'hC7, 'hC7,
+        'hAA, 'h55, 'h5A, 'hA5, 'h3C, 'hC3, 'h34, 'h12, 'h78, 'h56, 'hBC, 'h9A };
 
     initial begin
         string  rom_path, wpath;
-        int     kind, i;
+        int     kind, i, j;
         longint next_stall, next_toggle, irq_at, next_slow;
         int     lfsr_s;
         bit     be_done, reset_done;
@@ -1854,9 +1924,26 @@ module tb_gs_broker #(
         i = 0;
         while (!final_done && i < 2000) begin @(posedge clk); i++; end
         if (!final_done) err("no quiet moment at the end of the run (socket cycles still outstanding)");
+        // the expansion memories' contents: compared once every write queued in either
+        // design has been applied (a queue's busy is a register a clk behind the write
+        // that enters it; the gate above samples the broker's write enable in the clk it
+        // changes)
+        // The core keeps stepping its loop meanwhile, so the compare has to land in a
+        // moment with nothing in flight: eight clks in a row without a write issued or
+        // queued (the memories apply a write within four of its queue going idle), and the
+        // check in that same clk - a check four clks after the drain could see a loop write
+        // issued in between (T30, 2026-11-29: 04/6201 one write behind at step 60007).
+        i = 0; j = 0;
+        while (j < 8 && i < 4000) begin
+            @(posedge clk); i++;
+            if (xq_req || xq_mir || lm_wen || am_busy_w) j = 0; else j++;
+        end
+        if (j < 8) err("the expansion memory's queue never drained at the end of the run");
+        x_check = 1'b1;
+        repeat (2) @(posedge clk);
 
         if (do_expect) begin
-            for (i = 0; i <= 108; i++) begin
+            for (i = 0; i <= 123; i++) begin
                 int want, got;
                 want = expect_tab[i];
                 if (i == 44) want = (cfg_mbexp >= 1) ? 'h21 : 'hFF;

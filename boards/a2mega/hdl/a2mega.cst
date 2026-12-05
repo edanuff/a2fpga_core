@@ -78,6 +78,12 @@ IO_PORT "led[3]" IO_TYPE=LVCMOS33 PULL_MODE=NONE;
 
 // Bus Transceiver Control Lines
 
+// 1.0a3: ball V19 has no net. The shared top.sv reads BUS_PWR_ACTIVE there
+// on 1.0a5; here the pull-up makes it read 1 (= "machine powered"), so the
+// core keeps its pre-1.0a5 behaviour (PHI1 activity alone decides alive).
+IO_LOC  "bus_pwr_active" V19;
+IO_PORT "bus_pwr_active" IO_TYPE=LVCMOS33 PULL_MODE=UP;
+
 IO_LOC  "a2_bus_oe" U21;
 IO_PORT "a2_bus_oe" IO_TYPE=LVCMOS33 PULL_MODE=UP;
 

@@ -46,7 +46,7 @@ keys: c=console m=menu p=pd d=census x=regs z=viddbg e=eq +/-=eqstep l=lanes
 | `p` | USB-C PD / DP Alt Mode status (CC orientation, HPD, SRC/DFP, mux enable) |
 | `d` | Adapter lane census: pin-assignment decode of the last Discover Modes ACK |
 | `x` | TUSB1046 mux register dump (the AUX snooper view) |
-| `z` | **Video/DOC debug block**: FPGA regs 0x70–0x78 plus the indexed DOC window. Serviced by the main loop, so the printout follows a moment later. Output: `VIDDBG MODE/FB/OVFL/RD`, on the a2p25 `DOC TIMEOUTS … LATMAX …` and `DOC/FRAME REQ … MEMRD … LATE …`, then `VGC HSYNC … STALE …  SHADOW DROPS …` |
+| `z` | **Video/DOC debug block**: FPGA regs 0x70–0x78 plus the indexed DOC window. Serviced by the main loop, so the printout follows a moment later. Output: `VIDDBG MODE/FB/OVFL/RD`, on the a2p25 `DOC TIMEOUTS … LATMAX …` and `DOC/FRAME REQ … MEMRD … LATE …`, then `VGC HSYNC … STALE …  SHADOW DROPS …`, then (a2mega, 2026-11-29) the two `SLOTCAP` lines of window 58 (line-mode `slotcap`) |
 | `u` | Raw FUSB302B status snapshot |
 | `t` | PD event trace |
 | `i` | Responders on the DP I2C bus (mux, PD PHY, DP130) |
@@ -79,9 +79,53 @@ step, **FPGA reload**, repeated). Commands:
 
 ```
 spireg <reg 0..126> [val]    read or write an FPGA OSPI register (hex ok: 0x75)
+screen                       the IIgs text page as the card holds it, 24 lines
+                             of ASCII between `|` bars, read out of the video
+                             shadow (HyperRAM on the 1.0a5 spine cores, DDR3 on
+                             the others) through the debug reader regs
+                             0x34-0x3B: flat region, word = address >> 1, lanes
+                             {even main, even aux, odd main, odd aux}. 40 columns
+                             from the main lane; 80 columns (COL80, window 58
+                             byte 23 bit 4) with the aux lane at the even screen
+                             columns. Page 2 ($0800) when PAGE2 is on without
+                             80STORE. Screen codes come out plain: inverse
+                             ($00-$3F) and flashing ($40-$7F) as their uppercase
+                             / symbol character, normal ($80-$FF) as ASCII,
+                             control codes as @A-Z[\]^_, mousetext as letters.
+                             The header gives reg 0x70 decoded, so a SHR or
+                             hires screen is named as such (the text page is
+                             dumped all the same). An agent reads what the IIgs
+                             shows (Monitor output, a BASIC prompt, the launcher)
+                             instead of decoding bytes; with `gs type` the bench
+                             runs from the console alone (2026-11-29).
+slotcap [clear|m2b0 q3|<n>]  the slot-capture instrumentation (windows 58-60,
+                             cores from 2026-11-29): counters of the slot write
+                             cycles in $2000-$9FFF as apple_bus / apple_memory
+                             sample them, beside the accelerator's posted-write
+                             count (telemetry word 2); `clear` zeroes the
+                             counters first. Two lines, see the window table
+                             below. Also printed by `z`.
 gs | gs set <idx> <val> | gs arm|listen|off|auto|mode <0-3>|hold <ms>
    |autotrig on|off|clear|freeze|run|trig|untrig | gs trace | gs events|evclear
                              IIgs CPU-socket module (a2mega 138B only)
+gs type [-p <ms>] <text>     type <text> on the IIgs as keypresses while the
+                             accelerator runs the CPU (accelerator cores since
+                             2026-11-29: hdl/twgs/gs_kbd_inject.sv). The text is
+                             the rest of the line, spaces included. Escapes:
+                             \r or \n Return, \e Esc, \t Tab, \b left arrow,
+                             \f right arrow, \cX Ctrl-X, \xHH the byte HH, \\ a
+                             backslash. Keys go into a 16-deep queue the core
+                             takes from as the program clears the keyboard
+                             strobe ($C010), so the pace is the program's own;
+                             after a Return the command waits for the queue to
+                             drain (the line was taken) and then -p ms (default
+                             0) before the next line. Times out with the count
+                             still queued when nothing reads the keyboard
+                             (socket not armed, program not polling $C000).
+                             The real keyboard keeps working: a read of $C000
+                             with nothing queued is the socket's byte.
+gs kbd [flush]               the queue's status (count, one offered to the
+                             core, full); `flush` empties it first.
 ble [pair|cancel|list|connect <n>|forget|radio on|off|map|raw on|off]
                              Bluetooth HID device (ble_hid.c): status, start
                              the 60 s pairing scan, list what it found, connect
@@ -199,6 +243,8 @@ the DOC telemetry; `z` reads it for you, or by hand in `:` mode:
 | 52, 53 | Audio CDC: consumed samples whose step vs the previous sample exceeded 2048 on L or R, on the path actually feeding the DP (symptom counter), lo/hi |
 | 54 | Audio CDC: largest consumed step, high byte |
 | 55 | Audio control read-back: bit 0 = mailbox path selected (a2p25 from the 2026-11-18 filter build: mailbox always, bit 0 read back but ignored, 48-51 read 0), bit 1 = counters held clear, bits 3:2 = Mockingboard gain select (shift 3 + value; power-up 2 = << 5). **Writing** this index sets the control byte (see below) |
+| 56, 57 | **Keyboard injection** (a2mega accelerator cores from 2026-11-29): both read `{full, offered, 0, count[4:0]}` of the 16-deep key queue; **writing 56 pushes a key** (7-bit code, bit 7 is set on the way to the core), **writing 0x80 to 57 flushes** the queue. `gs type` / `gs kbd` drive these |
+| 58, 59, 60 | **Slot-capture instrumentation** (a2mega cores from 2026-11-29 night, `apple_bus.sv` / `apple_memory.sv` / `bus/slot_capture_check.sv`; **built only with `A2MEGA_SLOTCAP`** (from 2026-12-05: the `_rb` instrument core's defines file) — in every other core bytes 21-27 (text switches, read eye) are live and the rest read zero, the instrument's ~2,600 LUT / 1,600 REG having cost the benchmax FAR_BRAM core its timing): an 83-byte sub-window (139 before the 2026-12-03 cut). **Write 58 = byte index 0-127 (bit 7 = clear the counters and captures) or 59 = any index; read 58 = the byte, read 59 = the index.** 24-bit counters, little-endian, read byte by byte (a counting one tears: read on a quiet machine). 0-2 `SEL` writes $2000-$9FFF with M2SEL at the address sample; 3-5 `E1` of those, M2B0 or aux; 6-8 `PUSH` of those, into the shadow FIFO (E1 − PUSH = FIFO-full drops, reg 0x74); 9-11 `NOSEL` /M2SEL high at the address sample; 12-14 `LATE` of NOSEL, /M2SEL low at the data sample; 15-17 `NOSEL_B1` of NOSEL, M2B0 = 1 (a count only: M2B0 is a Mega-II-cycle pulse, not selective); 18-20 `NOE1_HI` M2SEL writes in $6000-$9FFF not E1 — apple_memory drops them, so a bank-01 write whose M2B0 read 0 lands here and leaves E1 untouched (the dashes' shape); 21 text switches `{0, 0, ALTCHAR, COL80, STORE80, PAGE2, MIXED, TEXT}` (for `screen`); 22-27 the HyperRAM read eye (`{init_done, cal_ok, 0, rd_arrival[4:0]}`, `cal_tap`, `cal_map[31:0]`; a narrow map or a tap at its edge rejects a build before any screen is looked at); 28-30 `RW_LATE` (a write latched as a read: R/W high at the address sample, low at the data sample — in no other counter); 31-33 `ADDR_MOVED` (address pins at the data sample ≠ the latched address); **34-54 the scoreboard** (`slot_capture_check.sv`, 2026-12-03, Ed's idea: both ends are in the FPGA, so for every socket write the card knows what the slot must show): every posted bank-00/01 write and every direct E0/E1 write (text page or $2000-$9FFF) is queued at its PHI2 fall, and the first slot WRITE cycle carrying its address — as apple_bus sampled it — is classified from the samples alone: `SEEN_OK` 34-36; `M2SEL_EARLY` 40-42 (cores from 2026-12-05 12:00; `M2SEL_LATE` before): a write cycle with the address but /M2SEL high at the address sample - the socket's address through the FPI's always-on slow-bus buffers ahead of the Mega II cycle, not the write's cycle; counted and the entry KEPT for its selected cycle (before 12-05 such a sighting was scored M2SEL_MISSED and dropped the entry: the ~8 % 'missed' of 12-04/05 that the clean desktop contradicted); `M2SEL_MISSED` 37-39: sighted unselected and then never with /M2SEL low - a true miss, popped by the next write's cycle or the 8 µs timeout, its record carrying the bus cycle like NOT_SEEN's; `M2B0_WRONG` 43-45 (the latched M2B0 is not the bank bit: a bank-01 write read as E0 is dropped — the dashes' shape); `DATA_WRONG` 46-48 (the data pins at the data sample are not the posted byte); `NOT_SEEN` 49-51 (no write cycle with the address: the next write's cycle or 8 µs pops it); `ECHO` 52-54 (idle slow cycles repeating the last scored address with /M2SEL high — the Mega II bus idling, not a fault); 55 the queue level; 56-57 the stamp (PH1 rises, 16-bit) of the first SEEN_OK after a clear; 58 fault records held; 59-66 SEEN_OK by the predecessor socket cycle's class (park read, sync read, sync write, posted write; 16 bits each); **67-82 the first 2 faults** after a clear, 8 bytes each: addr lo, hi, posted data, flags `{valid, class[2:0] (1 M2SEL_MISSED, 2 M2B0_WRONG, 3 DATA_WRONG, 4 NOT_SEEN), e1, prev class[1:0], prev bank0}`, stamp lo, hi, the sampled data, the samples `{/M2SEL@addr, /M2SEL@data, M2B0@latch, M2B0@data, 0000}` (the raw-pin timeline rows and records 3-4 were cut on 2026-12-03 for placement room). Cores from 2026-12-04 22:00: a `NOT_SEEN` record has no cycle of its own, so it carries instead the FIRST slot cycle (read or write) the bus reported after the write was queued - its address in the stamp bytes, its data, its samples, byte 7 bit 1 = it was a write, bit 0 = such a cycle was seen (Ed's question: was the socket driving the address/R/W too late for the FPI's latch? then the bus shows a READ at our address, or a read at the previous cycle's address). **Window 60 (RW) = the M2B0 sample point** (bit 7 mode, bits 5:0 count; bit 6 = 1 lets the fault records take any write, default 0 = posted writes only, cores from 2026-12-04 21:30; bit 5 = 1 = records take NOT_SEEN / M2SEL_MISSED faults only, `slotcap rec posted|any|notseen|anyns`): 0 (power-up) = the raw pin at the Q3 fall in PH1 as always; `0x80 | n` = the 2FF-synchronised pin latched n clk_logic into PH1 (~n × 18.5 ns of raw time). `slotcap [clear]` prints the block (`z` too), `slotcap m2b0 q3|<n>` sets the sample point live — with `gs set 2 <n>` (the socket issue delay: 1 + n sequencer clocks after the fall; powers up at 0 since 2026-12-05 = one clock earlier than every build before 2026-12-04, the dashes' fix; 1 = the old issue point) that is the two-axis sweep whose score is the two BANK_MISMATCH counts. Bench: `boards/a2mega/hdl/bus/sim/run_slotcap_sim.sh` (synthetic slot cycles with /M2SEL, M2B0, R/W, data and address placed anywhere, the check's socket side driven by the bench: 21 cases, incl. the sample before / centre / on a ridge / after the pulse in count mode). |
 
 ```
 : spireg 0x5F 46

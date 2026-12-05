@@ -232,6 +232,7 @@ static void cmd_process(String cmd) {
                       fpga_link_ok() ? "UP (A2FP)" : "DOWN (no OSPI device)");
         if (fpga_link_ok()) {
             uint8_t fs = 0, retries = 0, seq = 0, st = 0;
+            fpga_link_lock();   // the disk/socket/telnet tasks share the OSPI device
             if (a2spi_reg_read_status(0x07, &fs, &st) == ESP_OK) {
                 a2spi_reg_read_status(0x23, &retries, &st);
                 a2spi_reg_read_status(0x24, &seq, &st);
@@ -239,6 +240,18 @@ static void cmd_process(String cmd) {
                               (fs & 0x02) ? "CALIBRATED" : "NOT CALIBRATED",
                               retries, seq);
             }
+            // Slot power / machine state (window reg 0x2F; a2mega 1.0a5
+            // BUS_PWR_ACTIVE — on 1.0a3 the power bits read 1 by pull-up)
+            uint8_t pw = 0;
+            if (a2spi_reg_read_status(A2REG_DBG_POWER, &pw, &st) == ESP_OK && A2PWR_VALID(pw)) {
+                Serial.printf("SLOT POWER: %s (raw %d)  A2 CLOCK: %s  A2 /RESET: %s\n",
+                              (pw & A2PWR_BUS_PWR) ? "ON" : "OFF", !!(pw & A2PWR_BUS_PWR_RAW),
+                              (pw & A2PWR_A2_ALIVE) ? "RUNNING" : "STOPPED",
+                              (pw & A2PWR_A2_RESET_N) ? "RELEASED" : "ASSERTED");
+            } else {
+                Serial.println("SLOT POWER: (no 0x2F register in this gateware)");
+            }
+            fpga_link_unlock();
         }
 
     } else if (cmd == "spiinit") {
@@ -722,6 +735,10 @@ static void cmd_process(String cmd) {
         Serial.println("Other:");
         Serial.printf("  FPGA_DONE: %d\n", PIN_FPGA_DONE);
         Serial.printf("  Board: %s rev %d\n", A2_BOARD_NAME, A2MEGA_BOARD_REV);
+#if A2MEGA_BOARD_REV == 105
+        Serial.printf("  RECONFIG_N=%d (input; `reconfig` pulses it) SRST dummy=%d BOOT=%d\n",
+                      PIN_FPGA_RECONFIG_N, PIN_SRST, PIN_BOOT_BTN);
+#endif
 #if A2MEGA_BOARD_REV == 225
         Serial.printf("  dp_test mode: %s\n", A2P25_DP_TEST ? "ON (IO10=HPD out, IO11=UART RX, no OSPI)" : "off");
         Serial.printf("  RECONFIG_N=%d A2_RESET_OUT=%d (high=assert) LED0=%d LED1=%d BOOT=%d\n",
@@ -817,20 +834,10 @@ static void cmd_process(String cmd) {
         osd_log("APPLE II RESET PULSED");
 #endif
 
-#if A2MEGA_BOARD_REV == 225
-    } else if (cmd.startsWith("fwupdate")) {
-        // fwupdate <file>   check a .bin on the volume (relative to /sdcard)
-        // fwupdate go       install the checked file and restart
-        // fwupdate cancel
-        String arg = cmd.length() > 9 ? cmd.substring(9) : String("");
-        arg.trim();
-        if (arg == "go") { fwupdate_commit(); Serial.println("fwupdate: installing"); }
-        else if (arg == "cancel") { fwupdate_cancel(); Serial.println("fwupdate: cancelled"); }
-        else if (arg.length()) { Serial.printf("fwupdate: %s\n", fwupdate_request(arg.c_str()) ? "checking" : "busy"); }
-        else Serial.printf("fwupdate: state %d: %s (slot %s)\n", (int)fwupdate_state(), fwupdate_message(), fwupdate_running_slot());
+#ifdef PIN_FPGA_RECONFIG_N
     } else if (cmd == "reconfig") {
         // Pulse the FPGA's RECONFIG_N (open-drain style: drive low, then
-        // release to the R32 pull-up) — reload the bitstream from flash.
+        // release to the board pull-up) — reload the bitstream from flash.
         Serial.println("reconfig: pulsing RECONFIG_N low 1 ms");
         disk_quiesce();                   // no serving off a dead fabric
         pinMode(PIN_FPGA_RECONFIG_N, OUTPUT);
@@ -842,6 +849,18 @@ static void cmd_process(String cmd) {
         Serial.printf("reconfig: DONE=%d after %lu ms\n", digitalRead(PIN_FPGA_DONE),
                       (unsigned long)(millis() - t0));
         disk_request_remount();           // re-register the disks in the new fabric
+#endif
+#if A2MEGA_BOARD_REV == 225
+    } else if (cmd.startsWith("fwupdate")) {
+        // fwupdate <file>   check a .bin on the volume (relative to /sdcard)
+        // fwupdate go       install the checked file and restart
+        // fwupdate cancel
+        String arg = cmd.length() > 9 ? cmd.substring(9) : String("");
+        arg.trim();
+        if (arg == "go") { fwupdate_commit(); Serial.println("fwupdate: installing"); }
+        else if (arg == "cancel") { fwupdate_cancel(); Serial.println("fwupdate: cancelled"); }
+        else if (arg.length()) { Serial.printf("fwupdate: %s\n", fwupdate_request(arg.c_str()) ? "checking" : "busy"); }
+        else Serial.printf("fwupdate: state %d: %s (slot %s)\n", (int)fwupdate_state(), fwupdate_message(), fwupdate_running_slot());
 #endif
 
     } else if (cmd == "restart") {
@@ -881,8 +900,10 @@ static void cmd_process(String cmd) {
 #if PIN_A2_RESET_OUT >= 0
         Serial.println("  a2reset   - Pulse the Apple II /RES line (200 ms)");
 #endif
-#if A2MEGA_BOARD_REV == 225
+#ifdef PIN_FPGA_RECONFIG_N
         Serial.println("  reconfig  - Pulse FPGA RECONFIG_N (reload from flash)");
+#endif
+#if A2MEGA_BOARD_REV == 225
         Serial.println("  fwupdate [<file>|go|cancel] - MCU self-update from a .bin on the volume");
 #endif
         Serial.println("  restart   - Reboot the ESP32");
@@ -1279,6 +1300,7 @@ extern "C" void viddbg_log(void)
     osd_log("C029 WRITES %u LAST %02X", v[1], v[2]);
 #endif
     osd_log("VGC HSYNC %u STALE %u  SHADOW DROPS %u", v[3], v[8], v[4]);
+    slotcap_log();   // slot-capture counters vs the accelerator's posted writes (window 58, 2026-11-29)
 }
 
 void setup() {
@@ -1318,9 +1340,9 @@ void setup() {
     pinMode(PIN_LED1, OUTPUT);
     digitalWrite(PIN_LED1, LOW);
 #endif
-#if A2MEGA_BOARD_REV == 225
-    pinMode(PIN_FPGA_RECONFIG_N, INPUT);   // R32 pull-up; never driven here
-    // (IO10 is PIN_DP_HPD_OUT in both variants — set up as an output below)
+#ifdef PIN_FPGA_RECONFIG_N
+    pinMode(PIN_FPGA_RECONFIG_N, INPUT);   // board pull-up; never driven here
+    // (a2p25: IO10 is PIN_DP_HPD_OUT in both variants — set up as an output below)
 #endif
     Serial.begin(115200);
 #if A2MEGA_HAS_FPGA_UART
@@ -1441,6 +1463,38 @@ void loop() {
         }
     }
 #endif
+
+    // Slot power watch (a2mega 1.0a5 BUS_PWR_ACTIVE via window reg 0x2F):
+    // log every change of the machine-powered / clock-running view, so the
+    // telnet tee shows "A2: SLOT POWER ON/OFF" as the machine is switched.
+    if (subsystems_up) {
+        static uint32_t last_pw = 0;
+        static uint8_t  pw_prev = 0xFF;
+        if (millis() - last_pw >= 250) {
+            last_pw = millis();
+            uint8_t pw = 0, st = 0;
+            esp_err_t rr = ESP_FAIL;
+            if (fpga_link_ok()) {
+                // Hold the link mutex: a bare a2spi_* call from loop() races the
+                // disk/socket tasks on the same SPI device (spi_master assert,
+                // ESP32 boot loop — seen 2026-11-27 on the first upload).
+                fpga_link_lock();
+                rr = a2spi_reg_read_status(A2REG_DBG_POWER, &pw, &st);
+                fpga_link_unlock();
+            }
+            // A2PWR_VALID: during a flash/stream the link reads junk (0xFF or
+            // reserved bits set) — the tee once logged a spurious CLOCK RUNNING.
+            if (rr == ESP_OK && A2PWR_VALID(pw)) {
+                uint8_t cur = pw & (A2PWR_BUS_PWR | A2PWR_A2_ALIVE);
+                if (cur != pw_prev) {
+                    osd_log("A2: SLOT POWER %s, CLOCK %s",
+                            (pw & A2PWR_BUS_PWR) ? "ON" : "OFF",
+                            (pw & A2PWR_A2_ALIVE) ? "RUNNING" : "STOPPED");
+                    pw_prev = cur;
+                }
+            }
+        }
+    }
 
     // Late bring-up: keep probing until the FPGA answers on the OSPI link
     // (it may still be configuring at ESP32 boot).

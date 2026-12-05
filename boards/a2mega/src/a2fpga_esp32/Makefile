@@ -15,8 +15,10 @@ PROJECT_NAME = a2fpga_esp32
 ARDUINO_CLI = arduino-cli
 
 # Board revision (see board_pins.h): 103 = 1.0a3 (USB-C DP, N4R2 module),
+# 105 = 1.0a5 (same module and flash settings; IO38 = FPGA RECONFIG_N, so a
+# rev-103 image must NEVER run on a 1.0a5 — the JTAG bridge would drive it),
 # 102 = 1.0a2/1.0a2a (N8 module), 225 = a2p25 displayport1 (N4R2).
-# Set BOARD_REV=102 to build for old boards.
+# Set BOARD_REV=102 to build for old boards, BOARD_REV=105 for 1.0a5.
 # a2p25 only: DP_TEST=1 (default) builds the dp_test-bitstream variant
 # (IO10 = HPD to FPGA ball B2, UART1 RX on IO11 = FPGA telemetry, no OSPI);
 # DP_TEST=0 builds for an OSPI-speaking core.
@@ -28,6 +30,12 @@ ifeq ($(BOARD_REV),102)
 FQBN = esp32:esp32:$(BOARD):USBMode=hwcdc,CDCOnBoot=cdc,CPUFreq=240,FlashSize=8M,PSRAM=disabled,PartitionScheme=default_8MB
 REV_FLAGS = --build-property compiler.c.extra_flags=-DA2MEGA_BOARD_REV=102 \
             --build-property compiler.cpp.extra_flags=-DA2MEGA_BOARD_REV=102
+else ifeq ($(BOARD_REV),105)
+# a2mega 1.0a5: the 1.0a3 module and partition table (see the default branch
+# below), only the pin map differs.
+FQBN = esp32:esp32:$(BOARD):USBMode=hwcdc,CDCOnBoot=cdc,CPUFreq=240,FlashSize=4M,PSRAM=enabled,PartitionScheme=min_spiffs
+REV_FLAGS = --build-property compiler.c.extra_flags=-DA2MEGA_BOARD_REV=105 \
+            --build-property compiler.cpp.extra_flags=-DA2MEGA_BOARD_REV=105
 else ifeq ($(BOARD_REV),225)
 # a2p25 displayport1: same N4R2 module + partition rationale as 1.0a3 below.
 FQBN = esp32:esp32:$(BOARD):USBMode=hwcdc,CDCOnBoot=cdc,CPUFreq=240,FlashSize=4M,PSRAM=enabled,PartitionScheme=min_spiffs
@@ -152,6 +160,7 @@ help:
 	@echo "Usage examples:"
 	@echo "  make init           # First time setup"
 	@echo "  make compile        # Build only"
+	@echo "  make BOARD_REV=105 compile          # a2mega 1.0a5"
 	@echo "  make BOARD_REV=225 compile          # a2p25 displayport1 (dp_test mode)"
 	@echo "  make BOARD_REV=225 DP_TEST=0 compile # a2p25, OSPI core"
 	@echo "  make PORT=/dev/ttyUSB0 upload  # Upload to specific port"

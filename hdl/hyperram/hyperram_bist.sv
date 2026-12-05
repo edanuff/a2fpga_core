@@ -32,8 +32,9 @@
 //      under a per-word random byte mask m(addr) = hash(addr ^ seed)[3:0]
 //   R  read back and compare against pat(addr) ^ bytemask(m(addr))
 // Bursts are MODE.BURST words, or random 1..16 (MODE.RAND_LEN), clipped
-// to the end of the range. Passes: single / N (PASSES) / continuous until
-// STOP. Each pass uses seed + pass index (PRBS data and masks change
+// to the end of the range and to the end of the 1 KB page (256 words) the
+// burst starts in (Xccela parts wrap a burst inside the page). Passes:
+// single / N (PASSES) / continuous until STOP. Each pass uses seed + pass index (PRBS data and masks change
 // every pass); MODE.INV_ALT also inverts the pattern on odd passes.
 //
 // Patterns (MODE.PATTERN):
@@ -307,7 +308,14 @@ module hyperram_bist #(
 
     wire  [4:0]  rand_len = {1'b0, ctl_lfsr[3:0]} + 5'd1;
     wire  [4:0]  want_len = mode_rand_len ? rand_len : mode_burst;
-    wire  [4:0]  clip_len = (remain < {27'd0, want_len}) ? remain[4:0] : want_len;
+    // An Xccela part (APS6408L) wraps a linear burst inside its 1 KB column
+    // page (256 words): a burst that crossed one would overwrite / re-read
+    // the start of the page. Clamp every burst at the page end, as
+    // hyperram_ports' size-aligned bursts do by construction. Harmless on a
+    // HyperRAM; the range is still covered word for word.
+    wire  [8:0]  page_left = 9'd256 - {1'b0, cur[7:0]};
+    wire  [4:0]  page_len  = (page_left < {4'd0, want_len}) ? page_left[4:0] : want_len;
+    wire  [4:0]  clip_len  = (remain < {27'd0, page_len}) ? remain[4:0] : page_len;
     wire         phase_wr = (phase == P_W) || (phase == P_M);
 
     // Write data for the word being generated

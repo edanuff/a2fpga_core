@@ -17,6 +17,24 @@ void mock_fusb302_reset(void)
     mock_fusb.vbus_present  = true;
     mock_fusb.cc_present    = true;
     mock_fusb.cc_moved      = false;
+    mock_fusb.cc_status[0]  = FUSB302_CC_RD;   /* a plain sink on CC1 */
+    mock_fusb.cc_status[1]  = FUSB302_CC_OPEN;
+}
+
+int fusb302_measure_source_cc(fusb302_t *device, fusb302_polarity_t cc,
+                              fusb302_cc_status_t *status, uint8_t *bc_lvl)
+{
+    (void)device;
+    mock_fusb.measure_calls++;
+    *status = mock_fusb.cc_status[cc == FUSB302_POLARITY_CC2 ? 1 : 0];
+    if (bc_lvl)
+        *bc_lvl = *status == FUSB302_CC_RA ? 0u : *status == FUSB302_CC_RD ? 1u : 3u;
+    return 0;
+}
+
+const char *fusb302_cc_status_name(fusb302_cc_status_t status)
+{
+    return status == FUSB302_CC_RA ? "Ra" : status == FUSB302_CC_RD ? "Rd" : "open";
 }
 
 int fusb302_init(fusb302_t *device, const fusb302_io_t *io,
@@ -53,8 +71,10 @@ int fusb302_start_drp_toggle(fusb302_t *device)
 int fusb302_configure_source(fusb302_t *device, fusb302_polarity_t polarity,
                              bool enable_pd_receiver)
 {
-    (void)polarity; (void)enable_pd_receiver;
+    (void)enable_pd_receiver;
     device->source_role = true;
+    mock_fusb.configure_source_calls++;
+    mock_fusb.configured_polarity = polarity;
     return 0;
 }
 

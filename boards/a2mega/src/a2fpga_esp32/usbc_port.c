@@ -1002,6 +1002,47 @@ static int handle_toggle_result(usbc_port_t *port,
          * 12-Source_Caps give-up (bad attaches self-clear in ~2 s). */
         port->polarity = result == FUSB302_TOGGLE_ATTACHED_SOURCE_CC2
                              ? FUSB302_POLARITY_CC2 : FUSB302_POLARITY_CC1;
+        /* Ra/Rd check (2026-11-27, 1.0a5 bench): the toggle settles on a
+         * cable's Ra as readily as on a sink's Rd, and BMC on the Ra pin
+         * is never answered — one plug orientation of the Anker hub (and
+         * the Fangor) sat in SOURCE-WAIT-REQUEST with every Source_Caps a
+         * TXFL. Measure both pins; the one with Rd is the CC. */
+        {
+            const fusb302_polarity_t rep = port->polarity;
+            const fusb302_polarity_t oth = rep == FUSB302_POLARITY_CC1
+                                               ? FUSB302_POLARITY_CC2
+                                               : FUSB302_POLARITY_CC1;
+            fusb302_cc_status_t st_rep = FUSB302_CC_OPEN, st_oth = FUSB302_CC_OPEN;
+            uint8_t lv_rep = 0u, lv_oth = 0u;
+            char msg[96];
+            if (fusb302_measure_source_cc(&port->fusb302, rep, &st_rep, &lv_rep) == 0 &&
+                fusb302_measure_source_cc(&port->fusb302, oth, &st_oth, &lv_oth) == 0) {
+                snprintf(msg, sizeof msg, "toggle: SRC on CC%d; CC%d=%s(%u) CC%d=%s(%u)",
+                         rep == FUSB302_POLARITY_CC2 ? 2 : 1,
+                         rep == FUSB302_POLARITY_CC2 ? 2 : 1, fusb302_cc_status_name(st_rep), lv_rep,
+                         oth == FUSB302_POLARITY_CC2 ? 2 : 1, fusb302_cc_status_name(st_oth), lv_oth);
+                log_message(port, USBC_LOG_INFO, msg);
+                if (st_rep != FUSB302_CC_RD) {
+                    if (st_oth == FUSB302_CC_RD) {
+                        port->polarity = oth;
+                        snprintf(msg, sizeof msg, "toggle settled on Ra; Rd is on CC%d, using it",
+                                 oth == FUSB302_POLARITY_CC2 ? 2 : 1);
+                        log_message(port, USBC_LOG_WARNING, msg);
+                    } else {
+                        /* Ra-only (powered cable, no sink) or a phantom:
+                         * nothing to talk to. Quiet re-toggle, one log per 5 s. */
+                        const uint32_t now = now_ms(port);
+                        if ((uint32_t)(now - port->no_rd_log_ms) >= 5000u) {
+                            port->no_rd_log_ms = now;
+                            log_message(port, USBC_LOG_INFO,
+                                        "toggle attach without an Rd (cable Ra or phantom); re-toggling");
+                        }
+                        port->state = USBC_STATE_UNATTACHED;
+                        return fusb302_start_drp_toggle(&port->fusb302);
+                    }
+                }
+            }
+        }
         reset_protocol(port);
         if (fusb302_configure_source(&port->fusb302, port->polarity,
                                      false) != 0)

@@ -177,6 +177,17 @@
 // STATUS (0x07) bits used by the socket auto-arm
 #define A2ST_A2_ALIVE       0x80   // slot PHI1 running (machine powered)
 #define A2ST_A2_RESET_N     0x04   // slot RESET line (1 = out of reset)
+
+// Slot power / machine-state telemetry (window reg 0x2F, a2mega 1.0a5 BUS_PWR_ACTIVE;
+// 1.0a3 reads the power bits as 1 through a pull-up on the unconnected ball)
+#define A2REG_DBG_POWER     0x2F
+#define A2PWR_BUS_PWR       0x01   // slot 5 V present (filtered) — the core's "machine powered"
+#define A2PWR_BUS_PWR_RAW   0x02   // the pin, synchronised only
+#define A2PWR_A2_ALIVE      0x04   // PHI1 running AND powered
+#define A2PWR_A2_RESET_N    0x08   // slot RESET line (1 = running)
+#define A2PWR_PRESENT       0x80   // 1 = the gateware has this register
+#define A2PWR_RSVD        0x70  // reserved, read 0; set (or 0xFF) = link junk, ignore
+#define A2PWR_VALID(v)    ((((v) & (A2PWR_PRESENT | A2PWR_RSVD)) == A2PWR_PRESENT) && (v) != 0xFF)
 // A2_RST_RELEASE (0x2E) bits: read back {hold, assert, release}
 #define A2RST_RELEASE       0x01   // storage-ready release (sticky in the FPGA)
 #define A2RST_ASSERT        0x02   // hold the Apple II in reset while set

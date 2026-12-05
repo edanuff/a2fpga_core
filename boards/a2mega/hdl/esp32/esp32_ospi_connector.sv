@@ -67,7 +67,9 @@ module esp32_ospi_connector #(
     // System status inputs (clk domain)
     input  wire        ddr3_ready_i,
     input  wire        a2_reset_n_i,
-    input  wire        a2_alive_i,         // slot PHI1 running (apple_bus sleep_o inverted): the machine is powered
+    input  wire        a2_alive_i,         // slot PHI1 running AND (1.0a5) the slot rail present: the machine is powered
+    input  wire        bus_pwr_i,          // 1.0a5 BUS_PWR_ACTIVE, filtered level (1.0a3: constant 1)
+    input  wire        bus_pwr_raw_i,      // the same pin, synchronised only (telemetry)
     input  wire        gs_res_n_i,         // GS CPU-socket /RES pad, raw (synchronised here; bring-up event log only)
     output wire        storage_settled_o,  // MCU finished its mount pass (0x2E release write), or no MCU came: HDD answers NO_DEVICE instead of NOT_READY
 
@@ -124,6 +126,43 @@ module esp32_ospi_connector #(
     input  wire [7:0]  dbg_doc_fdrop_i,     // DOC fetch requests dropped, FIFO full (sticky)
     input  wire [63:0] dbg_aud_i,           // audio_sample_cdc dbg word (window 48-55)
     output wire [7:0]  aud_ctl_o,           // written through window index 55: bit0 sel_safe, bit1 clear, bits[3:2] Mockingboard gain
+    // Keyboard injection for the in-socket accelerator (window indices 56/57;
+    // the queue itself is gs_kbd_inject in the top, beside the accelerator):
+    // a write of 56 pushes a key byte, a write of 57 with bit 7 set flushes the
+    // queue, a read of either returns kbd_stat_i.  Tie kbd_stat_i low without it.
+    // Slot-capture instrumentation (apple_bus / apple_memory / slot_capture_check, 2026-11-29):
+    // 83 quasi-static bytes read through window index 58 (R = the byte at the index; W = the
+    // index 0-127, or 0x80 = clear the counters and captures) and 59 (W = the index, all 8 bits;
+    // R = the index). Counters are 24-bit little-endian, read byte by byte (a counting one tears).
+    //   0-2 SEL  slot writes $2000-$9FFF with M2SEL at the address sample     3-5 E1   of those, M2B0 | aux
+    //   6-8 PUSH of those, into the shadow FIFO     9-11 NOSEL /M2SEL high at the address sample
+    //  12-14 LATE of NOSEL, /M2SEL low at the data sample   15-17 NOSEL_B1 of NOSEL, M2B0 = 1 (a count only)
+    //  18-20 NOE1_HI M2SEL writes in $6000-$9FFF not E1 (apple_memory DROPS them: a bank-01 write read as E0 lands here)
+    //  21 text soft switches {0,0,ALTCHAR,COL80,STORE80,PAGE2,MIXED,TEXT}
+    //  22 HyperRAM {init_done, cal_ok, 0, rd_arrival[4:0]}, 23 cal_tap, 24-27 cal_map (the spine cores; 0 elsewhere)
+    //  28-30 RW_LATE (a write latched as a read: R/W high at the address sample, low at the data sample)
+    //  31-33 ADDR_MOVED (address pins at the data sample != the latched address)
+    //  34-54 slot_capture_check, the socket's writes scored against the slot cycle as sampled (clk_gs -> queue ->
+    //        the first write cycle with the head's address): 34-36 SEEN_OK, 37-39 M2SEL_MISSED (/M2SEL high at the
+    //        address sample), 40-42 M2SEL_LATE (of those, low at the data sample), 43-45 M2B0_WRONG (the latched M2B0
+    //        is not the bank bit), 46-48 DATA_WRONG (the pins at the data sample are not the posted byte),
+    //        49-51 NOT_SEEN (no write cycle with the address: the next write's cycle or 8 us popped it), 52-54 ECHO
+    //        (idle slow cycles repeating the last scored address with /M2SEL high)
+    //  55 the queue level  56-57 stamp (PH1 rises) of the first SEEN_OK after a clear (FFFF = none)
+    //  58 fault records held (0-2)  59-66 SEEN_OK by the predecessor class, 16 bits each: park, sync read, sync write, posted
+    //  67-82 the first 2 faults, 8 bytes each: addr lo, hi, posted data, flags {valid, class[2:0] (1 M2SEL_MISSED,
+    //        2 M2B0_WRONG, 3 DATA_WRONG, 4 NOT_SEEN), e1, prev class[1:0], prev bank0}, stamp lo, hi, sampled data,
+    //        samples {m2sel_n@addr, m2sel_n@data, m2b0@latch, m2b0@data, 0000} (NOT_SEEN: no samples, 0)
+    //  (the raw-pin timeline rows and records 3-4 were cut on 12-03 for placement room: the first instrument cores
+    //   pushed the HyperRAM controller across the clock quadrant)
+    input  wire [663:0] dbg_slotcap_i,
+    output wire         slotcap_clr_o,       // one clk
+    // M2B0 sample point (window 60, RW): {count mode, 0, count[5:0]}; power-up 0 = the parameter path (apple_bus)
+    output wire [7:0]   slotcap_cfg_o,
+    output wire        kbd_push_o,          // one clk: queue reg_wdata (kbd_data_o)
+    output wire [7:0]  kbd_data_o,
+    output wire        kbd_flush_o,         // one clk
+    input  wire [7:0]  kbd_stat_i,          // {full, offered, 0, count[4:0]}
     output reg         ddr3_reinit_tgl_o,   // toggles on REG_DDR3_REINIT write (CDC as toggle)
 
     // DDR3 debug read window (ddr3_debug_reader on idle port 4)
@@ -210,6 +249,11 @@ module esp32_ospi_connector #(
     localparam REG_HDD1_LBA_H   = 7'h2C;
     localparam REG_HDD1_ACK     = 7'h2D;
     localparam REG_A2_RST_RELEASE = 7'h2E;
+    // Slot power / machine-state telemetry (2026-11-27, 1.0a5 BUS_PWR_ACTIVE):
+    //   [0] bus_pwr (filtered, what the core acts on)  [1] bus_pwr raw (sync only)
+    //   [2] A2 alive (PHI1 running AND power)           [3] A2 /RESET line (1 = running)
+    //   [7] 1 = this register exists
+    localparam REG_DBG_POWER      = 7'h2F;
 
     // Slot configuration (0x30-0x3F)
     localparam REG_SLOT_SELECT  = 7'h30;
@@ -323,6 +367,8 @@ module esp32_ospi_connector #(
     //  4-7 cycle count   8-9 stalls   10-11 BE-low clks   12-13 hold mismatches
     //  14-15 hold samples   16-17 PHI2 period (clks/256 cyc)   18-19 PHI2 high
     //  20-22 last issued address {lo, hi, bank}
+    //  32-39 event log   40-47 DOC/GLU telemetry   48-55 audio CDC
+    //  56-57 keyboard injection (56 W push a key, 57 W 0x80 flush; R = {full, offered, 0, count})
     localparam REG_GS_DATA = 7'h4F;
     localparam REG_GS_SEL  = 7'h5F;
     // Gateware build stamp: W = digit index 0-13, R = ASCII digit of
@@ -380,6 +426,39 @@ module esp32_ospi_connector #(
     reg [7:0] aud_ctl_r = 8'h09;   // bit0 mailbox, bits[3:2] = Mockingboard gain select (2 = << 5)
     always @(posedge clk) if (reg_wr_req && reg_idx == REG_GS_DATA && gs_sel_r == 6'd55) aud_ctl_r <= reg_wdata;
     assign aud_ctl_o = aud_ctl_r;
+    assign kbd_push_o  = reg_wr_req && reg_idx == REG_GS_DATA && gs_sel_r == 6'd56;
+    assign kbd_flush_o = reg_wr_req && reg_idx == REG_GS_DATA && gs_sel_r == 6'd57 && reg_wdata[7];
+    assign kbd_data_o  = reg_wdata;
+    reg [7:0] slotcap_idx_r;
+    wire slotcap_wr_w  = reg_wr_req && reg_idx == REG_GS_DATA && gs_sel_r == 6'd58;
+    wire slotcap_wr2_w = reg_wr_req && reg_idx == REG_GS_DATA && gs_sel_r == 6'd59;
+    assign slotcap_clr_o = slotcap_wr_w && reg_wdata[7];
+    reg [7:0] slotcap_cfg_r;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) slotcap_cfg_r <= 8'h00;
+        else if (reg_wr_req && reg_idx == REG_GS_DATA && gs_sel_r == 6'd60) slotcap_cfg_r <= reg_wdata;
+    end
+    assign slotcap_cfg_o = slotcap_cfg_r;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) slotcap_idx_r <= 8'd0;
+        else if (slotcap_wr2_w) slotcap_idx_r <= reg_wdata;
+        else if (slotcap_wr_w && !reg_wdata[7]) slotcap_idx_r <= {1'b0, reg_wdata[6:0]};
+    end
+    // The selected byte is registered: the 24:1 byte mux out of a 192-bit bus sat in the
+    // read-data path (clk_logic -0.24 ns on the first build). The bytes are quasi-static
+    // and the index is written in an earlier OSPI transaction than the read, so one clock
+    // of latency is invisible to the firmware.
+    // two stages: the 8-byte group (30:1 of 64 bits), then the byte (8:1); the index is stable long before the read
+    reg [63:0] slotcap_grp_r;
+    reg [2:0]  slotcap_lo_r;
+    reg [7:0]  slotcap_byte_r;
+    wire [703:0] dbg_slotcap_pad_w = {40'h0, dbg_slotcap_i};       // 88 bytes = 11 groups
+    always @(posedge clk) begin
+        slotcap_grp_r  <= (slotcap_idx_r[7:3] < 5'd11) ? dbg_slotcap_pad_w[64*slotcap_idx_r[7:3] +: 64] : 64'h0;
+        slotcap_lo_r   <= slotcap_idx_r[2:0];
+        slotcap_byte_r <= slotcap_grp_r[8*slotcap_lo_r +: 8];
+    end
+    wire [7:0] slotcap_byte_w = slotcap_byte_r;
     wire rst_reg_wr_w = reg_wr_req && reg_idx == REG_A2_RST_RELEASE;
     // hardware arm: at the machine's own reset end (por_done), or - ARM_EARLY - already
     // while we hold after storage-ready, so the core sits in reset on a driven bus like
@@ -459,6 +538,12 @@ module esp32_ospi_connector #(
             6'd53: gs_rdata = dbg_aud_i[47:40];        //   hi
             6'd54: gs_rdata = dbg_aud_i[55:48];        // max consumed |delta|, high byte
             6'd55: gs_rdata = {4'b0, aud_ctl_r[3:2], dbg_aud_i[57:56]};   // {0, mb gain, clear, sel_safe}        // {6'b0, clear, sel_safe} as the module sees it; WRITE = control byte
+            // keyboard injection (gs_kbd_inject): 56 WRITE = push a key, 57 WRITE 0x80 = flush; both READ = {full, offered, 0, count}
+            6'd56, 6'd57: gs_rdata = kbd_stat_i;
+            // slot-capture instrumentation (see the port comment): 58 = the selected byte, 59 = the index
+            6'd58: gs_rdata = slotcap_byte_w;
+            6'd59: gs_rdata = slotcap_idx_r;
+            6'd60: gs_rdata = slotcap_cfg_r;        // M2B0 sample point {count mode, 0, count}; WRITE sets it
             default: gs_rdata = 8'h00;
         endcase
     end
@@ -912,6 +997,7 @@ module esp32_ospi_connector #(
             REG_HDD1_LBA_L:   reg_rdata = hdd_volumes[1].lba[7:0];
             REG_HDD1_LBA_H:   reg_rdata = hdd_volumes[1].lba[15:8];
 
+            REG_DBG_POWER:      reg_rdata = {1'b1, 3'b000, a2_reset_n_i, a2_alive_f_r, bus_pwr_raw_i, bus_pwr_i};
             REG_A2_RST_RELEASE: reg_rdata = {1'b0, a2_rst_arm_early_r, a2_por_done_r, a2bus_control_if.reset_hold, a2_rst_autoarm_r, a2_rst_probe_r, a2_rst_assert_r, a2_rst_release_r};
 
             // Slot configuration
@@ -995,7 +1081,9 @@ module esp32_ospi_connector #(
             gs_trace_idx_r <= 6'd0;
             gs_trig_addr_r <= 24'd0;
             gs_ctrl_r <= 8'h00;
-            gs_out_extra_r <= 4'd0;
+            gs_out_extra_r <= 4'd0;   // issue delay = 1 + this clks after the fall. 0 since 2026-12-05 (the accelerator's fast mode:
+                                      // the dashes' fix, A/B/A/B on the board; a native step and gs_socket_ctl clamp it to 1 = the
+                                      // issue point of every build before 2026-12-04)
             gs_hold_tap_r <= 5'd0;
             video_enable_r <= 1'b0;
             video_mode_r <= 8'b00010001;  // TEXT_MODE=1, AN3=1
