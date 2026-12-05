@@ -726,6 +726,16 @@ samples loses the cycle is what this build measures:
   tMDS 56.3 / tDHW 56.3) and the broker bench PASS at the unchanged
   issue point. The farm of the 21:30 source (3 rolls at placement 30 %)
   was stopped for this one.
+- **Build of record, take 4 (2026-12-04 22:00, source 16a203af, farm of
+  three, PnR CPU 13-16 m)**: roll 1 (seed 20261204213525, sha `cfa365c0…`)
+  0/0, clk_logic +0.385, clk_mem +0.530, clk1x +0.502, clk100 +0.669,
+  clk_sym +0.389, clk_pix +0.831, clk_gs +0.038 (Fmax figure); roll 3
+  (seed 20261204213527) 0/0 but thin (clk_logic +0.049, clk_sym +0.005,
+  clk_gs +0.010); roll 2 eight violations (clk_sym -0.036, clk_pix
+  -0.049, clk_gs -0.072). hr_pin_check PASS on both clean rolls (slow
+  tDS 2.820 / tDH 1.791, fast 1.878 / 2.743 as always), `clk_mem_w` on
+  PBR0 + PBR1. **Roll 1 is the build of record**; firmware 240ded13
+  (1,361,216 B, the bus-cycle decode). Neither flashed yet.
 - **Builds of record**: roll 3 of the first farm (seed 20261129154042, sha
   `1a3b73a5…`, 0/0, clk_sym +0.011 / clk_gs +0.047) = the single-pixel
   garbage on board #2 (section 6.2 row, `clk_mem_w` on two quadrants). Final
