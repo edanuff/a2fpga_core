@@ -791,6 +791,15 @@ samples loses the cycle is what this build measures:
   already did); benches PASS unchanged. Owed: a scope of PHI2 fall to RWB
   and A0 at the socket for the real margin at 0 (the fall detector costs
   ~2 clks; a faster one is the next lever if the margin is thin).
+- **Build of record, take 5 (2026-12-05 10:20, the delay-0 default, source
+  63e4dc2b, farm of three, PnR CPU 13-19 m)**: roll 3 (seed 20261205094829,
+  sha `3965dedb…`) 0/0, hr_pin_check PASS (slow tDS 2.820 / tDH 1.791, fast
+  1.878 / 2.743), clk_logic +0.186, clk_mem +0.815, clk1x +0.620, clk100
+  +0.518, clk_sym +0.020, clk_pix +0.270, clk_gs +0.010 (thin on clk_sym
+  and clk_gs, as roll 3 of take 4 was; the figures are beyond the SDCs'
+  0.5 ns uncertainty); rolls 1 and 2 27 and 69 violations (clk_gs -0.560
+  / -1.705). **Roll 3 is the build of record**; firmware recompiled for
+  `slotcap rec`.
 - **Builds of record**: roll 3 of the first farm (seed 20261129154042, sha
   `1a3b73a5…`, 0/0, clk_sym +0.011 / clk_gs +0.047) = the single-pixel
   garbage on board #2 (section 6.2 row, `clk_mem_w` on two quadrants). Final
