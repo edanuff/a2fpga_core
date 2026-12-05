@@ -200,7 +200,7 @@ E0/E1 copy built, 126 banks). BenchmarkV2, ten runs averaged, same base pass:
 | Gamm (FPE mix) | 89.8 | 102.0 | **95.2** | 6.8 of 12.2 ticks |
 | Fibonacci | 96.2 | 96.1 | 96.1 | - |
 | integer | 74.6 | 74.5 | 74.6 | - |
-| total ticks | 370.8 | 378.1 | **369.4** | |
+| total ticks | 362.8 (the 370.8 recorded on 11-29 was a summing slip) | 378.1 | **369.4** | |
 | program average | 50.75 MHz | 49.01 MHz | **49.99 MHz** | |
 | BSRAM used, of 340 | 192 (accelerator alone, no video / PSRAM / DP) | 120 | 184 | +64 for the ROM blocks |
 | far memory in block RAM | ROM + banks 00/01 (128 blocks) | none | ROM (64 blocks) | |
@@ -298,3 +298,25 @@ against one of three in round 5 — the merged source is no harder to close than
 the instrument is out. The margins are the usual hundredths on clk_gs / clk_sym / clk_pix, so the
 durability pass (≥ +0.5 ns on every clock over three rolls) is still owed on whichever variant is
 final; this round is the benchmark build, carrying the dashes' fix.
+
+**Flashed and benchmarked (12-05 ~14:30, board #2):** plain flash over the instrument core, stamp
+20261205133049 read back, DDR3 0 retries, 0x24 = 0x1E, PSRAM eye 20 bins at tap 76; the IIgs on,
+the ladder to FAST unaided (ROM sum 7EE8, verify 0, 126 banks), issue delay 0, zero stalls.
+BenchmarkV2, ten runs averaged, same base pass:
+
+| test | accel-only card (BSRAM far) | round 4 (ROM in BRAM) | **round 6 (FAR_BRAM, full core)** |
+|---|---|---|---|
+| sieve | 19.8 | 19.8 | 20.0 |
+| sort | 55.2 | 55.4 | 55.1 |
+| floating point | 27.2 | 28.3 | **27.6** |
+| Gamm (FPE mix) | 89.8 | 95.2 | **91.5** |
+| Fibonacci | 96.2 | 96.1 | 96.0 |
+| integer | 74.6 | 74.6 | 74.8 |
+| total ticks | 362.8 | 369.4 | **365.0** |
+| program average | 50.75 MHz | 49.99 MHz | **50.42 MHz** |
+| BSRAM used, of 340 | 192 (accelerator alone) | 184 | 248 |
+
+The two SANE tests came back to within 0.4 and 1.7 ticks of the accelerator-only card (the far
+set is now identical to that card's; what remains is the full core's spine beside it), 4.4 ticks
+and 0.43 MHz under the ROM_BRAM core and 26 ticks under the GS Turbo's published 391. The card's
+best full-core number so far: 50.42 MHz average, 185.6 % improvement.
