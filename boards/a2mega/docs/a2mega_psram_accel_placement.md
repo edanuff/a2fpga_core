@@ -259,3 +259,42 @@ controller (clk_mem) and the ESP32 link (clk_logic). BSRAM 248/340 (92 free), lo
 Roll 3's margins are all positive but thin (clk_pix +0.041, clk_gs +0.064), so this build is
 the performance measurement, not a durable source; if the FAR_BRAM layout is kept, the
 durability pass (≥ +0.5 ns on every clock over three rolls) is owed on it like the others.
+
+## Round 6 (2026-12-05): the dashes' fix merged, and the instrument gated out
+
+The desktop-dashes work (branch `claude/slot-capture-instr-ebd18e`: the socket issue point one
+sequencer clock earlier as the power-up default, the HyperRAM PHY CK_MODE 1 with the write-pin
+check, the slot-capture scoreboard, `gs type`) merged into the benchmax source as 5fc5c50f; the
+fb project took the rb core's two PHY defines and the SDC's pin-probe block. Same options as
+round 5 (Place 2 / Route 1, nothing pinned, CPU cap 4200 s, three concurrent).
+
+**Farm 1 (12:58, the bare merge): 0 of 3.** 113 / 123 / 93 setup violations; clk_gs to −2.1,
+clk_sym to −0.8, clk_logic to −0.56. The merge had added the slot-capture instrument to every
+core unconditionally — `slot_capture_check` 1286 LUT / 1100 REG, the ESP32 window-58 mux +526
+LUT, apple_bus +225 / +158, apple_memory +213 / +101: about 2,600 LUT / 1,600 REG over the
+round-5 build of record. The near-memory → fast-core cone (`g_line.g_nb.nmem`, ~100 endpoints a
+roll, AddrGen / MCode to −1.58) took the displacement first, then the DP SERDES and symbol
+encoder landed on the 0.5 ns uncertainty margin. The hard-block rule again: logic that is not
+pinned still pushes the cone that closes with hundredths.
+
+**Fix:** `A2MEGA_SLOTCAP` (3e352d42). `top.sv` builds the checker and the window-58 block only
+with the define; otherwise the `chk_*` wires are zero, window 58 carries the text switches and the
+PSRAM read eye alone, and the counters in apple_bus / apple_memory and gs_accel's socket-write
+queue have no load and leave the netlist. The `_rb` instrument core defines it; the benchmax core
+does not. (The `gs type` keyboard injection stays in every accelerator core: 110 LUT / 136 REG.)
+
+**Farm 2 (13:30, gated): 3 of 3 clean.**
+
+| roll | seed | setup/hold | clk_gs | clk_logic | clk_mem | clk100 | clk_sym | clk_pix | PnR CPU | sha |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 20261205133049 | **0/0** | +0.016 | +0.831 | ≥+1.33 | +1.089 | +0.095 | +0.270 | 842 s | **5f49ad0d** (build of record) |
+| 2 | 20261205133050 | **0/0** | +0.026 | ≥+1.39 | +1.130 | +1.200 | +0.020 | +0.000 | 875 s | af14b833 |
+| 3 | 20261205133051 | **0/0** | +0.002 | +1.317 | +0.640 | +0.956 | +0.015 | +0.103 | 949 s | 7b5b2927 |
+
+Every roll passes the PSRAM write-pin check with the rb core's figures (slow tDS 2.820 / tDH
+1.791, fast 1.878 / 2.744); `clk_mem_w` sits on PBR1+PBR2 in all three, which CK_MODE 1 makes
+harmless (CK and data share the clk_mem tree). Logic 25 %, CLS 44 %, BSRAM 248/340. Three of three
+against one of three in round 5 — the merged source is no harder to close than the 11-29 one once
+the instrument is out. The margins are the usual hundredths on clk_gs / clk_sym / clk_pix, so the
+durability pass (≥ +0.5 ns on every clock over three rolls) is still owed on whichever variant is
+final; this round is the benchmark build, carrying the dashes' fix.
