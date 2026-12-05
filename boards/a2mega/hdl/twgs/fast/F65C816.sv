@@ -23,11 +23,13 @@
 import F65C816_pkg::*;
 
 module F65C816
+  #(parameter int CEX = 4)   // copies of CE on CE_X: 4 (the groups below), or 7 (S7 2026-12-05: + the
+                             // step registers, the next-address register, the microinstruction's upper half)
   (
    input         CLK/*verilator public_flat*/,
    input         RST_N,
    input         CE,
-   input [3:0]   CE_X,   // S7: four more copies of CE (same value), one per group of registers
+   input [CEX-1:0] CE_X, // S7: more copies of CE (same value), one per group of registers
 
    input         RDY_IN,
    input         NMI_N,
@@ -164,9 +166,22 @@ module F65C816
   wire EN_g = RDY_IN & CE_X[1] & (~WAIExec) & (~STPExec);
   wire EN_r = RDY_IN & CE_X[2] & (~WAIExec) & (~STPExec);
   wire EN_p = RDY_IN & CE_X[3] & (~WAIExec) & (~STPExec);
-`ifdef VERILATOR
-  always @(posedge CLK) if (RST_N == 1'b1 && CE_X !== {4{CE}}) $display("ERROR: CE_X %b differs from CE %b @%0t", CE_X, CE, $time);
-`endif
+  // (CEX 7, 2026-12-05: the step registers - IR / STATE and their microcode copies, the
+  // interrupt, NMI and WAI / STP sequencing - had CE itself, the broker's own registers
+  // that also feed its sequencer: fanout in the hundreds, -1.7 ns into IR on a 138B roll.
+  // They take CE_X[4], the next-address register CE_X[5], and the upper half of the
+  // microinstruction register CE_X[6]. With CEX 4 all three are CE / CE_X[0] as before.)
+  wire CE_s  = (CEX > 4) ? CE_X[(CEX > 4) ? 4 : 0] : CE;
+  wire CE_a  = (CEX > 5) ? CE_X[(CEX > 5) ? 5 : 0] : CE;
+  wire CE_m2 = (CEX > 6) ? CE_X[(CEX > 6) ? 6 : 0] : CE_X[0];
+  wire EN_s  = RDY_IN & CE_s  & (~WAIExec) & (~STPExec);
+  wire EN_a  = RDY_IN & CE_a  & (~WAIExec) & (~STPExec);
+  wire EN_m2 = RDY_IN & CE_m2 & (~WAIExec) & (~STPExec);
+  // synthesis translate_off
+  always @(posedge CLK) if (RST_N == 1'b1 && CE_X !== {CEX{CE}}) begin
+     $display("ERROR: CE_X %b differs from CE %b @%0t", CE_X, CE, $time); $finish;
+  end
+  // synthesis translate_on
 
   assign IsBranchCycle1 = (IR[4:0] == 5'b10000 & STATE == 4'b0001) ? 1'b1 :
                           1'b0;
@@ -284,7 +299,7 @@ module F65C816
             //$display("CYCLE_START: EN=%d STATE=%d NextState=%d PC=%02x:%04x ADDR_BUS=%06x D_IN=%02x", EN, STATE, NextState, PBR, {PC[15:8], PC[7:0]}, ADDR_BUS, D_IN);
          end
 
-         if (EN == 1'b1)
+         if (EN_s == 1'b1)
          begin
             if (IR == 8'h28 && STATE == 3) begin
               // $display("STATE_UPDATE: EN=1, assigning STATE<=%d (currently %d)", NextState, STATE);
@@ -328,7 +343,11 @@ module F65C816
 `else
    F65C816_mcode
 `endif
-                 MCode(.CLK(CLK), .RST_N(RST_N), .EN(EN_m), .IR(IR_m), .STATE(STATE_m), .NIR(NextIR),
+                 MCode(.CLK(CLK), .RST_N(RST_N), .EN(EN_m),
+`ifdef F65C816_MCODE_ROM
+                       .EN_B(EN_m2),
+`endif
+                       .IR(IR_m), .STATE(STATE_m), .NIR(NextIR),
                        .NS_ZERO(NS_ZERO), .NS_INC2(NS_INC2), .M(MC), .SN(SN));
 `ifdef VERILATOR
    always @(posedge CLK)
@@ -1006,14 +1025,14 @@ module F65C816
       end
       else
       begin
-         if (RDY_IN == 1'b1 && CE == 1'b1 & IsResetInterrupt == 1'b0)
+         if (RDY_IN == 1'b1 && CE_s == 1'b1 & IsResetInterrupt == 1'b0)
          begin
             // Snapshot SP at cycle boundary for stable write addressing decisions
             SPW <= SP;
             OLD_NMI_N <= NMI_N;
             if (NMI_N == 1'b0 & OLD_NMI_N == 1'b1 & NMI_SYNC == 1'b0)
                NMI_SYNC <= 1'b1;
-            else if (LAST_CYCLE == 1'b1 && NMI_SYNC == 1'b1 && EN == 1'b1)
+            else if (LAST_CYCLE == 1'b1 && NMI_SYNC == 1'b1 && EN_s == 1'b1)
                NMI_SYNC <= 1'b0;
          end
       end
@@ -1034,12 +1053,12 @@ module F65C816
       end
       else
       begin
-         if (RDY_IN == 1'b1 & CE == 1'b1)
+         if (RDY_IN == 1'b1 & CE_s == 1'b1)
          begin
             NMI_ACTIVE <= NMI_SYNC;
             IRQ_ACTIVE <= (~IRQ_N);
 
-            if (LAST_CYCLE == 1'b1 & EN == 1'b1)
+            if (LAST_CYCLE == 1'b1 & EN_s == 1'b1)
             begin
                if (GotInterrupt == 1'b0)
                begin
@@ -1086,7 +1105,7 @@ module F65C816
       end
       else
       begin
-         if (EN == 1'b1 & GotInterrupt == 1'b0)
+         if (EN_s == 1'b1 & GotInterrupt == 1'b0)
          begin
             if (STATE == 4'b0001)
             begin
@@ -1097,7 +1116,7 @@ module F65C816
             end
          end
 
-         if (RDY_IN == 1'b1 & CE == 1'b1)
+         if (RDY_IN == 1'b1 & CE_s == 1'b1)
          begin
             // WAI ends when an interrupt line is ASSERTED (IRQ_N low, masked or not), as in
             // the VHDL original; the conversion had the IRQ_N test inverted, so WAI fell
@@ -1251,7 +1270,7 @@ module F65C816
 `endif
    always @(posedge CLK or negedge RST_N)
       if (RST_N == 1'b0)   A_OUT_r <= 24'h000000;
-      else if (EN == 1'b1) A_OUT_r <= NA_BUS;
+      else if (EN_a == 1'b1) A_OUT_r <= NA_BUS;
    assign A_OUT = A_OUT_r;
 
 `ifdef VERILATOR

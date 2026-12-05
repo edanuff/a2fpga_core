@@ -175,7 +175,7 @@
         <File path="../../hdl/f18a/f18a_vram.vhd" type="file.vhdl" enable="1"/>
         <File path="../../hdl/ssc/ssc_rom.vhd" type="file.vhdl" enable="1"/>
         <File path="../../hdl/support/via6522.vhd" type="file.vhdl" enable="1"/>
-        <File path="hdl/a2mega_138b_1_0a5_psram_accel.cst" type="file.cst" enable="1"/>
+        <File path="hdl/a2mega_138b_1_0a5_psram_accel_rb.cst" type="file.cst" enable="1"/>
         <File path="hdl/a2mega_138b_psram_accel_rb.sdc" type="file.sdc" enable="1"/>
         <File path="hdl/usb_hid_host/usb_hid_host_rom.mem" type="file.other" enable="1"/>
         <File path="../../hdl/disk/diskii.hex" type="file.other" enable="1"/>

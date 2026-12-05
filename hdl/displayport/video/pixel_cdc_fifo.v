@@ -161,7 +161,12 @@ module pixel_cdc_fifo #(
     // synthesis had folded stage-A valid logic behind the block RAM's
     // clock-to-out (cone n).
     (* syn_keep = 1, syn_preserve = 1 *) reg a_valid  = 0;
-    reg [WIDTH-1:0] rdata_r  = 0;   // stage B: fabric head register
+    // stage B: fabric head register. syn_keep/preserve as the valid flags (2026-12-05): a
+    // 138B roll showed "mem DO[0] -> rptr_gray_p1_r" with a 0.31 ns clock-to-out, i.e.
+    // synthesis had taken stage B into the block RAM's output register (pipeline mode) and
+    // the SOF bit (rdata[WIDTH-1] -> the packer's pre-start pop -> fetch) started at the
+    // block again (clk_sym -0.04..-0.58 ns over six rolls).
+    (* syn_keep = 1, syn_preserve = 1 *) reg [WIDTH-1:0] rdata_r  = 0;
     (* syn_keep = 1, syn_preserve = 1 *) reg rvalid_r = 0;
 
     // B accepts a word whenever it is empty or being consumed

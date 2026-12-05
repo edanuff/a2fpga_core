@@ -134,11 +134,16 @@ module transceiver_bank_gowin #(
 `else
     localparam ENC_LANES = 2;
 `endif
+`ifdef DP_ENC_PRECOMP
+    localparam ENC_PRECOMP = 1;     // see lane_encoder_8b10b PRECOMP
+`else
+    localparam ENC_PRECOMP = 0;
+`endif
     wire [19:0] tx_code [0:3];
     genvar gi;
     generate
         for (gi = 0; gi < ENC_LANES; gi = gi + 1) begin : g_enc
-            lane_encoder_8b10b enc (
+            lane_encoder_8b10b #(.PRECOMP(ENC_PRECOMP)) enc (
                 .clk(tx_symbol_clk), .reset(enc_reset),
                 .tx_symbol(tx_symbols[gi*20 +: 20]), .tx_code(tx_code[gi])
             );

@@ -31,8 +31,8 @@
 // instrument; the PSRAM read-eye bytes in window 58 stay without it.
 // `define A2MEGA_SLOTCAP
 
-// ESP32 menu/console text by the overlay renderer (osd_text_overlay, Apple II text page 1
-// layout, the same page the video-bank path reads), not the video-bank path: the rb core
-// with the video-bank OSD did not close timing (6 rolls, 0 clean, 12-05: d96d2dfa). The
-// firmware is the same for both. Remove this define once the video-bank rb core closes.
-`define A2MEGA_OSD_OVERLAY
+// DP 8b/10b lanes in precompute form (lane_encoder_8b10b PRECOMP): both disparity
+// versions of each word are registered a stage early, so the clk_sym disparity loop
+// is one 2:1 mux (sym_q -> tx_code missed by up to 0.58 ns on some rb rolls). Same
+// code stream, one more symbol clock of latency on every lane.
+`define DP_ENC_PRECOMP

@@ -2603,6 +2603,12 @@ module top #(
     end
     // (a request counts only under the key: `gs trig` writes FF FF FF there)
     wire rq_key_w = (gs_rq_s1[23:16] == 8'hA5);
+    // ... and the six mode bits it grants, registered once more: the key compare and the
+    // grant reached the PHY's issue-delay load in one clk (gs_rq_s1 -> u_phy/wait_cnt,
+    // -0.07..-1.03 ns on 138B rolls). Quasi-static (the firmware writes them, then reads);
+    // one clk more of a two-flop crossing.
+    reg [5:0] gs_cfg_r;
+    always @(posedge clk_gs_w) gs_cfg_r <= {6{rq_key_w}} & gs_rq_s1[5:0];
 
     // the DDR3, alone on its arbiter: the full build's controller and clock
     // crossing (ddr3_port_cdc), two ports with port 1 unused
@@ -2694,9 +2700,9 @@ module top #(
         .m_addr_o(xm_addr_w), .m_wdata_o(xm_wdata_w), .m_rvalid_i(xm_rv_r), .m_rdata_i(xm_line_r),
         .clk(clk_gs_w), .rst_n(device_reset_n_w & gs_pll_lock_w),
         .arm_i(gs_ctrl_s1[0]), .listen_i(gs_ctrl_s1[2]), .out_extra_i(gs_oe_s1),
-        .cfg_fast_i(rq_key_w & gs_rq_s1[0]), .cfg_cardmem_i(rq_key_w & gs_rq_s1[1]),
-        .cfg_cxrom_i(rq_key_w & gs_rq_s1[2]), .cfg_copy_i(rq_key_w & gs_rq_s1[3]),
-        .cfg_slow_i(rq_key_w & gs_rq_s1[4]), .cfg_rules_i(rq_key_w & gs_rq_s1[5]),
+        .cfg_fast_i(gs_cfg_r[0]), .cfg_cardmem_i(gs_cfg_r[1]),
+        .cfg_cxrom_i(gs_cfg_r[2]), .cfg_copy_i(gs_cfg_r[3]),
+        .cfg_slow_i(gs_cfg_r[4]), .cfg_rules_i(gs_cfg_r[5]),
         .clear_i(gs_ctrl_s1[7]), .trace_freeze_i(gs_ctrl_s1[3]), .trace_rq_i(gs_rq_s1), .sweep_tap_i(gs_ht_s1),
         .kbd_v_i(kbd_v_w), .kbd_d_i(kbd_d_w), .kbd_ack_o(kbd_ack_w),
         .gs_ph2_i(gs_ph2), .gs_rdy_i(gs_rdy), .gs_irq_n_i(gs_irq_n), .gs_nmi_n_i(gs_nmi_n),
