@@ -33,6 +33,7 @@
 #include "freertos/task.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
+#include "esp_timer.h"
 #include "usbstorage.h"
 #include "usbeth.h"
 
@@ -213,6 +214,7 @@ struct hintf {
     usb_transfer_t *xin;
     consumer_layout con;
     bool     claimed;
+    bool     evicted;                /* claim given up by the channel broker; restored later */
     uint16_t buttons;                /* last decoded buttons of this interface */
     struct hdev *dev;
 };
@@ -240,6 +242,38 @@ static hdev *dev_alloc(void) { for (auto &d : s_devs) if (!d.dev) { memset(&d, 0
 static hdev *s_msc = NULL;                     /* the mounted mass-storage device */
 static SemaphoreHandle_t s_msc_lock = NULL;
 
+/* ---- channel broker -----------------------------------------------------------
+ * The ESP32-S3 OTG core has eight host channels and the IDF library pins one
+ * to every pipe for the life of the device (EP0 included). Hub 2 + stick 3 +
+ * Ethernet 3 = 8: a HID device cannot join. Ed's rule (2026-11-18): share
+ * only when needed -- a stick and a HID device alone (or with WiFi) run as
+ * before. When a storage device, a HID device and an Ethernet adapter are
+ * all present, the broker engages:
+ *   permanent: hub 2, the three EP0 pipes, Ethernet bulk IN       = 6
+ *   the two spare channels: normally the HID device's one interrupt pipe +
+ *   the Ethernet OUT pipe (claimed per burst by usbeth.c); during a storage
+ *   burst both go to the stick's bulk pair -- the HID pipe is evicted, the
+ *   Ethernet OUT pipe is held (frames queue in usbeth's egress ring), and
+ *   MSC_IDLE_RELEASE_MS after the last disk I/O they come back.
+ * A HID device keeps exactly one interrupt interface in share mode (the
+ * consumer-page one when it has a usable layout, else the keyboard one);
+ * the others are restored when sharing ends. The HID pause during a disk
+ * burst is invisible to a human on a remote; a boot's track stream is the
+ * longest (a few seconds).
+ * Locking: s_msc_lock (outer) then s_broker_lock (inner), always. */
+static SemaphoreHandle_t s_broker_lock = NULL;
+static volatile bool s_share = false;          /* broker engaged */
+static int64_t       s_msc_last_us = 0;        /* last MSC I/O (share mode) */
+#define MSC_IDLE_RELEASE_MS 300
+static bool  broker_engage_locked(const char *why);
+static void  broker_disengage_locked(void);
+static bool  msc_pipes_acquire_locked(hdev *d);
+static void  msc_pipes_release_locked(hdev *d);
+static bool  hid_evict(hintf *f);
+static bool  hid_restore(hintf *f);
+static hintf *hid_preferred(hdev *d);
+static void  arm_in(hintf *f);
+
 static void recompute_presence(void)
 {
     bool pad = false, hid = false, msc = false, eth = false;
@@ -255,7 +289,7 @@ static void recompute_presence(void)
     s_pad_present = pad; s_hid_present = hid;
     if (!pad) s_pad_buttons = 0;
     if (!hid) { s_kbd_buttons = 0; s_con_buttons = 0; }
-    snprintf(s_status, sizeof(s_status), "HOST%s%s%s%s", pad ? " PAD" : "", hid ? " HID" : "", msc ? " STICK" : "", eth ? " ETH" : "");
+    snprintf(s_status, sizeof(s_status), "HOST%s%s%s%s%s", pad ? " PAD" : "", hid ? " HID" : "", msc ? " STICK" : "", eth ? " ETH" : "", s_share ? " SHARE" : "");
 }
 
 /* buttons = OR over every serviced interface of every device */
@@ -368,6 +402,11 @@ static bool msc_rw(uint32_t lba, uint32_t count, uint8_t *buf, bool write)
     if (!d || !s_msc_lock) return false;
     xSemaphoreTake(s_msc_lock, portMAX_DELAY);
     bool ok = true;
+    if (s_share && s_msc == d) {
+        xSemaphoreTake(s_broker_lock, portMAX_DELAY);
+        ok = msc_pipes_acquire_locked(d);
+        xSemaphoreGive(s_broker_lock);
+    }
     while (count && ok && s_msc == d) {
         uint32_t n = count > 8 ? 8 : count;                            /* 4 KB per command */
         uint8_t cb[16]; memset(cb, 0, 16);
@@ -377,6 +416,7 @@ static bool msc_rw(uint32_t lba, uint32_t count, uint8_t *buf, bool write)
         ok = scsi_cmd(d, cb, 10, buf, n * 512, !write);
         buf += n * 512; lba += n; count -= n;
     }
+    s_msc_last_us = esp_timer_get_time();
     xSemaphoreGive(s_msc_lock);
     return ok;
 }
@@ -424,8 +464,9 @@ static void in_xfer_cb(usb_transfer_t *t)
         recompute_buttons();
     } else if (t->status != USB_TRANSFER_STATUS_COMPLETED &&
                t->status != USB_TRANSFER_STATUS_TIMED_OUT) {
-        return;                      /* device gone / stalled: stop re-arming */
+        return;                      /* device gone / stalled / cancelled by the broker: stop re-arming */
     }
+    if (!f->claimed) return;         /* broker took the pipe between completion and here */
     t->num_bytes = f->mps_in;
     usb_host_transfer_submit(t);     /* re-arm (the report pattern) */
 }
@@ -502,6 +543,9 @@ static void attach_device(uint8_t addr)
         if (k == DK_NONE || d->nin >= MAX_INTF) continue;
         hintf *f = &d->in[d->nin]; memset(f, 0, sizeof(*f)); f->dev = d; f->intf = i;
         if (k == DK_ETH) {
+            xSemaphoreTake(s_broker_lock, portMAX_DELAY);
+            broker_engage_locked("ETHERNET");                /* no-op unless stick + HID are present */
+            xSemaphoreGive(s_broker_lock);
             if (usbeth_attach(s_client, d->dev, (const uint8_t *)cfg, cfg->wTotalLength, i,
                               dd ? dd->idVendor : 0, dd ? dd->idProduct : 0)) {
                 f->kind = k; d->eth = true; d->nin++;      /* interfaces released by usbeth_detach */
@@ -517,8 +561,17 @@ static void attach_device(uint8_t addr)
                 d->mps_bulk = ep->wMaxPacketSize;
             }
             if (!d->bulk_in || !d->bulk_out) continue;
-            if (usb_host_interface_claim(s_client, d->dev, i, 0) != ESP_OK) continue;
+            if (usb_host_interface_claim(s_client, d->dev, i, 0) != ESP_OK) {
+                /* no channels: a HID device and an Ethernet adapter are
+                 * holding them -- engage the broker and take the pipes for
+                 * this first burst (msc_init), the idle tick gives them back */
+                xSemaphoreTake(s_broker_lock, portMAX_DELAY);
+                bool ok = broker_engage_locked("STORAGE") && usb_host_interface_claim(s_client, d->dev, i, 0) == ESP_OK;
+                xSemaphoreGive(s_broker_lock);
+                if (!ok) { osd_log("USB HOST: NO CHANNELS FOR STORAGE"); continue; }
+            }
             f->claimed = true; f->kind = k; d->msc = f; d->nin++;
+            s_msc_last_us = esp_timer_get_time();
             continue;
         }
         for (uint8_t e = 0; e < id->bNumEndpoints; e++) {
@@ -529,7 +582,24 @@ static void attach_device(uint8_t addr)
             else                             { f->ep_out = ep->bEndpointAddress; f->mps_out = ep->wMaxPacketSize; }
         }
         if (!f->ep_in) continue;
-        if (usb_host_interface_claim(s_client, d->dev, i, 0) != ESP_OK) continue;
+        if (usb_host_interface_claim(s_client, d->dev, i, 0) != ESP_OK) {
+            /* no channel for this interface. With a stick and an Ethernet
+             * adapter present the broker can make room (one interrupt pipe
+             * per HID device); a second HID interface stays evicted. */
+            bool ok = false;
+            if (!s_share) {
+                xSemaphoreTake(s_broker_lock, portMAX_DELAY);
+                ok = broker_engage_locked("HID") && usb_host_interface_claim(s_client, d->dev, i, 0) == ESP_OK;
+                xSemaphoreGive(s_broker_lock);
+            }
+            if (!ok) {
+                bool have_one = false;
+                for (uint8_t n = 0; n < d->nin; n++) if (d->in[n].claimed) have_one = true;
+                if (s_share && have_one) { f->kind = k; f->evicted = true; d->nin++; }   /* restored when sharing ends */
+                else osd_log("USB HOST: NO CHANNEL FOR HID INTERFACE %u", i);
+                continue;
+            }
+        }
         f->claimed = true;
         if (k == DK_CONSUMER) {
             /* report descriptor: the HID descriptor (0x21) carries its length */
@@ -553,6 +623,9 @@ static void attach_device(uint8_t addr)
         /* Nothing we drive in the active configuration: a dual-configuration
          * Ethernet adapter (Realtek) keeps its CDC-ECM function in another one */
         hintf *f = &d->in[0]; memset(f, 0, sizeof(*f)); f->dev = d; f->intf = 0;
+        xSemaphoreTake(s_broker_lock, portMAX_DELAY);
+        broker_engage_locked("ETHERNET");
+        xSemaphoreGive(s_broker_lock);
         if (usbeth_attach_alt(s_client, d->dev, (const uint8_t *)cfg, cfg->wTotalLength,
                               dd->bNumConfigurations, dd->idVendor, dd->idProduct)) {
             f->kind = DK_ETH; d->eth = true; d->nin = 1;
@@ -587,7 +660,19 @@ static void attach_device(uint8_t addr)
         osd_log("USB HOST: %s CONNECTED", f->kind == DK_XINPUT ? "XINPUT CONTROLLER" : f->kind == DK_KBD ? "KEYBOARD" : "HID REMOTE");
     }
     recompute_presence();
-    ESP_LOGI(TAG, "attached addr %u, %u interfaces", addr, d->nin);
+    xSemaphoreTake(s_broker_lock, portMAX_DELAY);
+    if (s_share) {
+        /* one interrupt pipe per HID device: evict the rest (restored when sharing ends) */
+        hintf *keep = hid_preferred(d);
+        for (uint8_t n = 0; n < d->nin; n++) {
+            hintf *f = &d->in[n];
+            if (f == keep || f->kind == DK_MSC || f->kind == DK_ETH || !f->claimed) continue;
+            hid_evict(f);
+        }
+        if (keep && keep->evicted) hid_restore(keep);
+    }
+    xSemaphoreGive(s_broker_lock);
+    ESP_LOGI(TAG, "attached addr %u, %u interfaces%s", addr, d->nin, s_share ? " (sharing channels)" : "");
     return;
 drop:
     ESP_LOGI(TAG, "addr %u: no supported interface", addr);
@@ -615,6 +700,198 @@ static void detach_device(usb_device_handle_t h)
     memset(d, 0, sizeof(*d));
     recompute_presence();
     recompute_buttons();
+    /* one of the three left: no need to share any more */
+    if (s_share) {
+        xSemaphoreTake(s_msc_lock, portMAX_DELAY);
+        xSemaphoreTake(s_broker_lock, portMAX_DELAY);
+        broker_disengage_locked();
+        xSemaphoreGive(s_broker_lock);
+        xSemaphoreGive(s_msc_lock);
+    }
+}
+
+/* ---- channel broker implementation ------------------------------------------ */
+static bool presence(bool *msc, bool *hid, bool *eth)
+{
+    *msc = *hid = *eth = false;
+    for (auto &d : s_devs) {
+        if (!d.dev) continue;
+        if (d.msc) *msc = true;
+        if (d.eth) *eth = true;
+        for (uint8_t i = 0; i < d.nin; i++)
+            if (d.in[i].kind == DK_KBD || d.in[i].kind == DK_CONSUMER || d.in[i].kind == DK_XINPUT) *hid = true;
+    }
+    return *msc && *hid && *eth;
+}
+
+/* The interrupt interface a HID device keeps in share mode. */
+static hintf *hid_preferred(hdev *d)
+{
+    hintf *best = NULL;
+    for (uint8_t n = 0; n < d->nin; n++) {
+        hintf *f = &d->in[n];
+        if (f->kind == DK_CONSUMER && f->con.valid) return f;
+        if (f->kind == DK_KBD && !best) best = f;
+        if (f->kind == DK_XINPUT && !best) best = f;
+    }
+    return best;
+}
+
+/* Give up a HID interface's pipe(s): cancel the armed IN transfer, wait for
+ * its cancelled completion, release the interface. Worker or disk task. */
+static bool hid_evict(hintf *f)
+{
+    if (!f->claimed) return true;
+    hdev *d = f->dev;
+    if (f->xin) {
+        f->claimed = false;                       /* in_xfer_cb will not re-arm */
+        usb_host_endpoint_halt(d->dev, f->ep_in);
+        usb_host_endpoint_flush(d->dev, f->ep_in);
+        for (int i = 0; i < 50 && usb_host_transfer_free(f->xin) != ESP_OK; i++) vTaskDelay(pdMS_TO_TICKS(10));
+        f->xin = NULL;
+    }
+    f->claimed = false;
+    if (usb_host_interface_release(s_client, d->dev, f->intf) != ESP_OK) {
+        ESP_LOGW(TAG, "release HID interface %u failed", f->intf);
+    }
+    f->evicted = true;
+    f->buttons = 0;
+    recompute_buttons();
+    return true;
+}
+
+static bool hid_restore(hintf *f)
+{
+    if (f->claimed || !f->evicted) return f->claimed;
+    hdev *d = f->dev;
+    if (usb_host_interface_claim(s_client, d->dev, f->intf, 0) != ESP_OK) return false;
+    f->claimed = true; f->evicted = false;
+    arm_in(f);
+    return true;
+}
+
+/* MSC pipes (share mode): claimed for a burst, released when idle.
+ * Caller holds s_msc_lock and s_broker_lock. */
+static bool msc_pipes_acquire_locked(hdev *d)
+{
+    if (!d || !d->msc) return false;
+    if (d->msc->claimed) { s_msc_last_us = esp_timer_get_time(); return true; }
+    /* make room: every HID pipe, and the Ethernet OUT pipe */
+    for (auto &x : s_devs) {
+        if (!x.dev) continue;
+        for (uint8_t n = 0; n < x.nin; n++)
+            if ((x.in[n].kind == DK_KBD || x.in[n].kind == DK_CONSUMER || x.in[n].kind == DK_XINPUT) && x.in[n].claimed)
+                hid_evict(&x.in[n]);
+    }
+    usbeth_out_hold(true);
+    if (usb_host_interface_claim(s_client, d->dev, d->msc->intf, 0) != ESP_OK) {
+        osd_log("USB HOST: NO CHANNELS FOR STORAGE");
+        usbeth_out_hold(false);
+        return false;
+    }
+    d->msc->claimed = true;
+    s_msc_last_us = esp_timer_get_time();
+    return true;
+}
+
+static void msc_pipes_release_locked(hdev *d)
+{
+    if (!d || !d->msc || !d->msc->claimed) return;
+    usb_host_interface_release(s_client, d->dev, d->msc->intf);
+    d->msc->claimed = false;
+    /* give the channels back: HID first (one interface per device), then the Ethernet OUT pipe */
+    for (auto &x : s_devs) {
+        if (!x.dev) continue;
+        hintf *keep = hid_preferred(&x);
+        if (keep && keep->evicted) hid_restore(keep);
+    }
+    usbeth_out_hold(false);
+}
+
+/* Engage when all three are present. Caller holds s_broker_lock (and, if it
+ * may touch the MSC pipes, s_msc_lock -- attach/detach run in the worker
+ * task, which never holds s_msc_lock, so the MSC release here is deferred
+ * to the idle tick when a disk I/O is in progress). */
+static bool broker_engage_locked(const char *why)
+{
+    bool msc, hid, eth;
+    presence(&msc, &hid, &eth);
+    /* the device being attached is not yet in s_devs' kind lists: the caller
+     * names what it is bringing */
+    if (strcmp(why, "STORAGE") == 0) msc = true;
+    else if (strcmp(why, "HID") == 0) hid = true;
+    else if (strcmp(why, "ETHERNET") == 0) eth = true;
+    if (!(msc && hid && eth)) return false;
+    if (!s_share) {
+        s_share = true;
+        usbeth_set_share(true);
+        osd_log("USB HOST: SHARING CHANNELS (HID PAUSES DURING DISK I/O)");
+    }
+    /* free what can be freed now: HID extras, idle MSC pipes, the Ethernet OUT pipe */
+    for (auto &x : s_devs) {
+        if (!x.dev) continue;
+        hintf *keep = hid_preferred(&x);
+        for (uint8_t n = 0; n < x.nin; n++) {
+            hintf *f = &x.in[n];
+            if (f == keep || f->kind == DK_MSC || f->kind == DK_ETH || !f->claimed) continue;
+            hid_evict(f);
+        }
+    }
+    if (strcmp(why, "STORAGE") != 0 && s_msc && s_msc->msc && s_msc->msc->claimed) {
+        /* lock order is s_msc_lock then s_broker_lock; we hold the latter, so
+         * only try: a disk I/O in progress keeps its pipes and the idle tick
+         * releases them a moment later */
+        if (xSemaphoreTake(s_msc_lock, pdMS_TO_TICKS(500)) == pdTRUE) {
+            usb_host_interface_release(s_client, s_msc->dev, s_msc->msc->intf);
+            s_msc->msc->claimed = false;
+            xSemaphoreGive(s_msc_lock);
+        }
+    }
+    if (strcmp(why, "STORAGE") == 0) {
+        /* the stick needs two channels right now: HID pipe(s) and Ethernet OUT go */
+        for (auto &x : s_devs) {
+            if (!x.dev) continue;
+            for (uint8_t n = 0; n < x.nin; n++)
+                if ((x.in[n].kind == DK_KBD || x.in[n].kind == DK_CONSUMER || x.in[n].kind == DK_XINPUT) && x.in[n].claimed)
+                    hid_evict(&x.in[n]);
+        }
+        usbeth_out_hold(true);
+    }
+    recompute_presence();
+    return true;
+}
+
+/* Caller holds s_msc_lock and s_broker_lock. */
+static void broker_disengage_locked(void)
+{
+    bool msc, hid, eth;
+    if (presence(&msc, &hid, &eth)) return;      /* still all three: keep sharing */
+    s_share = false;
+    usbeth_set_share(false);
+    usbeth_out_hold(false);
+    if (s_msc && s_msc->msc && !s_msc->msc->claimed) {
+        if (usb_host_interface_claim(s_client, s_msc->dev, s_msc->msc->intf, 0) == ESP_OK) s_msc->msc->claimed = true;
+    }
+    for (auto &x : s_devs) {
+        if (!x.dev) continue;
+        for (uint8_t n = 0; n < x.nin; n++)
+            if (x.in[n].evicted) hid_restore(&x.in[n]);
+    }
+    recompute_presence();
+    osd_log("USB HOST: CHANNEL SHARING OFF");
+}
+
+/* Idle tick (worker task, every 100 ms): end a storage burst. */
+static void broker_tick(void)
+{
+    if (!s_share || !s_msc || !s_msc->msc || !s_msc->msc->claimed) return;
+    if (esp_timer_get_time() - s_msc_last_us < (int64_t)MSC_IDLE_RELEASE_MS * 1000) return;
+    if (xSemaphoreTake(s_msc_lock, 0) != pdTRUE) return;        /* a disk I/O is running: next tick */
+    xSemaphoreTake(s_broker_lock, portMAX_DELAY);
+    if (esp_timer_get_time() - s_msc_last_us >= (int64_t)MSC_IDLE_RELEASE_MS * 1000)
+        msc_pipes_release_locked(s_msc);
+    xSemaphoreGive(s_broker_lock);
+    xSemaphoreGive(s_msc_lock);
 }
 
 static void client_cb(const usb_host_client_event_msg_t *m, void *arg)
@@ -632,7 +909,7 @@ static void worker_task(void *arg)
     (void)arg;
     work_item w;
     for (;;) {
-        if (xQueueReceive(s_work, &w, portMAX_DELAY) != pdTRUE) continue;
+        if (xQueueReceive(s_work, &w, pdMS_TO_TICKS(100)) != pdTRUE) { broker_tick(); continue; }
         if (w.is_gone) detach_device(w.dev);
         else           attach_device(w.addr);
     }
@@ -671,6 +948,7 @@ static bool engage_host_mode(void)
     if (usb_host_client_register(&cc, &s_client) != ESP_OK) { ESP_LOGE(TAG, "client register failed"); return false; }
     s_work = xQueueCreate(8, sizeof(work_item));
     s_msc_lock = xSemaphoreCreateMutex();
+    s_broker_lock = xSemaphoreCreateMutex();
     xTaskCreatePinnedToCore(worker_task, "usbh_work", 6144, NULL, 5, NULL, 0);
     s_active = true;
     snprintf(s_status, sizeof(s_status), "HOST");

@@ -168,13 +168,29 @@ Limits and the two 2026-11-18 hardware findings:
   interrupt. On the a2p25 dock that is hub 2 + USB stick 3 + the 4842
   keyboard/remote dongle 3 = 8, so a USB-Ethernet adapter could not even get
   its EP0 pipe: enumeration failed inside the library with no event to the
-  firmware (`HCD DWC: No more HCD channels available`). An adapter needs
-  EP0 + bulk IN + bulk OUT = 3, so **stick + Ethernet + a HID dongle do not
-  fit together**; the driver claims the data interface first and takes the
-  notification pipe only if a channel is left (otherwise the link is
-  assumed up after 3 s). IDF error lines are now mirrored into the OSD /
-  telnet console by `idf_log_tee.c` (the serial console is USB1, i.e. the
-  host port, so it is unreadable exactly when a dock is attached).
+  firmware (`HCD DWC: No more HCD channels available`). IDF error lines are
+  now mirrored into the OSD / telnet console by `idf_log_tee.c` (the serial
+  console is USB1, i.e. the host port, so it is unreadable exactly when a
+  dock is attached).
+  **Channel broker** (`usbhost.cpp`, 2026-11-18, Ed's rule: share only when
+  needed): with a stick and a HID device alone nothing changes. When a
+  storage device, a HID device and an Ethernet adapter are all present the
+  broker engages (`USB HOST: SHARING CHANNELS (HID PAUSES DURING DISK I/O)`,
+  status word `SHARE`): permanent = hub 2 + three EP0 + Ethernet bulk IN =
+  6; the two spare channels normally hold the HID device's one interrupt
+  pipe (consumer-page interface preferred, else keyboard; a second HID
+  interface stays evicted) and the Ethernet OUT pipe, which `usbeth.c`
+  claims per burst and releases after 100 ms idle. A disk I/O evicts the
+  HID pipe (halt + flush + release), holds the Ethernet OUT pipe (frames
+  queue in the egress ring) and claims the stick's bulk pair; 300 ms after
+  the last disk I/O the pipes go back. The Ethernet bulk IN never moves, so
+  the Apple II keeps receiving during a disk burst. When one of the three
+  devices leaves, everything is re-claimed permanently (`CHANNEL SHARING
+  OFF`). To make per-pipe claims possible, `usbeth.c` always replaces the
+  library's cached active configuration with a stand-in that lists each
+  endpoint as its own one-endpoint interface (`cdc_build_standin_config`;
+  compact 7-byte interface descriptor for the OUT pipe when the real
+  descriptor is only 39 bytes, as on the RTL8152's configuration 1).
 - **Dual-configuration Realtek parts.** RTL8152B 0BDA:8152 (measured): cfg 1
   = vendor FF/FF with bulk 0x81/0x02 + interrupt 0x83; cfg 2 = CDC-ECM on
   the same bulk pair, iMACAddress 3. The library enumerates configuration 1
@@ -183,11 +199,11 @@ Limits and the two 2026-11-18 hardware findings:
   `usbeth_attach_alt()` reads the other configurations itself, sends
   SET_CONFIGURATION, then overwrites the library's cached copy of the
   active configuration (the buffer `usb_host_get_active_config_descriptor()`
-  returns, parsed on every claim/release) with a 32-byte stand-in that lists
-  only the ECM data interface and its two bulk endpoints
-  (`cdc_build_min_config()`), and claims that: exactly two pipes, no
-  endpoint-coincidence requirement, no notification pipe. Host-tested with
-  the captured RTL8152 descriptors.
+  returns, parsed on every claim/release) with the stand-in described above
+  and claims the IN and OUT pipes through it: no endpoint-coincidence
+  requirement, no notification pipe (the Realtek's 39-byte configuration 1
+  has no room for it, so the link is assumed up). Host-tested with the
+  captured RTL8152 descriptors.
 
 The ESP32-S3 OTG is **Full Speed** (adapters run at 12 Mbit/s with 64-byte
 bulk packets — fine for the Apple II). The wired netif always uses DHCP (the

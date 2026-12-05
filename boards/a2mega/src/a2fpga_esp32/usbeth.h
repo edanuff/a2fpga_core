@@ -90,6 +90,17 @@ void usbeth_set_bridging(bool on);
 /* Send one Ethernet frame on behalf of the Apple II (egress NAT applied). */
 void usbeth_tx(const uint8_t *frame, uint32_t len);
 
+/* ---- channel broker (usbhost.cpp) ----
+ * Share mode: the OUT pipe is claimed only while frames are leaving and
+ * released after a short idle, so the channel can serve a storage burst;
+ * off (default): IN, OUT (and notify when possible) stay claimed. */
+void usbeth_set_share(bool on);
+/* hold=true: release the OUT pipe now (waits for in-flight frames, up to
+ * 200 ms) and stop claiming it until hold=false. Returns true when the OUT
+ * channel is free. Frames queue in the egress ring meanwhile. */
+bool usbeth_out_hold(bool hold);
+bool usbeth_out_claimed(void);
+
 /* Frames bridged for the Apple II over this adapter (rx = wire -> Apple II,
  * tx = Apple II -> wire). For the NETWORK menu page. */
 void usbeth_apple_counts(uint32_t *rx, uint32_t *tx);

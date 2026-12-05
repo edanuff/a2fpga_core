@@ -112,19 +112,27 @@ bool cdc_find_eth_function(const uint8_t *cfg, size_t len, cdc_eth_fn_t *out)
     return false;
 }
 
-size_t cdc_build_min_config(const cdc_eth_fn_t *fn, uint8_t cfg_value, uint8_t *out, size_t cap)
+static uint8_t *standin_intf(uint8_t *d, uint8_t num, uint8_t cls, uint8_t ep, uint8_t type, uint16_t mps, uint8_t interval, bool compact)
 {
-    if (cap < CDC_MIN_CONFIG_LEN || !fn->data_found) return 0;
+    *d++ = compact ? 7 : 9; *d++ = USB_DT_INTERFACE; *d++ = num; *d++ = 0; *d++ = 1; *d++ = cls; *d++ = 0;
+    if (!compact) { *d++ = 0; *d++ = 0; }
+    *d++ = 7; *d++ = USB_DT_ENDPOINT; *d++ = ep; *d++ = type; *d++ = (uint8_t)mps; *d++ = (uint8_t)(mps >> 8); *d++ = interval;
+    return d;
+}
+
+size_t cdc_build_standin_config(const cdc_eth_fn_t *fn, uint8_t cfg_value, uint8_t *out, size_t cap)
+{
+    if (cap < CDC_STANDIN_LEN_2C || !fn->data_found) return 0;
+    bool compact = cap < CDC_STANDIN_LEN_2;                   /* OUT interface in the 7-byte form */
+    bool notify  = fn->ep_notify && cap >= CDC_STANDIN_LEN_3;
+    uint8_t total = notify ? CDC_STANDIN_LEN_3 : compact ? CDC_STANDIN_LEN_2C : CDC_STANDIN_LEN_2;
     uint8_t *d = out;
-    /* configuration: bNumInterfaces must exceed the data interface number
-     * (usb_parse_interface_descriptor range-checks against it) */
-    *d++ = 9; *d++ = USB_DT_CONFIG; *d++ = CDC_MIN_CONFIG_LEN; *d++ = 0;
-    *d++ = (uint8_t)(fn->data_intf + 1); *d++ = cfg_value; *d++ = 0; *d++ = 0x80; *d++ = 50;
-    /* data interface, the alternate setting that carries the bulk pair */
-    *d++ = 9; *d++ = USB_DT_INTERFACE; *d++ = fn->data_intf; *d++ = fn->data_alt; *d++ = 2;
-    *d++ = USB_CLASS_CDC_DATA; *d++ = 0; *d++ = 0; *d++ = 0;
-    *d++ = 7; *d++ = USB_DT_ENDPOINT; *d++ = fn->ep_in;  *d++ = 0x02; *d++ = (uint8_t)fn->mps_in;  *d++ = (uint8_t)(fn->mps_in >> 8);  *d++ = 0;
-    *d++ = 7; *d++ = USB_DT_ENDPOINT; *d++ = fn->ep_out; *d++ = 0x02; *d++ = (uint8_t)fn->mps_out; *d++ = (uint8_t)(fn->mps_out >> 8); *d++ = 0;
+    *d++ = 9; *d++ = USB_DT_CONFIG; *d++ = total; *d++ = 0;
+    *d++ = (uint8_t)(notify ? 3 : 2); *d++ = cfg_value; *d++ = 0; *d++ = 0x80; *d++ = 50;
+    d = standin_intf(d, CDC_STANDIN_INTF_IN,  USB_CLASS_CDC_DATA, fn->ep_in,  0x02, fn->mps_in,  0, false);
+    d = standin_intf(d, CDC_STANDIN_INTF_OUT, USB_CLASS_CDC_DATA, fn->ep_out, 0x02, fn->mps_out, 0, compact);
+    if (notify)
+        d = standin_intf(d, CDC_STANDIN_INTF_NOTIFY, USB_CLASS_CDC, fn->ep_notify, 0x03, fn->mps_notify, 8, false);
     return (size_t)(d - out);
 }
 

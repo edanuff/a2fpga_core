@@ -205,20 +205,32 @@ static void test_rtl8152_alt_config(void)
     CHECK(!fn.ncm && fn.ctrl_intf == 0 && fn.data_intf == 1 && fn.data_alt == 1);
     CHECK(fn.ep_in == 0x81 && fn.ep_out == 0x02 && fn.mps_in == 64 && fn.mps_out == 64);
     CHECK(fn.ep_notify == 0x83 && fn.mps_notify == 16 && fn.imac == 3 && fn.max_seg == 1514);
-    /* the 32-byte stand-in configuration the driver writes over the host
-     * library's cached configuration 1: data interface 1 alt 1 with the bulk
-     * pair, nothing else; it fits in configuration 1 (39 bytes) */
-    uint8_t synth[CDC_MIN_CONFIG_LEN + 4];
-    CHECK(cdc_build_min_config(&fn, 2, synth, sizeof(synth)) == CDC_MIN_CONFIG_LEN);
-    CHECK(CDC_MIN_CONFIG_LEN <= sizeof(rtl8152_cfg1));
-    CHECK(synth[0] == 9 && synth[1] == 0x02 && synth[2] == 32 && synth[3] == 0 && synth[4] == 2 && synth[5] == 2);
-    CHECK(synth[9] == 9 && synth[10] == 0x04 && synth[11] == 1 && synth[12] == 1 && synth[13] == 2 && synth[14] == 0x0a);
-    CHECK(synth[18] == 7 && synth[19] == 0x05 && synth[20] == 0x81 && synth[21] == 0x02 && synth[22] == 64 && synth[23] == 0);
-    CHECK(synth[25] == 7 && synth[26] == 0x05 && synth[27] == 0x02 && synth[28] == 0x02 && synth[29] == 64 && synth[30] == 0);
-    /* the walker reads the stand-in back as a plain data interface */
-    cdc_eth_fn_t back;
-    CHECK(!cdc_find_eth_function(synth, CDC_MIN_CONFIG_LEN, &back));      /* no control interface in it, by design */
-    CHECK(cdc_build_min_config(&fn, 2, synth, 16) == 0);
+    /* the stand-in the driver writes over the host library's cached
+     * configuration 1 (39 bytes): the compact form, OUT interface in the
+     * 7-byte shape, fits exactly */
+    uint8_t synth[CDC_STANDIN_LEN_3 + 4];
+    CHECK(sizeof(rtl8152_cfg1) == CDC_STANDIN_LEN_2C);
+    CHECK(cdc_build_standin_config(&fn, 2, synth, sizeof(rtl8152_cfg1)) == CDC_STANDIN_LEN_2C);
+    CHECK(synth[2] == CDC_STANDIN_LEN_2C && synth[4] == 2);
+    CHECK(synth[9] == 9 && synth[11] == CDC_STANDIN_INTF_IN && synth[13] == 1);
+    CHECK(synth[18] == 7 && synth[20] == 0x81 && synth[22] == 64);
+    CHECK(synth[25] == 7 && synth[26] == 0x04 && synth[27] == CDC_STANDIN_INTF_OUT && synth[28] == 0 && synth[29] == 1 && synth[30] == 0x0a);
+    CHECK(synth[32] == 7 && synth[33] == 0x05 && synth[34] == 0x02 && synth[35] == 0x02 && synth[36] == 64 && synth[37] == 0 && synth[38] == 0);
+    /* a walk by bLength over the compact form finds both endpoints */
+    { int i = 9, eps = 0, ifs = 0; while (i + 2 <= CDC_STANDIN_LEN_2C) { if (synth[i+1] == 0x04) ifs++; if (synth[i+1] == 0x05) eps++; i += synth[i]; } CHECK(ifs == 2 && eps == 2 && i == CDC_STANDIN_LEN_2C); }
+    /* with room for everything: three one-endpoint interfaces */
+    CHECK(cdc_build_standin_config(&fn, 2, synth, sizeof(synth)) == CDC_STANDIN_LEN_3);
+    CHECK(synth[0] == 9 && synth[1] == 0x02 && synth[2] == CDC_STANDIN_LEN_3 && synth[4] == 3 && synth[5] == 2);
+    CHECK(synth[9] == 9 && synth[10] == 0x04 && synth[11] == CDC_STANDIN_INTF_IN  && synth[13] == 1 && synth[14] == 0x0a);
+    CHECK(synth[18] == 7 && synth[19] == 0x05 && synth[20] == 0x81 && synth[21] == 0x02 && synth[22] == 64);
+    CHECK(synth[25] == 9 && synth[27] == CDC_STANDIN_INTF_OUT && synth[29] == 1);
+    CHECK(synth[34] == 7 && synth[36] == 0x02 && synth[37] == 0x02 && synth[38] == 64);
+    CHECK(synth[41] == 9 && synth[43] == CDC_STANDIN_INTF_NOTIFY && synth[46] == 0x02);
+    CHECK(synth[50] == 7 && synth[52] == 0x83 && synth[53] == 0x03 && synth[54] == 16 && synth[56] == 8);
+    /* exactly the two-interface budget: no notify interface */
+    CHECK(cdc_build_standin_config(&fn, 2, synth, CDC_STANDIN_LEN_2) == CDC_STANDIN_LEN_2);
+    CHECK(synth[2] == CDC_STANDIN_LEN_2 && synth[4] == 2);
+    CHECK(cdc_build_standin_config(&fn, 2, synth, CDC_STANDIN_LEN_2C - 1) == 0);
 }
 
 int main(void)

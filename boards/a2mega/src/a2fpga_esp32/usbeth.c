@@ -42,8 +42,13 @@ typedef struct {
     uint16_t vid, pid;
     cdc_eth_fn_t fn;
     uint8_t  mac[6];
-    uint8_t  host_intf[2];        /* interfaces claimed from the host library (active configuration) */
-    uint8_t  n_host;
+    /* host-side pipes, claimed through the stand-in descriptor's one-endpoint
+     * interfaces (CDC_STANDIN_INTF_*); each is one of the eight channels */
+    bool     in_claimed, out_claimed, notify_claimed;
+    bool     standin_notify;      /* the stand-in carries the notification interface */
+    uint8_t *active;              /* the library's cached active-configuration buffer (rewritten) */
+    uint8_t  saved[CDC_STANDIN_LEN_3];
+    size_t   saved_len;
     uint8_t  alt_cfg;             /* != 0: device switched to this configuration (see usbeth_attach_alt) */
     usb_transfer_t *xin;          /* the one outstanding bulk IN */
     usb_transfer_t *xnotify;      /* the one outstanding interrupt IN (or NULL) */
@@ -72,8 +77,27 @@ static volatile uint32_t s_ip;
 
 /* counters (CLI) */
 static volatile uint32_t s_rx_frames, s_tx_frames, s_rx_apple, s_tx_apple;
-static volatile uint32_t s_rx_drop_ring, s_tx_err, s_tx_inflight;
+static volatile uint32_t s_rx_drop_ring, s_tx_err, s_tx_inflight, s_tx_drop_ring;
 #define TX_INFLIGHT_MAX 8
+
+/* ---- egress ring (producers: main loop via usbeth_tx, lwIP via netif_transmit;
+ * consumer: usbeth_poll). Every frame leaves through the main loop so the
+ * OUT pipe can be claimed there on demand. ---- */
+#define ET_SLOTS 8                /* power of two */
+#define ET_MASK  (ET_SLOTS - 1)
+typedef struct { uint16_t len; bool apple; uint8_t buf[W5100_MAX_FRAME]; } tx_slot_t;
+static tx_slot_t s_tx[ET_SLOTS];
+static uint32_t  s_tx_head, s_tx_tail;
+static SemaphoreHandle_t s_tx_lock;        /* two producers */
+
+/* channel broker (usbhost.cpp): share mode = OUT pipe claimed only while
+ * frames are leaving, released after USBETH_OUT_IDLE_MS; hold = the broker
+ * has the OUT channel (storage burst), do not claim */
+static volatile bool s_share;
+static volatile bool s_out_hold;
+static int64_t       s_out_last_us;
+static SemaphoreHandle_t s_pipe_lock;      /* claim/release of the OUT pipe from two tasks */
+#define USBETH_OUT_IDLE_MS 100
 
 /* ---- ingress SPSC ring (producer: client task, consumer: main loop) ---- */
 #define ER_SLOTS 8
@@ -123,12 +147,13 @@ static esp_err_t ctrl_xfer(uint8_t bmRT, uint8_t bReq, uint16_t wVal, uint16_t w
  * esp_netif glue (ESP32's own IP on the wire)
  * ========================================================================= */
 static esp_err_t submit_out(const uint8_t *buf, size_t len);
+static bool tx_enqueue(const uint8_t *buf, size_t len, bool apple);
 
 static esp_err_t netif_transmit(void *h, void *buffer, size_t len)
 {
     (void)h;
     if (!s_present || !s_link_up) return ESP_FAIL;
-    return submit_out((const uint8_t *)buffer, len);
+    return tx_enqueue((const uint8_t *)buffer, len, false) ? ESP_OK : ESP_ERR_NO_MEM;
 }
 static void netif_free_rx(void *h, void *buffer) { (void)h; free(buffer); }
 
@@ -217,9 +242,26 @@ static void out_done_cb(usb_transfer_t *t)
     usb_host_transfer_free(t);
 }
 
+static bool tx_enqueue(const uint8_t *buf, size_t len, bool apple)
+{
+    if (!s_present || len < 14 || len > W5100_MAX_FRAME || !s_tx_lock) return false;
+    xSemaphoreTake(s_tx_lock, portMAX_DELAY);
+    uint32_t head = s_tx_head, tail = __atomic_load_n(&s_tx_tail, __ATOMIC_ACQUIRE);
+    bool ok = (head - tail) < ET_SLOTS;
+    if (ok) {
+        tx_slot_t *s = &s_tx[head & ET_MASK];
+        memcpy(s->buf, buf, len); s->len = (uint16_t)len; s->apple = apple;
+        __atomic_store_n(&s_tx_head, head + 1, __ATOMIC_RELEASE);
+    } else {
+        s_tx_drop_ring++;
+    }
+    xSemaphoreGive(s_tx_lock);
+    return ok;
+}
+
 static esp_err_t submit_out(const uint8_t *buf, size_t len)
 {
-    if (!s_present || !len) return ESP_FAIL;
+    if (!s_present || !len || !s_e.out_claimed) return ESP_FAIL;
     if (__atomic_load_n(&s_tx_inflight, __ATOMIC_RELAXED) >= TX_INFLIGHT_MAX) { s_tx_err++; return ESP_ERR_NO_MEM; }
     size_t need = s_e.fn.ncm ? (len + 64 + 2 * s_e.ntb.out_align + s_e.ntb.out_div) : len;
     usb_transfer_t *t = NULL;
@@ -335,17 +377,81 @@ static void release_all(void)
 {
     free_when_idle(&s_e.xin);
     free_when_idle(&s_e.xnotify);
-    while (s_e.n_host) usb_host_interface_release(s_e.client, s_e.dev, s_e.host_intf[--s_e.n_host]);
+    if (s_e.notify_claimed) { usb_host_interface_release(s_e.client, s_e.dev, CDC_STANDIN_INTF_NOTIFY); s_e.notify_claimed = false; }
+    if (s_e.out_claimed)    { usb_host_interface_release(s_e.client, s_e.dev, CDC_STANDIN_INTF_OUT);    s_e.out_claimed = false; }
+    if (s_e.in_claimed)     { usb_host_interface_release(s_e.client, s_e.dev, CDC_STANDIN_INTF_IN);     s_e.in_claimed = false; }
 }
 
-static bool claim_host_intf(uint8_t intf, uint8_t alt)
+static bool claim_host_intf(uint8_t intf)
 {
-    if (s_e.n_host >= 2) return false;
-    if (usb_host_interface_claim(s_e.client, s_e.dev, intf, alt) != ESP_OK) {
-        ESP_LOGW(TAG, "claim interface %u alt %u failed", intf, alt);
+    if (usb_host_interface_claim(s_e.client, s_e.dev, intf, 0) != ESP_OK) {
+        ESP_LOGW(TAG, "claim stand-in interface %u failed (no host channel?)", intf);
         return false;
     }
-    s_e.host_intf[s_e.n_host++] = intf;
+    return true;
+}
+
+/* Install the stand-in over the library's cached active configuration (see
+ * usbeth_attach_alt for why), remembering the original bytes. */
+static bool install_standin(const uint8_t *active, size_t active_len, uint8_t cfg_value)
+{
+    uint8_t synth[CDC_STANDIN_LEN_3];
+    size_t n = cdc_build_standin_config(&s_e.fn, cfg_value, synth, active_len < sizeof(synth) ? active_len : sizeof(synth));
+    if (!n) { ESP_LOGW(TAG, "configuration too short for the stand-in (%u bytes)", (unsigned)active_len); return false; }
+    s_e.active = (uint8_t *)active;
+    s_e.saved_len = n;
+    memcpy(s_e.saved, active, n);
+    memcpy((void *)active, synth, n);
+    s_e.standin_notify = (n == CDC_STANDIN_LEN_3);
+    if (!s_e.standin_notify) s_e.fn.ep_notify = 0;
+    return true;
+}
+static void restore_standin(void)
+{
+    if (s_e.active && s_e.saved_len) memcpy(s_e.active, s_e.saved, s_e.saved_len);
+    s_e.active = NULL; s_e.saved_len = 0;
+}
+
+/* OUT pipe claim/release (pipe lock held by the caller). */
+static bool out_claim_locked(void)
+{
+    if (s_e.out_claimed) return true;
+    if (!s_present && !s_e.dev) return false;
+    if (!claim_host_intf(CDC_STANDIN_INTF_OUT)) return false;
+    s_e.out_claimed = true;
+    return true;
+}
+static bool out_release_locked(uint32_t wait_ms)
+{
+    if (!s_e.out_claimed) return true;
+    for (uint32_t w = 0; __atomic_load_n(&s_tx_inflight, __ATOMIC_RELAXED) && w < wait_ms; w += 5)
+        vTaskDelay(pdMS_TO_TICKS(5));
+    if (__atomic_load_n(&s_tx_inflight, __ATOMIC_RELAXED)) return false;
+    if (usb_host_interface_release(s_e.client, s_e.dev, CDC_STANDIN_INTF_OUT) != ESP_OK) return false;
+    s_e.out_claimed = false;
+    return true;
+}
+
+/* Claims common to both attach paths: IN (required), OUT (unless the broker
+ * is in share mode: then on demand), NOTIFY (if present and a channel is
+ * left; the link is assumed up without it). */
+static bool claim_pipes(void)
+{
+    if (!claim_host_intf(CDC_STANDIN_INTF_IN)) {
+        osd_log("USB ETH: %04X:%04X: NO HOST CHANNELS", s_e.vid, s_e.pid);
+        return false;
+    }
+    s_e.in_claimed = true;
+    if (!s_share) {
+        xSemaphoreTake(s_pipe_lock, portMAX_DELAY);
+        bool ok = out_claim_locked();
+        xSemaphoreGive(s_pipe_lock);
+        if (!ok) { osd_log("USB ETH: %04X:%04X: NO HOST CHANNEL FOR TX", s_e.vid, s_e.pid); return false; }
+    }
+    if (s_e.fn.ep_notify) {
+        if (claim_host_intf(CDC_STANDIN_INTF_NOTIFY)) s_e.notify_claimed = true;
+        else { ESP_LOGW(TAG, "no host channel for the notification pipe; link assumed up"); s_e.fn.ep_notify = 0; }
+    }
     return true;
 }
 
@@ -427,9 +533,11 @@ static bool start_function(void)
     return true;
 }
 
+static void ensure_locks(void);
 bool usbeth_attach(void *client, void *dev, const uint8_t *cfg, size_t cfg_len,
                    uint8_t ctrl_intf, uint16_t vid, uint16_t pid)
 {
+    ensure_locks();
     if (s_present || s_e.dev) { ESP_LOGW(TAG, "adapter already attached; ignoring %04X:%04X", vid, pid); return false; }
     memset(&s_e, 0, sizeof(s_e));
     s_e.client = (usb_host_client_handle_t)client;
@@ -446,23 +554,18 @@ bool usbeth_attach(void *client, void *dev, const uint8_t *cfg, size_t cfg_len,
              fn->ncm ? "NCM" : "ECM", fn->ctrl_intf, fn->data_intf, fn->data_alt,
              fn->ep_in, fn->mps_in, fn->ep_out, fn->mps_out, fn->ep_notify, fn->imac);
 
-    /* Data interface first (two bulk pipes, essential). The control
-     * interface's notification pipe is a nicety: with the ESP32-S3's eight
-     * host channels shared by hub, stick and this adapter it may not fit, and
-     * the class requests reach the control interface through EP0 anyway. */
-    if (!claim_host_intf(fn->data_intf, fn->data_alt)) {
-        osd_log("USB ETH: %04X:%04X: NO HOST CHANNELS", vid, pid);
-        goto fail;
-    }
-    if (fn->ep_notify && !claim_host_intf(fn->ctrl_intf, 0)) {
-        ESP_LOGW(TAG, "no host channel for the notification pipe; link assumed up");
-        s_e.fn.ep_notify = 0;
-    }
+    /* The library's cached descriptor is replaced by the stand-in so each
+     * pipe is its own claim (channel budget, see the header). `cfg` is the
+     * library's own buffer: usbhost.cpp passes the pointer
+     * usb_host_get_active_config_descriptor() returned. */
+    if (!install_standin(cfg, cfg_len, 1)) goto fail;
+    if (!claim_pipes()) goto fail;
     if (!start_function()) goto fail;
     return true;
 
 fail:
     release_all();
+    restore_standin();
     memset(&s_e, 0, sizeof(s_e));
     return false;
 }
@@ -476,29 +579,25 @@ fail:
  *   2. SET_CONFIGURATION on the device;
  *   3. overwrite the library's cached copy of the active configuration (the
  *      buffer usb_host_get_active_config_descriptor() points at, which the
- *      library parses on every interface claim/release) with a 32-byte
- *      configuration that lists only the function's data interface and its
- *      two bulk endpoints -- it always fits, a vendor configuration with a
- *      bulk pair is at least that long;
- *   4. claim that data interface: exactly two pipes.
+ *      library parses on every interface claim/release) with the stand-in
+ *      (cdc_build_standin_config: one interface per endpoint, compact form
+ *      when the real descriptor is only 39 bytes long);
+ *   4. claim the pipes through it.
  * Nothing else in the library reads that buffer afterwards (it is freed
  * with the device). The CDC control requests go to the control interface
- * through EP0 and need no claim. No notification pipe: the ESP32-S3 has
- * eight host channels (one per pipe, for the life of the device), and with
- * a hub (2) and a stick (3) the adapter gets EP0 + two bulk = 3; the link is
- * assumed up after USBETH_LINK_ASSUME_MS. */
+ * through EP0 and need no claim. */
 bool usbeth_attach_alt(void *client, void *dev, const uint8_t *active, size_t active_len,
                        uint8_t num_configs, uint16_t vid, uint16_t pid)
 {
+    ensure_locks();
     if (s_present || s_e.dev) return false;
-    if (num_configs < 2 || active_len < CDC_MIN_CONFIG_LEN) return false;
+    if (num_configs < 2 || active_len < CDC_STANDIN_LEN_2C) return false;
     memset(&s_e, 0, sizeof(s_e));
     s_e.client = (usb_host_client_handle_t)client;
     s_e.dev    = (usb_device_handle_t)dev;
     s_e.vid = vid; s_e.pid = pid;
 
     static uint8_t cfgbuf[512];
-    uint8_t saved[CDC_MIN_CONFIG_LEN], synth[CDC_MIN_CONFIG_LEN];
     for (uint8_t cv = 2; cv <= num_configs && cv <= 4; cv++) {
         size_t got = 0;
         if (ctrl_xfer(0x80, 0x06, (uint16_t)(0x0200 | (cv - 1)), 0, 9, cfgbuf, &got) != ESP_OK || got < 9) continue;
@@ -507,30 +606,24 @@ bool usbeth_attach_alt(void *client, void *dev, const uint8_t *active, size_t ac
         if (ctrl_xfer(0x80, 0x06, (uint16_t)(0x0200 | (cv - 1)), 0, (uint16_t)total, cfgbuf, &got) != ESP_OK || got < total) continue;
         cdc_eth_fn_t fn;
         if (!cdc_find_eth_function(cfgbuf, total, &fn)) continue;
-        if (!cdc_build_min_config(&fn, cv, synth, sizeof(synth))) continue;
 
         if (ctrl_xfer(0x00, 0x09, cv, 0, 0, NULL, NULL) != ESP_OK) {         /* SET_CONFIGURATION */
             ESP_LOGW(TAG, "SET_CONFIGURATION(%u) failed", cv);
             continue;
         }
         vTaskDelay(pdMS_TO_TICKS(20));
-        memcpy(saved, active, CDC_MIN_CONFIG_LEN);
-        memcpy((void *)active, synth, CDC_MIN_CONFIG_LEN);                   /* see the comment above */
         s_e.fn = fn;
-        s_e.fn.ep_notify = 0;
         s_e.alt_cfg = cv;
-        ESP_LOGI(TAG, "%04X:%04X: switched to configuration %u (%s), data interface %u alt %u",
-                 vid, pid, cv, fn.ncm ? "NCM" : "ECM", fn.data_intf, fn.data_alt);
-        if (!claim_host_intf(fn.data_intf, fn.data_alt)) {
-            osd_log("USB ETH: %04X:%04X CFG %u: NO HOST CHANNELS", vid, pid, cv);
-            goto fail;
-        }
+        if (!install_standin(active, active_len, cv)) goto fail;
+        ESP_LOGI(TAG, "%04X:%04X: switched to configuration %u (%s), stand-in %u bytes%s",
+                 vid, pid, cv, fn.ncm ? "NCM" : "ECM", (unsigned)s_e.saved_len, s_e.standin_notify ? "" : " (no notify)");
+        if (!claim_pipes()) goto fail;
         if (!start_function()) goto fail;
         return true;
 
 fail:
         release_all();
-        memcpy((void *)active, saved, CDC_MIN_CONFIG_LEN);
+        restore_standin();
         ctrl_xfer(0x00, 0x09, 1, 0, 0, NULL, NULL);  /* back to the configuration the library believes in */
         memset(&s_e, 0, sizeof(s_e));
         return false;
@@ -545,9 +638,12 @@ void usbeth_detach(void *dev)
     s_present = false;
     s_link_up = false; s_link_known = false; s_netif_link = false;
     netif_stop();
+    xSemaphoreTake(s_pipe_lock, portMAX_DELAY);
     release_all();
     memset(&s_e, 0, sizeof(s_e));
+    xSemaphoreGive(s_pipe_lock);
     s_rx_head = s_rx_tail = 0;
+    xSemaphoreTake(s_tx_lock, portMAX_DELAY); s_tx_head = s_tx_tail = 0; xSemaphoreGive(s_tx_lock);
     osd_log("USB ETH: ADAPTER REMOVED");
 }
 
@@ -577,6 +673,31 @@ void usbeth_poll(void)
         if (lg & 0x02) osd_log("USB ETH: LINK DOWN");
         if (lg & 0x04) { uint32_t ip = s_ip; osd_log("USB ETH: IP %u.%u.%u.%u", ip & 0xFF, (ip >> 8) & 0xFF, (ip >> 16) & 0xFF, ip >> 24); }
         if (lg & 0x08) osd_log("USB ETH: IP LOST");
+    }
+
+    /* egress: claim the OUT pipe when there is something to send (always
+     * claimed outside share mode), release it after USBETH_OUT_IDLE_MS in
+     * share mode so a storage burst can have the channel */
+    if (s_present && s_pipe_lock) {
+        uint32_t th = __atomic_load_n(&s_tx_head, __ATOMIC_ACQUIRE);
+        uint32_t tt = s_tx_tail;
+        xSemaphoreTake(s_pipe_lock, portMAX_DELAY);
+        if (tt != th && !s_out_hold && out_claim_locked()) {
+            while (tt != th && __atomic_load_n(&s_tx_inflight, __ATOMIC_RELAXED) < TX_INFLIGHT_MAX) {
+                tx_slot_t *s = &s_tx[tt & ET_MASK];
+                if (submit_out(s->buf, s->len) == ESP_OK && s->apple) s_tx_apple++;
+                tt++;
+                __atomic_store_n(&s_tx_tail, tt, __ATOMIC_RELEASE);
+                th = __atomic_load_n(&s_tx_head, __ATOMIC_ACQUIRE);
+            }
+            s_out_last_us = esp_timer_get_time();
+        } else if (!s_share && !s_out_hold && tt == th) {
+            out_claim_locked();                       /* non-share mode: keep it claimed */
+        }
+        if (s_share && s_e.out_claimed && tt == th &&
+            esp_timer_get_time() - s_out_last_us > (int64_t)USBETH_OUT_IDLE_MS * 1000)
+            out_release_locked(0);
+        xSemaphoreGive(s_pipe_lock);
     }
 
     uint32_t tail = __atomic_load_n(&s_rx_tail, __ATOMIC_RELAXED);
@@ -621,8 +742,32 @@ void usbeth_tx(const uint8_t *frame, uint32_t len)
     if (s_apple_valid) inner = s_apple_mac;
     else if (w5100_get_mac(apple)) inner = apple;
     wifi_bridge_fixup_egress(buf, (uint16_t)len, inner, s_e.mac);
-    if (submit_out(buf, len) == ESP_OK) s_tx_apple++;
+    tx_enqueue(buf, len, true);
 }
+
+/* ---- channel broker (usbhost.cpp) ---- */
+static void ensure_locks(void)
+{
+    if (!s_tx_lock)   s_tx_lock   = xSemaphoreCreateMutex();
+    if (!s_pipe_lock) s_pipe_lock = xSemaphoreCreateMutex();
+}
+void usbeth_set_share(bool on)
+{
+    ensure_locks();
+    s_share = on;
+    ESP_LOGI(TAG, "share mode %s", on ? "on (OUT pipe on demand)" : "off");
+}
+bool usbeth_out_hold(bool hold)
+{
+    ensure_locks();
+    xSemaphoreTake(s_pipe_lock, portMAX_DELAY);
+    s_out_hold = hold;
+    bool ok = true;
+    if (hold && s_e.dev) ok = out_release_locked(200);
+    xSemaphoreGive(s_pipe_lock);
+    return ok;
+}
+bool usbeth_out_claimed(void) { return s_e.out_claimed; }
 
 void usbeth_apple_counts(uint32_t *rx, uint32_t *tx)
 {
@@ -640,5 +785,5 @@ void usbeth_status(char *buf, size_t cap)
              s_link_up ? (s_link_known ? "UP" : "UP?") : "DOWN",
              ip & 0xFF, (ip >> 8) & 0xFF, (ip >> 16) & 0xFF, ip >> 24,
              (unsigned long)s_rx_frames, (unsigned long)s_rx_apple, (unsigned long)s_rx_drop_ring,
-             (unsigned long)s_tx_frames, (unsigned long)s_tx_apple, (unsigned long)s_tx_err);
+             (unsigned long)s_tx_frames, (unsigned long)s_tx_apple, (unsigned long)s_tx_err + (unsigned long)s_tx_drop_ring);
 }

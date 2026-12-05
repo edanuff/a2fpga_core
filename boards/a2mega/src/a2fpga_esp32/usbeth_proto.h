@@ -77,16 +77,35 @@ bool cdc_parse_eth_function(const uint8_t *cfg, size_t len, uint8_t ctrl_intf, c
  * CDC-ECM). Returns false if the configuration has none. */
 bool cdc_find_eth_function(const uint8_t *cfg, size_t len, cdc_eth_fn_t *out);
 
-/* Build the smallest configuration descriptor that still describes the
- * function's data interface: configuration header, the data interface's
- * alternate setting with its bulk IN and bulk OUT endpoints, nothing else
- * (32 bytes). usbeth.c writes it over the host library's cached copy of the
- * active configuration (which it parses on every interface claim) so that a
- * claim of (data_intf, data_alt) allocates exactly two pipes -- the ESP32-S3
- * has eight host channels in all, one per pipe. Returns the length written
- * (CDC_MIN_CONFIG_LEN), 0 if cap is too small. */
-#define CDC_MIN_CONFIG_LEN 32
-size_t cdc_build_min_config(const cdc_eth_fn_t *fn, uint8_t cfg_value, uint8_t *out, size_t cap);
+/* Build a stand-in configuration descriptor for the host library's cache:
+ * it lists the function's endpoints as SEPARATE one-endpoint interfaces so
+ * each pipe can be claimed and released on its own (the ESP32-S3 has eight
+ * host channels in all, one per pipe, and the broker in usbhost.cpp trades
+ * them between devices):
+ *   interface CDC_STANDIN_INTF_IN     alt 0  bulk IN            (always)
+ *   interface CDC_STANDIN_INTF_OUT    alt 0  bulk OUT           (always)
+ *   interface CDC_STANDIN_INTF_NOTIFY alt 0  interrupt IN       (if fn->ep_notify and cap allows)
+ * usbeth.c writes it over the library's cached copy of the active
+ * configuration (parsed on every interface claim/release; nothing else reads
+ * it afterwards) -- it never exceeds the real descriptor's length when that
+ * has at least a bulk pair in one interface (32 bytes) and a control
+ * interface with its interrupt endpoint (57 bytes). Returns the length
+ * written (CDC_STANDIN_LEN_2 or CDC_STANDIN_LEN_3), 0 if cap < CDC_STANDIN_LEN_2
+ * or the function has no data endpoints. */
+#define CDC_STANDIN_INTF_IN      0
+#define CDC_STANDIN_INTF_OUT     1
+#define CDC_STANDIN_INTF_NOTIFY  2
+#define CDC_STANDIN_LEN_2        41
+#define CDC_STANDIN_LEN_3        57
+/* Compact form, 39 bytes: when the real configuration is shorter than 41
+ * bytes (Realtek RTL8152 configuration 1: one interface, three endpoints,
+ * 39 bytes) the OUT interface descriptor is emitted with bLength 7, i.e.
+ * without bInterfaceProtocol/iInterface. The host library's walkers advance
+ * by bLength and read only bytes 2..4 (number, alt, endpoint count) of an
+ * interface descriptor, so this parses; it is used only when nothing else
+ * fits and is checked on hardware (the claim succeeds or fails loudly). */
+#define CDC_STANDIN_LEN_2C       39
+size_t cdc_build_standin_config(const cdc_eth_fn_t *fn, uint8_t cfg_value, uint8_t *out, size_t cap);
 
 /* Decode an ECM iMACAddress string descriptor (bLength, 0x03, 12 UTF-16LE
  * hex digits) into 6 bytes. Returns false if malformed or all-zero. */
