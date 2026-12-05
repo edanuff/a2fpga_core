@@ -322,3 +322,19 @@ and 0.43 MHz under the ROM_BRAM core and 26 ticks under the GS Turbo's published
 best full-core number so far: 50.42 MHz average, 185.6 % improvement.
 After the benchmark-to-Launcher transition (the dashes' case) SHR rows 100-199 were dumped from the
 shadow: no zero byte inside the $DD dither, render unbroken — the issue-delay-0 fix holds on this core.
+
+
+**The issue-point A/B/A (12-05 16:00-16:45, same session, `gs set 2 <n>` at runtime):** the SANE delta to
+the accelerator-only card is the dashes' fix, nothing else. Delay 1 (the issue point of every build
+before 12-04), five runs: 19.8 / 55.4 / **27.2 / 89.8** / 96.0 / 74.4 = 362.6 ticks, 50.76 MHz — the card's
+27.2 / 89.8 / 50.75 exactly. Delay 0 (the power-up default), five runs: 19.8 / 55.2 / 27.6 / 91.2 / 96.2 /
+74.6 = 364.6, 50.52 MHz, the morning's 27.6 / 91.5 reproduced to tenths. A single run at delay 1 before
+the two five-run legs gave 363 / 50.54. The spine beside the accelerator costs nothing on the bus; the
+0.4 and 1.4 ticks are the cycles the FPI now sees in time and runs at its own speed, the same cycles whose
+writes it dropped from the shadow before — and at delay 1 the Launcher transition came up with blotches
+over the whole desktop, not the 30-40 dashes of 12-04. The structural comparison before the A/B had found
+the accelerator in the full core identical to the card's: the same gs_accel parameters (EXP_DDR, 126
+banks, 16-byte lines, NEAR_KW 9, ROM and banks 00/01 in block RAM, the E0/E1 copy), 105 MHz, the 324 /
+81 MHz DDR3 clock, a private 2-port arbiter and nothing else on the DDR3 in the PSRAM-spine build. The
+remaining 0.6 / 0.2 ticks to the GS Turbo's rounded 27 / 91 are the price of the writes the Mega II must
+see; the levers above (a 32 KB near memory, line interleave) address a different cost and stay on the shelf.
