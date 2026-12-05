@@ -47,7 +47,7 @@
 // Clocks (all from one PLL, rising edges aligned):
 //   clk         user / arbiter clock (54 MHz on a2p25)
 //   clk_mem     2 x clk — HyperBus CK rate (108 MHz)
-//   clk_mem_90  clk_mem + 90 deg — drives CK
+//   clk_mem_90  clk_mem + 90 deg — drives CK (CK_MODE 0; unused in CK_MODE 1)
 //   clk_cap     read capture clock, normally = clk_mem
 //
 // One 32-bit user word = 2 CK cycles (4 bytes, x8 DDR) = 1 clk cycle, so a
@@ -196,6 +196,7 @@
 //   - Write buffer: 16 x 36 bits of FFs (the GW5A-25 has no LUT RAM).
 //   - ck_en goes clk_mem posedge -> clk_mem_90 negedge (3T/4, the long
 //     fabric hop from the FSM to the PHY) -> clk_mem_90 ODDR (T/2, local).
+//     In CK_MODE 1 it goes straight into a clk_mem ODDR (T), like the data.
 //
 // ---------------------------------------------------------------------------
 // Xccela / OPI PSRAM (PROTOCOL = 1 or 2)
@@ -281,7 +282,12 @@ module hyperram_ctrl #(
     // transaction (done and the first rvalid come one clk later). For dies
     // where the cone misses the one-clk_mem-period budget: the GW5AST-138B
     // missed it by 0.9 ns at CK 100 (2026-11-27). 0 = the a2p25 behaviour.
-    parameter HS_RETIME       = 0
+    parameter HS_RETIME       = 0,
+    // PHY CK clocking (hyperram_phy_gw5a header): 0 = CK ODDR on clk_mem_90,
+    // 1 = CK ODDR on clk_mem + a static CK_DLY-tap output delay, so CK and
+    // data share one clock tree and clk_mem_90 is unused.
+    parameter CK_MODE         = 0,
+    parameter CK_DLY          = 184
 ) (
     input  wire                      clk,
     input  wire                      clk_mem,
@@ -980,7 +986,10 @@ module hyperram_ctrl #(
     // PHY
     // =====================================================================
     logic dly_load_r;
-    hyperram_phy_gw5a u_phy (
+    hyperram_phy_gw5a #(
+        .CK_MODE (CK_MODE),
+        .CK_DLY  (CK_DLY)
+    ) u_phy (
         .clk_mem    (clk_mem),
         .clk_mem_90 (clk_mem_90),
         .clk_cap    (clk_cap),
