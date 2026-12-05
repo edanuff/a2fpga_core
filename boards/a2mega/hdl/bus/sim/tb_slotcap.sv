@@ -72,7 +72,7 @@ module tb_slotcap;
         .clk(clk), .rst_n(rst_n), .clr_i(slotcap_clr), .rec_all_i(1'b0), .rec_ns_i(rec_ns),
         .cyc_evt_i(cyc_evt), .cyc_addr_i(cyc_addr), .cyc_wr_i(cyc_wr), .cyc_m2sel_n_a_i(cyc_m2sel_n_a), .cyc_m2sel_n_d_i(cyc_m2sel_n_d),
         .cyc_m2b0_q_i(cyc_m2b0_q), .cyc_m2b0_d_i(cyc_m2b0_d), .cyc_data_i(cyc_data), .stamp_i(stamp),
-        .ok_cnt_o(chk_ok), .m2sel_missed_cnt_o(chk_m2sel_missed), .m2sel_late_cnt_o(chk_m2sel_late), .m2b0_wrong_cnt_o(chk_m2b0_wrong),
+        .ok_cnt_o(chk_ok), .m2sel_missed_cnt_o(chk_m2sel_missed), .m2sel_early_cnt_o(chk_m2sel_late), .m2b0_wrong_cnt_o(chk_m2b0_wrong),
         .data_wrong_cnt_o(chk_data_wrong), .not_seen_cnt_o(chk_not_seen), .echo_cnt_o(chk_echo),
         .fault_rec_o(chk_fault_rec), .fault_n_o(chk_fault_n), .first_ok_stamp_o(chk_first_ok), .ok_prev_o(chk_ok_prev),
         .tl_trig_o(chk_trig), .fifo_level_o(chk_level));
@@ -224,17 +224,25 @@ module tb_slotcap;
         c_data_late = 1'b0;
         expect_u("T10 DATA_WRONG", chk_data_wrong, 1); expect_u("T10 rec0 class", chk_fault_rec[30:28], 3); expect_u("T10 rec0 sampled data", chk_fault_rec[55:48], 8'h00);
         expect_u("T10 rec0 posted data", chk_fault_rec[23:16], 8'hDD);
-        $display("---- T11 /M2SEL only between the samples: M2SEL_MISSED, high at the data sample too (not LATE)");
+        $display("---- T11 /M2SEL only between the samples, then the selected cycle: M2SEL_EARLY, the entry kept, then SEEN_OK");
         clear();
         post(24'h017803, 8'hDD, 1);
         slot_write(16'h7803, 8'hDD, 440.0, T_PHASE + 200.0, Q3_FALL - 70.0, Q3_FALL + 70.0);
-        expect_u("T11 M2SEL_MISSED", chk_m2sel_missed, 1); expect_u("T11 M2SEL_LATE", chk_m2sel_late, 0); expect_u("T11 rec0 class", chk_fault_rec[30:28], 1);
-        expect_u("T11 rec0 samples m2sel_n@addr", chk_fault_rec[63], 1); expect_u("T11 rec0 samples m2sel_n@data", chk_fault_rec[62], 1);
-        $display("---- T12 /M2SEL late and held to the data sample: M2SEL_MISSED + M2SEL_LATE");
+        expect_u("T11 M2SEL_EARLY", chk_m2sel_late, 1); expect_u("T11 M2SEL_MISSED", chk_m2sel_missed, 0); expect_u("T11 records", chk_fault_n, 0);
+        expect_u("T11 level", chk_level, 1);
+        slot_write(16'h7803, 8'hDD, 40.0, 2.0*T_PHASE - 20.0, Q3_FALL - 70.0, Q3_FALL + 70.0);
+        expect_u("T11 OK", chk_ok, 1); expect_u("T11 M2SEL_MISSED after", chk_m2sel_missed, 0); expect_u("T11 level after", chk_level, 0);
+        $display("---- T12 /M2SEL late and held to the data sample, never a selected cycle: M2SEL_EARLY, then M2SEL_MISSED by timeout with the sighting as the record's bus cycle");
         clear();
         post(24'h017804, 8'hDD, 1);
         slot_write(16'h7804, 8'hDD, 440.0, 2.0*T_PHASE - 20.0, Q3_FALL - 70.0, Q3_FALL + 70.0);
-        expect_u("T12 M2SEL_MISSED", chk_m2sel_missed, 1); expect_u("T12 M2SEL_LATE", chk_m2sel_late, 1); expect_u("T12 rec0 samples m2sel_n@data", chk_fault_rec[62], 0);
+        expect_u("T12 M2SEL_EARLY", chk_m2sel_late, 1); expect_u("T12 M2SEL_MISSED before", chk_m2sel_missed, 0);
+        settle_timeout();
+        expect_u("T12 M2SEL_MISSED", chk_m2sel_missed, 1); expect_u("T12 NOT_SEEN", chk_not_seen, 0); expect_u("T12 records", chk_fault_n, 1);
+        expect_u("T12 rec0 class", chk_fault_rec[30:28], 1); expect_u("T12 rec0 addr", chk_fault_rec[15:0], 16'h7804);
+        expect_u("T12 rec0 bus valid", chk_fault_rec[56], 1); expect_u("T12 rec0 bus write", chk_fault_rec[57], 1);
+        expect_u("T12 rec0 bus addr", chk_fault_rec[47:32], 16'h7804);
+        expect_u("T12 rec0 bus m2sel_n@addr", chk_fault_rec[63], 1); expect_u("T12 rec0 bus m2sel_n@data", chk_fault_rec[62], 0);
         $display("---- T13 a lost write (never on the slot) followed by the next write's cycle: NOT_SEEN by the next, then SEEN_OK");
         clear();
         post(24'h017805, 8'hDD, 1);
@@ -302,13 +310,9 @@ module tb_slotcap;
         expect_u("T22 E1", e1_cnt, 1); expect_u("T22 OK before timeout", chk_ok, 0); expect_u("T22 level", chk_level, 1);
         settle_timeout();
         expect_u("T22 NOT_SEEN", chk_not_seen, 1); expect_u("T22 OK", chk_ok, 0);
-        // ---- T23: records take NOT_SEEN only (window 60 bit 5): an M2SEL_MISSED fault leaves no record,
-        //          the NOT_SEEN that follows is record 0 and carries the bus cycle in its place
-        $display("---- T23 records take NOT_SEEN only: a missed /M2SEL leaves no record, the late R/W's read is record 0");
+        // ---- T23: records take NOT_SEEN / M2SEL_MISSED only (window 60 bit 5), both carrying the bus cycle in the write's place
+        $display("---- T23 records take NOT_SEEN / MISSED only: the late R/W's read is record 0 (NOT_SEEN), the unselected sighting record 1 (MISSED)");
         clear(); rec_ns = 1'b1;
-        post(24'h017A00, 8'h11, 1);
-        slot_write(16'h7A00, 8'h11, -1.0, -1.0, Q3_FALL - 70.0, Q3_FALL + 70.0);   // /M2SEL never low
-        expect_u("T23 M2SEL_MISSED", chk_m2sel_missed, 1); expect_u("T23 records after a missed", chk_fault_n, 0);
         post(24'h017A02, 8'h22, 1);
         c_rw_late = 1'b1;
         slot_write(16'h7A02, 8'h5A, 40.0, 2.0*T_PHASE - 20.0, Q3_FALL - 70.0, Q3_FALL + 70.0);   // a READ at the address
@@ -318,6 +322,13 @@ module tb_slotcap;
         expect_u("T23 rec0 class", chk_fault_rec[30:28], 4); expect_u("T23 rec0 addr", chk_fault_rec[15:0], 16'h7A02);
         expect_u("T23 rec0 bus valid", chk_fault_rec[56], 1); expect_u("T23 rec0 bus write", chk_fault_rec[57], 0);
         expect_u("T23 rec0 bus addr", chk_fault_rec[47:32], 16'h7A02); expect_u("T23 rec0 bus data", chk_fault_rec[55:48], 8'h5A);
+        post(24'h017A00, 8'h11, 1);
+        slot_write(16'h7A00, 8'h11, -1.0, -1.0, Q3_FALL - 70.0, Q3_FALL + 70.0);   // /M2SEL never low
+        expect_u("T23 M2SEL_EARLY", chk_m2sel_late, 1); expect_u("T23 records after the sighting", chk_fault_n, 1);
+        settle_timeout();
+        expect_u("T23 M2SEL_MISSED", chk_m2sel_missed, 1); expect_u("T23 records after the miss", chk_fault_n, 2);
+        expect_u("T23 rec1 class", chk_fault_rec[94:92], 1); expect_u("T23 rec1 addr", chk_fault_rec[79:64], 16'h7A00);
+        expect_u("T23 rec1 bus write", chk_fault_rec[121], 1); expect_u("T23 rec1 bus addr", chk_fault_rec[111:96], 16'h7A00);
         rec_ns = 1'b0;
         if (errors == 0) $display("PASS"); else $display("FAIL: %0d errors", errors);
         $finish;

@@ -390,7 +390,7 @@ void slotcap_format_all(const uint8_t b[SLOTCAP_LEN], uint32_t posted, void (*ou
         out(ctx, l);
     }
     /* 4: the scoreboard: the socket's writes against the slot cycle as sampled */
-    snprintf(l, sizeof(l), "SLOTCAP SCORE SEEN_OK %lu M2SEL_MISSED %lu (LATE %lu) M2B0_WRONG %lu DATA_WRONG %lu NOT_SEEN %lu ECHO %lu fifo %u first-ok stamp %04X",
+    snprintf(l, sizeof(l), "SLOTCAP SCORE SEEN_OK %lu M2SEL_MISSED %lu (EARLY %lu, kept) M2B0_WRONG %lu DATA_WRONG %lu NOT_SEEN %lu ECHO %lu fifo %u first-ok stamp %04X",
              U24(b, 34), U24(b, 37), U24(b, 40), U24(b, 43), U24(b, 46), U24(b, 49), U24(b, 52), b[55] & 0x0F, U16(b, 56));
     out(ctx, l);
     snprintf(l, sizeof(l), "SLOTCAP SEEN_OK by predecessor: park %u sync-read %u sync-write %u posted %u",
@@ -408,11 +408,11 @@ void slotcap_format_all(const uint8_t b[SLOTCAP_LEN], uint32_t posted, void (*ou
         /* r[7] bits 3/2 (cores from 2026-12-04 21:30): the write was posted / its bank is E0/E1 */
         const char *wk = (r[7] & 0x08) ? "posted" : "sync";
         const char *bk = (r[7] & 0x04) ? ((r[3] & 0x08) ? "E1" : "E0") : ((r[3] & 0x08) ? "01" : "00");
-        if (k == 4 && (r[7] & 0x01))   /* cores from 2026-12-04 22:00: the bus cycle in the write's place */
+        if ((k == 4 || k == 1) && (r[7] & 0x01))   /* cores from 2026-12-04 22:00: the bus cycle in the write's place (MISSED too from 12-05) */
             snprintf(l, sizeof(l), "SLOTCAP FAULT %u: %s %s %s/%02X%02X=%02X; the bus showed a %s at %02X%02X data %02X: m2sel_n@addr=%u @data=%u m2b0@latch=%u @data=%u; before it: %s bank%u", i, kind[k],
                      wk, bk, r[1], r[0], r[2], (r[7] & 0x02) ? "WRITE" : "READ", r[5], r[4], r[6],
                      (r[7] >> 7) & 1, (r[7] >> 6) & 1, (r[7] >> 5) & 1, (r[7] >> 4) & 1, pcls[(r[3] >> 1) & 3], r[3] & 1);
-        else if (k == 4)
+        else if (k == 4 || k == 1)
             snprintf(l, sizeof(l), "SLOTCAP FAULT %u: %s %s %s/%02X%02X=%02X stamp %04X (no slot cycle at all in its window); before it: %s bank%u", i, kind[k],
                      wk, bk, r[1], r[0], r[2], U16(r, 4), pcls[(r[3] >> 1) & 3], r[3] & 1);
         else
@@ -440,7 +440,7 @@ static void slotcap_cfg_line(int fd)
     uint8_t c = gs_rd(SLOTCAP_IDX + 2);
     if (c & 0x80) tn_printf(fd, "SLOTCAP M2B0 sample: count mode, %u clks into PH1 (~%u ns raw)\r\n", c & 0x3F, (unsigned)((c & 0x3F) * 185 / 10));
     else          tn_printf(fd, "SLOTCAP M2B0 sample: the raw pin at the Q3 fall in PH1 (power-up; window 60 = 0x%02X)\r\n", c);
-    tn_printf(fd, "SLOTCAP records take: %s%s\r\n", (c & 0x40) ? "any write" : "posted writes", (c & 0x20) ? ", NOT_SEEN faults only" : "");
+    tn_printf(fd, "SLOTCAP records take: %s%s\r\n", (c & 0x40) ? "any write" : "posted writes", (c & 0x20) ? ", NOT_SEEN / MISSED faults only" : "");
 }
 
 static void slotcap_cmd(int fd, bool clear)

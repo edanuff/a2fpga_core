@@ -2629,7 +2629,7 @@ module top #(
         .cyc_evt_i(cyc_evt_w), .cyc_addr_i(cyc_addr_w), .cyc_wr_i(cyc_wr_w), .cyc_m2sel_n_a_i(cyc_m2sel_n_a_w),
         .cyc_m2sel_n_d_i(cyc_m2sel_n_d_w), .cyc_m2b0_q_i(cyc_m2b0_q_w), .cyc_m2b0_d_i(cyc_m2b0_d_w), .cyc_data_i(cyc_data_w),
         .stamp_i(slotcap_stamp_w),
-        .ok_cnt_o(chk_ok_w), .m2sel_missed_cnt_o(chk_m2sel_missed_w), .m2sel_late_cnt_o(chk_m2sel_late_w),
+        .ok_cnt_o(chk_ok_w), .m2sel_missed_cnt_o(chk_m2sel_missed_w), .m2sel_early_cnt_o(chk_m2sel_late_w),
         .m2b0_wrong_cnt_o(chk_m2b0_wrong_w), .data_wrong_cnt_o(chk_data_wrong_w), .not_seen_cnt_o(chk_not_seen_w), .echo_cnt_o(chk_echo_w),
         .fault_rec_o(chk_fault_rec_w), .fault_n_o(chk_fault_n_w), .first_ok_stamp_o(chk_first_ok_w), .ok_prev_o(chk_ok_prev_w),
         .tl_trig_o(), .fifo_level_o(chk_level_w)

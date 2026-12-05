@@ -11,13 +11,18 @@
 // head's address is that write's slot cycle - the idle slow cycles that echo the last address
 // come after it and carry no /M2SEL - and it is classified from the samples alone:
 //   SEEN_OK        /M2SEL low at the address sample, M2B0 as expected, data as posted
-//   M2SEL_MISSED   /M2SEL high at the address sample (the cycle apple_memory never qualifies);
-//                  M2SEL_LATE counts those where it read low at the data sample
+//   M2SEL_EARLY    a write cycle with the address and /M2SEL high at the address sample: NOT the write's
+//                  slot cycle but the FPI's always-on slow-bus buffers showing the socket's address before
+//                  the Mega II cycle (Krue); counted, the entry is KEPT (2026-12-05 12:00: until then such a
+//                  sighting was M2SEL_MISSED and popped the entry, 7-8 % of all writes, which the clean
+//                  desktop said were captured later)
+//   M2SEL_MISSED   the write was sighted unselected and then never with /M2SEL low: the next write's cycle
+//                  or the timeout pops it (a true miss: the card never qualified it)
 //   M2B0_WRONG     /M2SEL fine, the latched M2B0 is not the expected bank bit (the dashes' shape:
 //                  a bank-01 write read as E0 is dropped, since bank 00 has nothing at $6000-$9FFF)
 //   DATA_WRONG     /M2SEL and M2B0 fine, the data pins at the data sample are not the posted byte
-//   NOT_SEEN       no write cycle with the address within TIMEOUT_CLKS (the FPI never put it on
-//                  the bus, or the card's address sample missed it; the next write's cycle or the
+//   NOT_SEEN       no write cycle with the address at all within TIMEOUT_CLKS (the FPI never put it
+//                  on the bus, or the card's address sample missed it; the next write's cycle or the
 //                  timeout pops it)
 // The first fault of any kind pulses tl_trig_o (unused since the timeline rows were cut for size, 12-03)
 // and the first two faults are held with the slot-cycle stamp, the samples as taken, and the class of the socket cycle
@@ -37,7 +42,7 @@ module slot_capture_check #(
     input  wire [7:0]  sock_wr_data_i,
     input  wire [2:0]  sock_wr_prev_i,       // {class[1:0], bank0} of the socket cycle before it (gs_accel)
     input  wire        rec_all_i,            // 1: the fault records take any write; 0: posted writes only (the dashes' kind)
-    input  wire        rec_ns_i,             // 1: the fault records take NOT_SEEN faults only (on the board the posted $07F8 writes at the
+    input  wire        rec_ns_i,             // 1: the fault records take NOT_SEEN / M2SEL_MISSED faults only (on the board the posted $07F8 writes at the
                                              // prompt, M2SEL_MISSED, filled both records before the transition began, 2026-12-05 00:10)
     // slot side (clk_logic): the cycle as apple_bus sampled it
     input  wire        clk,
@@ -54,7 +59,7 @@ module slot_capture_check #(
     input  wire [15:0] stamp_i,              // apple_bus's PH1-rise counter: the records' time stamp
     output reg  [23:0] ok_cnt_o,
     output reg  [23:0] m2sel_missed_cnt_o,
-    output reg  [23:0] m2sel_late_cnt_o,     // of the missed, /M2SEL low at the data sample
+    output reg  [23:0] m2sel_early_cnt_o,    // unselected sightings of a queued write (the entry kept; window bytes 40-42, M2SEL_LATE before 12-05)
     output reg  [23:0] m2b0_wrong_cnt_o,
     output reg  [23:0] data_wrong_cnt_o,
     output reg  [23:0] not_seen_cnt_o,
@@ -62,6 +67,7 @@ module slot_capture_check #(
     // the first 4 faults after a clear, 64 bits each:
     // {samples {m2sel_n_a, m2sel_n_d, m2b0_q, m2b0_d, 0000}, sampled data, stamp[15:0],
     //  flags {valid, class[2:0] (1 M2SEL_MISSED, 2 M2B0_WRONG, 3 DATA_WRONG, 4 NOT_SEEN), e1, prev[2:0]}, posted data, addr}
+    // (1 and 4 have no slot cycle of their own: their record carries the bus cycle in the write's place, as NOT_SEEN's)
     output reg  [127:0] fault_rec_o,
     output reg  [3:0]   fault_n_o,           // records held (0-2)
     output reg  [15:0]  first_ok_stamp_o,    // the stamp of the first SEEN_OK after a clear (0xFFFF = none yet)
@@ -108,6 +114,8 @@ module slot_capture_check #(
     wire [3:0] level_w     = wptr_b_lg_w[3:0] - rptr_b[3:0];
     wire       two_w       = level_w >= 4'd2;
     assign fifo_level_o = level_w;
+    reg  [15:0]  seen_r;                     // per slot: the entry was sighted unselected (set on the sighting, cleared at its pop)
+    wire [3:0]   next_i_w = rptr_b[3:0] + 4'd1;
     wire [W-1:0] head_w = mem[rptr_b[3:0]];
     wire [W-1:0] next_w = mem[rptr_b[3:0] + 4'd1];
     wire [2:0]   head_prev_w = head_w[W-1:W-3];
@@ -159,7 +167,7 @@ module slot_capture_check #(
         else         rec = {hc_s & {4{hc_v}}, pw, eb, hc_wr & hc_v, hc_v, hc_d & {8{hc_v}}, hc_v ? hc_a : stamp_i, 1'b1, cls, e1, prev, d, a};
     endfunction
     task automatic fault(input [2:0] cls, input has_cyc, input pw, input eb, input e1, input [2:0] prev, input [7:0] d, input [15:0] a);
-        if ((pw || rec_all_i) && (!rec_ns_i || cls == 3'd4)) begin
+        if ((pw || rec_all_i) && (!rec_ns_i || cls == 3'd4 || cls == 3'd1)) begin
             if (fault_n_o == 4'd0) tl_trig_o <= 1'b1;
             if (fault_n_o < 4'd2) begin
                 rec_we_q <= 1'b1; rec_idx_q <= fault_n_o[0]; rec_d_q <= rec(cls, has_cyc, pw, eb, e1, prev, d, a);
@@ -171,7 +179,7 @@ module slot_capture_check #(
         case (cls)
             3'd0: begin ok_cnt_o <= ok_cnt_o + 24'd1; op_inc_q <= 4'b0001 << prev[2:1];
                         if (first_ok_stamp_o == 16'hFFFF) first_ok_stamp_o <= stamp_i; end
-            3'd1: begin m2sel_missed_cnt_o <= m2sel_missed_cnt_o + 24'd1; if (!cyc_s_q[2]) m2sel_late_cnt_o <= m2sel_late_cnt_o + 24'd1; end
+            3'd1: m2sel_missed_cnt_o <= m2sel_missed_cnt_o + 24'd1;
             3'd2: m2b0_wrong_cnt_o <= m2b0_wrong_cnt_o + 24'd1;
             3'd3: data_wrong_cnt_o <= data_wrong_cnt_o + 24'd1;
             default: ;
@@ -183,20 +191,21 @@ module slot_capture_check #(
             cyc_q <= 1'b0; cyc_a_q <= '0; cyc_d_q <= '0; cyc_s_q <= '0; last_a_r <= 16'hFFFF; age_r <= 10'd0;
             hc_v <= 1'b0; hc_a <= '0; hc_wr <= 1'b0; hc_s <= '0; hc_d <= '0;
             pop_r <= 1'b0; pop2_r <= 1'b0; rec_we_q <= 1'b0; rec_idx_q <= 1'b0; rec_d_q <= '0; op_inc_q <= 4'd0; tl_trig_o <= 1'b0;
-            ok_cnt_o <= '0; m2sel_missed_cnt_o <= '0; m2sel_late_cnt_o <= '0; m2b0_wrong_cnt_o <= '0; data_wrong_cnt_o <= '0;
+            ok_cnt_o <= '0; m2sel_missed_cnt_o <= '0; m2sel_early_cnt_o <= '0; m2b0_wrong_cnt_o <= '0; data_wrong_cnt_o <= '0;
             not_seen_cnt_o <= '0; echo_cnt_o <= '0; fault_rec_o <= '0; fault_n_o <= 4'd0; first_ok_stamp_o <= 16'hFFFF; ok_prev_o <= '0;
+            seen_r <= '0;
         end else begin
             wptr_g_s0 <= wptr_g; wptr_g_s1 <= wptr_g_s0;
             pop_r <= 1'b0; pop2_r <= 1'b0; rec_we_q <= 1'b0; op_inc_q <= 4'd0; tl_trig_o <= 1'b0; cyc_q <= 1'b0;
-            if (pop_r)  begin rptr_b <= rptr_b + 5'd1; rptr_g <= bin2gray(rptr_b + 5'd1); end
-            if (pop2_r) begin rptr_b <= rptr_b + 5'd2; rptr_g <= bin2gray(rptr_b + 5'd2); end
+            if (pop_r)  begin rptr_b <= rptr_b + 5'd1; rptr_g <= bin2gray(rptr_b + 5'd1); seen_r[rptr_b[3:0]] <= 1'b0; end
+            if (pop2_r) begin rptr_b <= rptr_b + 5'd2; rptr_g <= bin2gray(rptr_b + 5'd2); seen_r[rptr_b[3:0]] <= 1'b0; seen_r[next_i_w] <= 1'b0; end
             if (rec_we_q) fault_rec_o[64*rec_idx_q +: 64] <= rec_d_q;
             if (op_inc_q[0]) ok_prev_o[15:0]  <= ok_prev_o[15:0]  + 16'd1;
             if (op_inc_q[1]) ok_prev_o[31:16] <= ok_prev_o[31:16] + 16'd1;
             if (op_inc_q[2]) ok_prev_o[47:32] <= ok_prev_o[47:32] + 16'd1;
             if (op_inc_q[3]) ok_prev_o[63:48] <= ok_prev_o[63:48] + 16'd1;
             if (clr_i) begin
-                ok_cnt_o <= '0; m2sel_missed_cnt_o <= '0; m2sel_late_cnt_o <= '0; m2b0_wrong_cnt_o <= '0; data_wrong_cnt_o <= '0;
+                ok_cnt_o <= '0; m2sel_missed_cnt_o <= '0; m2sel_early_cnt_o <= '0; m2b0_wrong_cnt_o <= '0; data_wrong_cnt_o <= '0;
                 not_seen_cnt_o <= '0; echo_cnt_o <= '0; fault_rec_o <= '0; fault_n_o <= 4'd0; first_ok_stamp_o <= 16'hFFFF; ok_prev_o <= '0;
             end
             // the head's own bus cycle: the first one reported after the head arrived (any R/W)
@@ -212,14 +221,21 @@ module slot_capture_check #(
             end
             // the decision
             if (cyc_q && !pop_r && !pop2_r) begin
-                if (hit_head_w) begin
+                if ((hit_head_w || hit_next_w) && cyc_s_q[3]) begin
+                    // an unselected sighting: the socket's address through the always-on buffers, not the
+                    // write's cycle - count it, mark the entry, keep waiting for the selected cycle
+                    m2sel_early_cnt_o <= m2sel_early_cnt_o + 24'd1;
+                    seen_r[hit_head_w ? rptr_b[3:0] : next_i_w] <= 1'b1;
+                end else if (hit_head_w) begin
                     count(score(head_e1_w, head_d_w), head_prev_w);
                     if (score(head_e1_w, head_d_w) != 3'd0) fault(score(head_e1_w, head_d_w), 1'b1, head_pw_w, head_eb_w, head_e1_w, head_prev_w, head_d_w, head_a_w);
                     last_a_r <= head_a_w; pop_r <= 1'b1; age_r <= 10'd0;
                 end else if (hit_next_w) begin
-                    // the head never showed: NOT_SEEN; the cycle is the next write's
-                    not_seen_cnt_o <= not_seen_cnt_o + 24'd1;
-                    fault(3'd4, 1'b0, head_pw_w, head_eb_w, head_e1_w, head_prev_w, head_d_w, head_a_w);
+                    // the head never showed selected: M2SEL_MISSED if it was sighted unselected, else NOT_SEEN;
+                    // the cycle is the next write's
+                    if (seen_r[rptr_b[3:0]]) m2sel_missed_cnt_o <= m2sel_missed_cnt_o + 24'd1;
+                    else                     not_seen_cnt_o <= not_seen_cnt_o + 24'd1;
+                    fault(seen_r[rptr_b[3:0]] ? 3'd1 : 3'd4, 1'b0, head_pw_w, head_eb_w, head_e1_w, head_prev_w, head_d_w, head_a_w);
                     count(score(next_e1_w, next_d_w), next_prev_w);
                     // (a second fault in the same clk would need a second record write: the next write's own
                     //  fault, if any, is counted but not recorded)
@@ -231,8 +247,9 @@ module slot_capture_check #(
             // nothing with the head's address for TIMEOUT_CLKS: not seen
             if (!empty_w && !pop_r && !pop2_r) begin
                 if (age_r == TIMEOUT_CLKS[9:0]) begin
-                    not_seen_cnt_o <= not_seen_cnt_o + 24'd1;
-                    fault(3'd4, 1'b0, head_pw_w, head_eb_w, head_e1_w, head_prev_w, head_d_w, head_a_w);
+                    if (seen_r[rptr_b[3:0]]) m2sel_missed_cnt_o <= m2sel_missed_cnt_o + 24'd1;
+                    else                     not_seen_cnt_o <= not_seen_cnt_o + 24'd1;
+                    fault(seen_r[rptr_b[3:0]] ? 3'd1 : 3'd4, 1'b0, head_pw_w, head_eb_w, head_e1_w, head_prev_w, head_d_w, head_a_w);
                     pop_r <= 1'b1; age_r <= 10'd0;
                 end else if (!(cyc_q && (hit_head_w || hit_next_w))) age_r <= age_r + 10'd1;
             end else if (empty_w) age_r <= 10'd0;
