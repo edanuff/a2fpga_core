@@ -371,6 +371,8 @@ module top (
         .gs_ctrl_o(gs_ctrl_w), .gs_out_extra_o(gs_out_extra_w), .gs_hold_tap_o(gs_hold_tap_w),
         .gs_tele_i(gs_tele_w), .gs_trace_idx_o(gs_trace_idx_w), .gs_trig_addr_o(gs_trig_addr_w),
         .gs_trace_i(gs_trace_w),
+        .kbd_push_o(), .kbd_data_o(), .kbd_flush_o(), .kbd_stat_i(8'h00),   // (keyboard injection: the full core's top only)
+        .dbg_slotcap_i(664'h0), .slotcap_clr_o(), .slotcap_cfg_o(),                            // (slot-capture counters: the full core's top only)
         .dbg_mem_addr_o(), .dbg_mem_go_o(), .dbg_mem_busy_i(1'b0), .dbg_mem_data_i(32'h0),
         .w5100_host_wr(), .w5100_host_addr(), .w5100_host_wdata(), .w5100_host_rdata(8'h00),
         .w5100_cmd_pending(4'h0), .w5100_cmd_clr(),
@@ -484,6 +486,7 @@ module top (
         .cfg_cxrom_i(rq_key_w & gs_rq_s1[2]), .cfg_copy_i(rq_key_w & gs_rq_s1[3]),
         .cfg_slow_i(rq_key_w & gs_rq_s1[4]), .cfg_rules_i(rq_key_w & gs_rq_s1[5]),
         .clear_i(gs_ctrl_s1[7]), .trace_freeze_i(gs_ctrl_s1[3]), .trace_rq_i(gs_rq_s1), .sweep_tap_i(gs_ht_s1),
+        .kbd_v_i(1'b0), .kbd_d_i(8'h00), .kbd_ack_o(),
         .gs_ph2_i(gs_ph2), .gs_rdy_i(gs_rdy), .gs_irq_n_i(gs_irq_n), .gs_nmi_n_i(gs_nmi_n),
         .gs_res_n_i(gs_res_n), .gs_abort_n_i(gs_abort_n), .gs_be_i(gs_be),
         .gs_d_i(gs_d), .gs_d_o(gs_d_o_w), .gs_d_oe_o(gs_d_oe_w),

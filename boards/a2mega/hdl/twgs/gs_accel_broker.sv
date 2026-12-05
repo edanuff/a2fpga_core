@@ -303,6 +303,12 @@ module gs_accel_broker #(
 
     // socket pads, sampled here in every clk
     input  logic [7:0]  gs_d_i,
+    // keyboard injection (gs_accel): while kbd_sel_i is high the pads' data byte is replaced
+    // by kbd_d_i at the second sample flop - the cycle on the socket runs as before, only
+    // the byte the core (and the trace) takes is the injected one.  Held for a whole
+    // cycle by the caller, from after the issue to after the fall.
+    input  logic        kbd_sel_i,
+    input  logic [7:0]  kbd_d_i,
     input  logic        gs_rdy_i,
     input  logic        gs_irq_n_i,
     input  logic        gs_nmi_n_i,
@@ -387,6 +393,11 @@ module gs_accel_broker #(
     output logic        sock_evt_o,      // a non-idle socket cycle completed
     output logic        sock_idle_o,     // the cycle the PHY issued last is an idle cycle
     output logic        pw_busy_o,       // a posted write is waiting or on the bus
+    output logic [1:0]  cyc_kind_o,      // the cycle the PHY issued last: 0 idle (park read), 1 sync, 2 posted write
+    output logic        issue_pw_o,      // what the PHY takes at its issue clk is the posted write (slot-capture check)
+    output logic        pw_done_o,       // one clk: the posted write's cycle ended on the bus (its PHI2 fall);
+    output logic [23:0] pw_addr_o,       //   pw_addr_o / pw_data_o are that write's (slot-capture check, 2026-11-29)
+    output logic [7:0]  pw_data_o,
     output logic        verify_miss_o,   // native, card memory of record: local byte != socket byte
     output logic [23:0] verify_addr_o,   // address of the last mismatch
     output logic [15:0] verify_count_o,
@@ -445,7 +456,7 @@ module gs_accel_broker #(
             d_p0 <= 8'h00; d_p1 <= 8'h00; d_p2 <= 8'h00; d_c <= 8'h00;
             rdy_p <= 3'b111; irq_p <= 3'b111; nmi_p <= 3'b111; abort_p <= 3'b111;
         end else begin
-            d_p0    <= gs_d_i; d_p1 <= d_p0; d_p2 <= d_p1;
+            d_p0    <= gs_d_i; d_p1 <= kbd_sel_i ? kbd_d_i : d_p0; d_p2 <= d_p1;   // (kbd_sel_i: the injected key, gs_accel)
             rdy_p   <= {rdy_p[1:0],   gs_rdy_i};
             irq_p   <= {irq_p[1:0],   gs_irq_n_i};
             nmi_p   <= {nmi_p[1:0],   gs_nmi_n_i};
@@ -1755,5 +1766,10 @@ module gs_accel_broker #(
     assign sock_evt_o  = cyc_stb;
     assign sock_idle_o = fl_busy & (fl_kind == K_IDLE);
     assign pw_busy_o   = pw_valid;
+    assign pw_done_o   = pw_done;
+    assign cyc_kind_o  = (fl_kind == K_PW) ? 2'd2 : (fl_kind == K_SYNC) ? 2'd1 : 2'd0;
+    assign issue_pw_o  = sel_pw_r;
+    assign pw_addr_o   = pw_addr;
+    assign pw_data_o   = pw_data;
 
 endmodule

@@ -310,7 +310,7 @@ module tb_gs_broker #(
         .phy_fall_evt_i(fall_evt), .phy_issue_evt_i(issue_evt),
         .phy_a_o(phy_a), .phy_d_out_o(phy_d_out), .phy_we_n_o(phy_we_n),
         .phy_vpa_o(phy_vpa), .phy_vda_o(phy_vda), .phy_vp_n_o(phy_vp_n),
-        .gs_d_i(gs_d_i_f), .gs_rdy_i(gs_rdy_f),
+        .gs_d_i(gs_d_i_f), .gs_rdy_i(gs_rdy_f), .kbd_sel_i(1'b0), .kbd_d_i(8'h00),
         .gs_irq_n_i(gs_irq_n_f), .gs_nmi_n_i(gs_nmi_n_f), .gs_abort_n_i(gs_abort_n_f),
         .cpu_rst_n_o(cpu_rst_n), .cpu_ce_o(cpu_ce), .cpu_ce_c_o(cpu_ce_c), .cpu_d_in_o(cpu_d_in),
         .cpu_irq_n_o(cpu_irq_n), .cpu_nmi_n_o(cpu_nmi_n), .cpu_abort_n_o(cpu_abort_n),
@@ -463,7 +463,10 @@ module tb_gs_broker #(
         // at the end of the run: the memory holds what was written to it
         always @(posedge x_check) begin
             int k; k = 0;
-            for (int a = 0; a < cfg_exp * 65536; a++) if (u_xmem.mem[24'h020000 + a] !== lexp[a]) k++;
+            for (int a = 0; a < cfg_exp * 65536; a++) if (u_xmem.mem[24'h020000 + a] !== lexp[a]) begin
+                if (k < 2) $display("   expansion %06h: memory %02h, written %02h", 24'h020000 + a, u_xmem.mem[24'h020000 + a], lexp[a]);
+                k++;
+            end
             if (k != 0) err($sformatf("the expansion memory differs from what was written to it in %0d bytes", k));
             k = 0;
             if (SLOW_COPY) for (int a = 0; a < (1<<17); a++) if (u_xmem.mem[(FAR_DDR ? 24'hE00000 : 24'h0) + a] !== lslow[a]) begin
@@ -1602,12 +1605,13 @@ module tb_gs_broker #(
         .exp_ready_i(1'b1), .m_req_o(am_req), .m_ready_i(am_ready), .m_we_o(am_we), .m_addr_o(am_addr),
         .m_wdata_o(am_wdata), .m_rvalid_i(am_rvalid), .m_rdata_i(am_rdata),
         .clk(clk), .rst_n(rst_n),
-        .arm_i(armed), .listen_i(1'b0), .out_extra_i(4'd0),
+        .arm_i(armed), .listen_i(1'b0), .out_extra_i(4'd1),   // (= the issue point of OUT_DELAY 2, every build before 2026-12-04)
         .cfg_fast_i(cfg_copy | ~native_i), .cfg_cardmem_i(cfg_copy | ~mem_bypass_i),
         .cfg_cxrom_i(cfg_cxrom[0]), .cfg_copy_i(copy_req), .cfg_slow_i(slow_req), .cfg_rules_i(cfg_rules), .clear_i(1'b0),
         .trace_freeze_i(1'b0), .trace_rq_i(24'h0), .sweep_tap_i(tb_tap),
         .gs_ph2_i(gs_ph2_f), .gs_rdy_i(gs_rdy_f), .gs_irq_n_i(gs_irq_n_f), .gs_nmi_n_i(gs_nmi_n_f),
         .gs_res_n_i(gs_res_n_f), .gs_abort_n_i(gs_abort_n_f), .gs_be_i(gs_be_f), .gs_d_i(gs_d_i_f),
+        .kbd_v_i(1'b0), .kbd_d_i(8'h00), .kbd_ack_o(),
         .gs_d_o(acc_d_o), .gs_d_oe_o(acc_d_oe), .gs_a_o(acc_a), .gs_rw_o(acc_rw), .gs_vp_o(acc_vp),
         .gs_rdy_out_o(acc_rdy_out), .gs_d_dir_o(acc_d_dir), .gs_data_oe_n_o(acc_data_oe_n),
         .gs_addr_oe_n_o(acc_addr_oe_n), .gs_ctl_oe_n_o(acc_ctl_oe_n),
@@ -1694,7 +1698,7 @@ module tb_gs_broker #(
     endtask
 
     // expected test-program results ($0300...): -1 = depends on the configuration
-    int expect_tab [0:111] = '{
+    int expect_tab [0:123] = '{
         'hFF, 'h00, 'h5C, 'h3F, 'h11, 'hC3, 'h3C, 'hA5, 'hA6, 'hA7,
         'h77, 'h5A, 'h5A, 'h00, 'h30, 'hEE, 'h00, 'h11, 'h00, 'hB1,
         'hB1, 'hB1, 'h00, 'hB2, 'h00, 'hB3, 'hC8, 'h00, 'hC9, 'hD1,
@@ -1706,11 +1710,12 @@ module tb_gs_broker #(
         'h71, 'h72, 'h12, 'h33, 'h66, 'h55, 'h66, 'h44, 'h88, 'hA4,
         'h00, 'h16, 'h00, 'h00, 'h1C, 'h00, 'h1A, 'h00, 'hD1, 'hD4, 'hD1, 'h1E,
         'h00,
-        'hC7, 'hC7, 'hC7 };
+        'hC7, 'hC7, 'hC7,
+        'hAA, 'h55, 'h5A, 'hA5, 'h3C, 'hC3, 'h34, 'h12, 'h78, 'h56, 'hBC, 'h9A };
 
     initial begin
         string  rom_path, wpath;
-        int     kind, i;
+        int     kind, i, j;
         longint next_stall, next_toggle, irq_at, next_slow;
         int     lfsr_s;
         bit     be_done, reset_done;
@@ -1923,15 +1928,22 @@ module tb_gs_broker #(
         // design has been applied (a queue's busy is a register a clk behind the write
         // that enters it; the gate above samples the broker's write enable in the clk it
         // changes)
-        i = 0;
-        while ((xq_req || xq_mir || lm_wen || am_busy_w) && i < 4000) begin @(posedge clk); i++; end
-        if (xq_req || am_busy_w) err("the expansion memory's queue never drained at the end of the run");
-        repeat (4) @(posedge clk);
+        // The core keeps stepping its loop meanwhile, so the compare has to land in a
+        // moment with nothing in flight: eight clks in a row without a write issued or
+        // queued (the memories apply a write within four of its queue going idle), and the
+        // check in that same clk - a check four clks after the drain could see a loop write
+        // issued in between (T30, 2026-11-29: 04/6201 one write behind at step 60007).
+        i = 0; j = 0;
+        while (j < 8 && i < 4000) begin
+            @(posedge clk); i++;
+            if (xq_req || xq_mir || lm_wen || am_busy_w) j = 0; else j++;
+        end
+        if (j < 8) err("the expansion memory's queue never drained at the end of the run");
         x_check = 1'b1;
         repeat (2) @(posedge clk);
 
         if (do_expect) begin
-            for (i = 0; i <= 111; i++) begin
+            for (i = 0; i <= 123; i++) begin
                 int want, got;
                 want = expect_tab[i];
                 if (i == 44) want = (cfg_mbexp >= 1) ? 'h21 : 'hFF;

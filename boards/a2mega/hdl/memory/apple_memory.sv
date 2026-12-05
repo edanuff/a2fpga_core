@@ -48,7 +48,29 @@ module apple_memory #(
     output [7:0] dbg_shadow_drop_o,
 
     // Debug: read FSM snapshot {vid_req, rd_is_vgc, cache_valid, vgc_req, 0, rd_state}
-    output [7:0] dbg_rd_state_o
+    output [7:0] dbg_rd_state_o,
+
+    // Slot-capture instrumentation (2026-11-29, the GS/OS desktop dashes).
+    // Sticky counters of the write cycles in $2000-$9FFF that apple_bus
+    // passed (M2SEL asserted at the address sample), cleared by slotcap_clr_i:
+    //   sel:  all of them               (OSPI window 58 bytes 0-2)
+    //   e1:   those qualified E1 (M2B0 or aux)        (bytes 3-5)
+    //   push: those that entered the shadow-write FIFO (bytes 6-8)
+    // plus the last write in $6000-$9FFF that was NOT qualified E1 (M2SEL
+    // seen, M2B0 and aux both clear: a posted bank-01 write whose M2B0 the
+    // Q3-fall sample missed would land here): {valid, m2b0, aux, LINEARIZE,
+    // /M2SEL@data, M2B0@data, 2'b0, data, addr}, the @data bits from
+    // apple_bus (raw_at_data_i).
+    input         slotcap_clr_i,
+    input  [1:0]  raw_at_data_i,
+    output [23:0] dbg_wr_sel_cnt_o,
+    output [23:0] dbg_wr_e1_cnt_o,
+    output [23:0] dbg_wr_push_cnt_o,
+    // M2SEL writes in $6000-$9FFF NOT qualified E1 (the dashed range; a posted bank-01
+    // write whose M2B0 sample failed would count here, beside the E0 hires-2 writes)
+    output [23:0] dbg_wr_noe1_hi_cnt_o,
+    // text-page decode help for the console's `screen`: {0, 0, ALTCHAR, COL80, STORE80, PAGE2, MIXED, TEXT}
+    output [7:0]  dbg_text_ss_o
 );
 
     wire write_strobe = !a2bus_if.rw_n && a2bus_if.data_in_strobe;
@@ -324,6 +346,42 @@ module apple_memory #(
                 dbg_shadow_drop_r <= dbg_shadow_drop_r + 8'd1;
         end
     end
+
+    // ---- slot-capture instrumentation (see the port comment)
+    reg [23:0] wr_sel_cnt_r, wr_e1_cnt_r, wr_push_cnt_r, wr_noe1_hi_cnt_r;
+    // the conditions are registered first (the address decode -> E1 -> FIFO-full -> counter enable path
+    // failed clk_logic on a roll); the counters follow a clk later
+    reg        sc_sel_q, sc_e1_q, sc_push_q, sc_noe1_q;
+    always @(posedge a2bus_if.clk_logic) begin
+        sc_sel_q  <= write_strobe && bus_addr_2000_9FFF;
+        sc_e1_q   <= write_strobe && bus_addr_2000_9FFF && E1;
+        sc_push_q <= write_strobe && bus_addr_2000_9FFF && E1 && sw_push_w;
+        sc_noe1_q <= write_strobe && bus_addr_6000_9FFF && !E1;
+    end
+    always @(posedge a2bus_if.clk_logic or negedge a2bus_if.device_reset_n) begin
+        if (!a2bus_if.device_reset_n) begin
+            wr_sel_cnt_r   <= 24'd0;
+            wr_e1_cnt_r    <= 24'd0;
+            wr_push_cnt_r  <= 24'd0;
+            wr_noe1_hi_cnt_r <= 24'd0;
+        end else if (slotcap_clr_i) begin
+            wr_sel_cnt_r   <= 24'd0;
+            wr_e1_cnt_r    <= 24'd0;
+            wr_push_cnt_r  <= 24'd0;
+            wr_noe1_hi_cnt_r <= 24'd0;
+        end else begin
+            if (sc_sel_q)  wr_sel_cnt_r  <= wr_sel_cnt_r + 24'd1;
+            if (sc_e1_q)   wr_e1_cnt_r   <= wr_e1_cnt_r + 24'd1;
+            if (sc_push_q) wr_push_cnt_r <= wr_push_cnt_r + 24'd1;
+            if (sc_noe1_q) wr_noe1_hi_cnt_r <= wr_noe1_hi_cnt_r + 24'd1;
+        end
+    end
+    assign dbg_wr_sel_cnt_o   = wr_sel_cnt_r;
+    assign dbg_wr_e1_cnt_o    = wr_e1_cnt_r;
+    assign dbg_wr_push_cnt_o  = wr_push_cnt_r;
+    assign dbg_wr_noe1_hi_cnt_o = wr_noe1_hi_cnt_r;
+    assign dbg_text_ss_o = {2'b00, a2mem_if.ALTCHAR, a2mem_if.COL80, a2mem_if.STORE80,
+                            a2mem_if.PAGE2, a2mem_if.MIXED_MODE, a2mem_if.TEXT_MODE};
 
     assign main_mem_if.rd      = 1'b0;
     assign main_mem_if.burst   = 1'b0;

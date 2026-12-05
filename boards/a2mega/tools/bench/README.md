@@ -11,6 +11,10 @@ They send `:` command lines terminated by `\r` only (a `\n` leaves line mode).
   Writes made with the linearize bit OFF ($C029 bit 6) are stored in the non-linear layout and show up
   interleaved in a linear dump: run Monitor fills after `C029:C1`.
 - `shr_render.py dump.bin line0 out.png` - 640-mode render with the standard palette + per-row odd bytes.
+- `console.py <host> [-t secs] cmd...` - line-mode commands in order, replies printed (`screen`, `slotcap`,
+  `gs type ...\r`, `spireg ...`); importable (`Console(host).cmd("screen")`). With the 2026-11-29 evening
+  firmware/core: `screen` = the IIgs text page as ASCII, `slotcap [clear]` = the slot-capture counters
+  (window 58) beside the accelerator's posted-write count - `ESP32_CONSOLE.md`.
 - `accel_word.py <host> n [samples]` - accelerator telemetry word n (0 steps, 1 socket cycles, 2 posted
   writes, 9 {shadow, cyareg, sltromsel, statereg}, 13 verify) via regs 0x5F/0x4F; the firmware's poll
   races it, so it takes several samples: drop the ones with an 0xFF byte lane.

@@ -395,6 +395,27 @@ module top #(
         .OEN(!a2_d_dir)
     );
 
+    // Slot-capture instrumentation (apple_bus + apple_memory + slot_capture_check -> OSPI window 58/59/60,
+    // layout in esp32_ospi_connector's port comment; 2026-11-29 desktop dashes)
+    wire        slotcap_clr_w;
+    wire [1:0]  slotcap_raw_at_data_w;
+    wire [23:0] slotcap_sel_cnt_w, slotcap_e1_cnt_w, slotcap_push_cnt_w, slotcap_nosel_cnt_w, slotcap_late_cnt_w;
+    wire [23:0] slotcap_nosel_b1_cnt_w, slotcap_noe1_hi_cnt_w, slotcap_rw_late_cnt_w, slotcap_addr_moved_cnt_w;
+    wire [7:0]  slotcap_text_ss_w;
+    wire [23:0]  chk_ok_w, chk_m2sel_missed_w, chk_m2sel_late_w, chk_m2b0_wrong_w, chk_data_wrong_w, chk_not_seen_w, chk_echo_w;
+    wire [127:0] chk_fault_rec_w;
+    wire [3:0]   chk_fault_n_w, chk_level_w;
+    wire [15:0]  chk_first_ok_w, slotcap_stamp_w;
+    wire [63:0]  chk_ok_prev_w;
+    wire [7:0]   slotcap_cfg_w;                                   // window 60: the M2B0 sample point
+    wire         cyc_evt_w, cyc_wr_w, cyc_m2sel_n_a_w, cyc_m2sel_n_d_w, cyc_m2b0_q_w, cyc_m2b0_d_w;   // apple_bus's sampled slot cycle
+    wire [15:0]  cyc_addr_w;
+    wire [7:0]   cyc_data_w;
+    wire         acc_sw_evt_w, acc_sw_pw_w;                       // gs_accel's socket writes (clk_gs)
+    wire [23:0]  acc_sw_addr_w;
+    wire [7:0]   acc_sw_data_w;
+    wire [2:0]   acc_sw_prev_w;
+
     apple_bus #(
         .GS(GS),
         .CLOCK_SPEED_HZ(CLOCK_SPEED_HZ),
@@ -433,7 +454,18 @@ module top #(
 
         .reset_hold_i(a2bus_control_if.reset_hold),
 
-        .sleep_o(sleep_w)
+        .sleep_o(sleep_w),
+
+        .slotcap_clr_i(slotcap_clr_w),
+        .m2b0_mode_i(slotcap_cfg_w[7]), .m2b0_count_i(slotcap_cfg_w[5:0]), .cycle_stamp_o(slotcap_stamp_w),
+        .dbg_wr_nosel_cnt_o(slotcap_nosel_cnt_w),
+        .dbg_wr_late_cnt_o(slotcap_late_cnt_w),
+        .dbg_wr_nosel_b1_cnt_o(slotcap_nosel_b1_cnt_w),
+        .dbg_rw_late_cnt_o(slotcap_rw_late_cnt_w),
+        .dbg_addr_moved_cnt_o(slotcap_addr_moved_cnt_w),
+        .cyc_evt_o(cyc_evt_w), .cyc_addr_o(cyc_addr_w), .cyc_wr_o(cyc_wr_w), .cyc_m2sel_n_a_o(cyc_m2sel_n_a_w),
+        .cyc_m2sel_n_d_o(cyc_m2sel_n_d_w), .cyc_m2b0_q_o(cyc_m2b0_q_w), .cyc_m2b0_d_o(cyc_m2b0_d_w), .cyc_data_o(cyc_data_w),
+        .dbg_raw_at_data_o(slotcap_raw_at_data_w)
     );
 
     // LED indicators for phi1 and 2M clock
@@ -568,7 +600,15 @@ module top #(
         .vgc_ready_o(vgc_ready_w),
 
         .dbg_shadow_drop_o(shadow_dbg_drop_w),
-        .dbg_rd_state_o(shadow_dbg_rd_state_w)
+        .dbg_rd_state_o(shadow_dbg_rd_state_w),
+
+        .slotcap_clr_i(slotcap_clr_w),
+        .raw_at_data_i(slotcap_raw_at_data_w),
+        .dbg_wr_sel_cnt_o(slotcap_sel_cnt_w),
+        .dbg_wr_e1_cnt_o(slotcap_e1_cnt_w),
+        .dbg_wr_push_cnt_o(slotcap_push_cnt_w),
+        .dbg_wr_noe1_hi_cnt_o(slotcap_noe1_hi_cnt_w),
+        .dbg_text_ss_o(slotcap_text_ss_w)
     );
 
     wire [7:0] shadow_dbg_rd_state_w;
@@ -1507,6 +1547,9 @@ module top #(
 
     wire        hr_ready_w, hr_init_done_w, hr_req_w, hr_we_w, hr_rvalid_w, hr_done_w;
     wire        hr_rd_err_w, hr_cal_ok_w, hr_wbuf_we_w;
+    wire [7:0]  hr_cal_tap_w;       // read-eye calibration result, OSPI window 58 bytes 24-29
+    wire [31:0] hr_cal_map_w;
+    wire [4:0]  hr_rd_arrival_w;
     wire [20:0] hr_addr_w;
     wire [4:0]  hr_len_w;
     wire [31:0] hr_wdata_w, hr_wbuf_data_w, hr_rdata_w, hr_rd_timeouts_w;
@@ -1545,8 +1588,8 @@ module top #(
         .rvalid (hr_rvalid_w), .rdata (hr_rdata_w), .done (hr_done_w),
         .rd_err (hr_rd_err_w), .xfer_lat2x (),
         .recal (hr_recal_w), .cfg_cr0 (16'd0), .cfg_cr0_write (1'b0), .cr0_active (),
-        .dly_force (1'b0), .dly_force_code (8'd0), .dly_code (), .cal_tap (), .cal_map (),
-        .cal_ok (hr_cal_ok_w), .rd_arrival (),
+        .dly_force (1'b0), .dly_force_code (8'd0), .dly_code (), .cal_tap (hr_cal_tap_w), .cal_map (hr_cal_map_w),
+        .cal_ok (hr_cal_ok_w), .rd_arrival (hr_rd_arrival_w),
         .stat_xfers (), .stat_lat2x (), .stat_rd_timeouts (hr_rd_timeouts_w), .stat_lat_mismatch (),
         .proto_xccela (), .dev_id (), .det_fail (),
         .hr_ck (hr_ck), .hr_cs_n (hr_cs_n), .hr_rwds (hr_rwds), .hr_dq (hr_dq)
@@ -2294,6 +2337,29 @@ module top #(
     wire [5:0]   gs_trace_idx_w;   // bus-trace read index
     wire [23:0]  gs_trig_addr_w;   // trace trigger address
     wire [47:0]  gs_trace_w;       // {frozen, 0, wptr, entry}
+    wire         kbd_push_w, kbd_flush_w;   // keyboard injection for the accelerator (window 56/57)
+    wire [7:0]   kbd_data_w, kbd_stat_w;
+
+    // ... plus the HyperRAM read-eye calibration (bytes 24-29: {init_done, cal_ok, 0, rd_arrival[4:0]},
+    // cal_tap, cal_map[31:0]) so every core's eye width and chosen tap are readable on first boot
+    // (a narrow map or a tap at its edge rejects a roll before any screen is looked at, 2026-11-29)
+`ifdef A2MEGA_PSRAM_SPINE
+    // quasi-static, from the HyperRAM controller's clocks: two flops into clk_logic (the first farm on
+    // this source timed arr_cyc -> the window mux at the clk_mem period: -4.8 ns)
+    reg [47:0] dbg_slotcap_cal_s0, dbg_slotcap_cal_s1;
+    always @(posedge clk_logic_w) begin
+        dbg_slotcap_cal_s0 <= {hr_cal_map_w, hr_cal_tap_w, hr_init_done_w, hr_cal_ok_w, 1'b0, hr_rd_arrival_w};
+        dbg_slotcap_cal_s1 <= dbg_slotcap_cal_s0;
+    end
+    wire [47:0] dbg_slotcap_cal_w = dbg_slotcap_cal_s1;
+`else
+    wire [47:0] dbg_slotcap_cal_w = 48'h0;     // DDR3 cores: no HyperRAM calibration to show
+`endif
+    wire [663:0] dbg_slotcap_w = {chk_fault_rec_w, chk_ok_prev_w, 4'd0, chk_fault_n_w, chk_first_ok_w,
+                                  4'd0, chk_level_w, chk_echo_w, chk_not_seen_w, chk_data_wrong_w, chk_m2b0_wrong_w, chk_m2sel_late_w,
+                                  chk_m2sel_missed_w, chk_ok_w, slotcap_addr_moved_cnt_w, slotcap_rw_late_cnt_w, dbg_slotcap_cal_w,
+                                  slotcap_text_ss_w, slotcap_noe1_hi_cnt_w, slotcap_nosel_b1_cnt_w, slotcap_late_cnt_w,
+                                  slotcap_nosel_cnt_w, slotcap_push_cnt_w, slotcap_e1_cnt_w, slotcap_sel_cnt_w};
 
     // Octal SPI connector instance
     esp32_ospi_connector #(
@@ -2377,6 +2443,8 @@ module top #(
         .gs_trace_idx_o(gs_trace_idx_w),
         .gs_trig_addr_o(gs_trig_addr_w),
         .gs_trace_i(gs_trace_w),
+        .kbd_push_o(kbd_push_w), .kbd_data_o(kbd_data_w), .kbd_flush_o(kbd_flush_w), .kbd_stat_i(kbd_stat_w),
+        .dbg_slotcap_i(dbg_slotcap_w), .slotcap_clr_o(slotcap_clr_w), .slotcap_cfg_o(slotcap_cfg_w),
 
         .dbg_mem_addr_o(dbg_mem_addr_w),
         .dbg_mem_go_o(dbg_mem_go_w),
@@ -2508,6 +2576,22 @@ module top #(
     reg calib_g0 = 1'b0, calib_g1 = 1'b0;
     always @(posedge clk_gs_w) begin calib_g0 <= ddr3_ip_calib_w; calib_g1 <= calib_g0; end
 
+    // keyboard injection: keys the ESP32 pushes through the connector's window (56/57,
+    // clk_logic), offered to the accelerator one at a time (gs_kbd_inject crosses
+    // the clocks); the accelerator returns them on reads of $C000 and takes them
+    // at $C010 (`gs type` on the telnet console)
+    wire        kbd_v_w, kbd_ack_w;
+    wire [7:0]  kbd_d_w;
+    wire [4:0]  kbd_cnt_w;
+    wire        kbd_full_w;
+    gs_kbd_inject #(.AW(4)) u_kbd (
+        .clk(clk_logic_w), .rst_n(device_reset_n_w),
+        .push_i(kbd_push_w), .push_d_i(kbd_data_w), .flush_i(kbd_flush_w),
+        .count_o(kbd_cnt_w), .full_o(kbd_full_w),
+        .head_v_o(kbd_v_w), .head_d_o(kbd_d_w), .ack_tgl_i(kbd_ack_w)
+    );
+    assign kbd_stat_w = {kbd_full_w, kbd_v_w, 1'b0, kbd_cnt_w};
+
     // FAR_DDR: banks 00/01 and the ROM image are on the DDR3 too (no block-RAM far
     // memories): the accelerator's 157 blocks become ~30 and it can be placed as one
     // cluster beside its memory (docs/a2mega_psram_accel_placement.md, proposal 1).
@@ -2520,6 +2604,7 @@ module top #(
         .cfg_cxrom_i(rq_key_w & gs_rq_s1[2]), .cfg_copy_i(rq_key_w & gs_rq_s1[3]),
         .cfg_slow_i(rq_key_w & gs_rq_s1[4]), .cfg_rules_i(rq_key_w & gs_rq_s1[5]),
         .clear_i(gs_ctrl_s1[7]), .trace_freeze_i(gs_ctrl_s1[3]), .trace_rq_i(gs_rq_s1), .sweep_tap_i(gs_ht_s1),
+        .kbd_v_i(kbd_v_w), .kbd_d_i(kbd_d_w), .kbd_ack_o(kbd_ack_w),
         .gs_ph2_i(gs_ph2), .gs_rdy_i(gs_rdy), .gs_irq_n_i(gs_irq_n), .gs_nmi_n_i(gs_nmi_n),
         .gs_res_n_i(gs_res_n), .gs_abort_n_i(gs_abort_n), .gs_be_i(gs_be),
         .gs_d_i(gs_d), .gs_d_o(gs_d_o_w), .gs_d_oe_o(gs_d_oe_w),
@@ -2530,7 +2615,24 @@ module top #(
         .cycle_count_o(acc_cycle_w), .stall_count_o(acc_stall_w), .be_count_o(acc_be_w),
         .ph2_period_o(acc_per_w), .ph2_high_o(acc_high_w), .last_addr_o(acc_last_w),
         .verify_count_o(acc_verify_w),
-        .tele_idx_i(gs_ti_s1), .tele_flags_o(acc_flags_w), .trace_stat_o(acc_tstat_w), .tele_word_o(acc_word_w)
+        .tele_idx_i(gs_ti_s1), .tele_flags_o(acc_flags_w), .trace_stat_o(acc_tstat_w), .tele_word_o(acc_word_w),
+        .sock_wr_evt_o(acc_sw_evt_w), .sock_wr_pw_o(acc_sw_pw_w), .sock_wr_addr_o(acc_sw_addr_w), .sock_wr_data_o(acc_sw_data_w),
+        .sock_wr_prev_o(acc_sw_prev_w)
+    );
+
+    // the accelerator's socket writes against the slot capture (window 58 bytes 118-149, 2026-11-29)
+    slot_capture_check u_slotcap_check (
+        .clk_gs(clk_gs_w), .rst_gs_n(device_reset_n_w & gs_pll_lock_w),
+        .sock_wr_evt_i(acc_sw_evt_w), .sock_wr_pw_i(acc_sw_pw_w), .sock_wr_addr_i(acc_sw_addr_w), .sock_wr_data_i(acc_sw_data_w),
+        .sock_wr_prev_i(acc_sw_prev_w),
+        .clk(clk_logic_w), .rst_n(device_reset_n_w), .clr_i(slotcap_clr_w), .rec_all_i(slotcap_cfg_w[6]), .rec_ns_i(slotcap_cfg_w[5]),
+        .cyc_evt_i(cyc_evt_w), .cyc_addr_i(cyc_addr_w), .cyc_wr_i(cyc_wr_w), .cyc_m2sel_n_a_i(cyc_m2sel_n_a_w),
+        .cyc_m2sel_n_d_i(cyc_m2sel_n_d_w), .cyc_m2b0_q_i(cyc_m2b0_q_w), .cyc_m2b0_d_i(cyc_m2b0_d_w), .cyc_data_i(cyc_data_w),
+        .stamp_i(slotcap_stamp_w),
+        .ok_cnt_o(chk_ok_w), .m2sel_missed_cnt_o(chk_m2sel_missed_w), .m2sel_early_cnt_o(chk_m2sel_late_w),
+        .m2b0_wrong_cnt_o(chk_m2b0_wrong_w), .data_wrong_cnt_o(chk_data_wrong_w), .not_seen_cnt_o(chk_not_seen_w), .echo_cnt_o(chk_echo_w),
+        .fault_rec_o(chk_fault_rec_w), .fault_n_o(chk_fault_n_w), .first_ok_stamp_o(chk_first_ok_w), .ok_prev_o(chk_ok_prev_w),
+        .tl_trig_o(), .fifo_level_o(chk_level_w)
     );
 
     // telemetry: accelerator domain -> connector domain (two flops per bit; a
@@ -2625,10 +2727,20 @@ module top #(
         gs_twp_s1 <= gs_twp_s0;
     end
     assign gs_trace_w = {gs_twp_s1, gs_trace_data_w};
+    assign kbd_stat_w = 8'h00;
+    assign {chk_ok_w, chk_m2sel_missed_w, chk_m2sel_late_w, chk_m2b0_wrong_w, chk_data_wrong_w, chk_not_seen_w, chk_echo_w} = '0;
+    assign {chk_fault_rec_w, chk_fault_n_w, chk_first_ok_w, chk_ok_prev_w} = '0;
+    assign chk_level_w = 4'd0;   // (no accelerator: no socket writes to check)
+     // (no accelerator: no keyboard queue)
 `endif  // A2MEGA_GS_ACCEL
 `else
     assign gs_tele_w = 160'd0;
     assign gs_trace_w = 48'd0;
+    assign kbd_stat_w = 8'h00;
+    assign {chk_ok_w, chk_m2sel_missed_w, chk_m2sel_late_w, chk_m2b0_wrong_w, chk_data_wrong_w, chk_not_seen_w, chk_echo_w} = '0;
+    assign {chk_fault_rec_w, chk_fault_n_w, chk_first_ok_w, chk_ok_prev_w} = '0;
+    assign chk_level_w = 4'd0;   // (no accelerator: no socket writes to check)
+
 `endif
 
     /*

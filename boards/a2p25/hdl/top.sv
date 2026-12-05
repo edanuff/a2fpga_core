@@ -2038,6 +2038,7 @@ module top #(
         .gs_trig_addr_o(),
         .gs_trace_i(48'd0),
         .gs_tele_i(160'd0),
+        .kbd_push_o(), .kbd_data_o(), .kbd_flush_o(), .kbd_stat_i(8'd0),   // no CPU socket, no keyboard queue
         .a2_alive_i(~sleep_w),       // slot PHI1 running (same as the a2mega)
         .gs_res_n_i(1'b1),           // no CPU socket on the a2p25
         .ddr3_reinit_tgl_o(ddr3_reinit_tgl_w),

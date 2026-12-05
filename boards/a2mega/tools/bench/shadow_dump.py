@@ -18,7 +18,7 @@ def cmd_batch(lines):
     for ln in lines: s.sendall(ln.encode() + b"\r")
     want = sum(1 for ln in lines if len(ln.split()) == 2)   # reads only
     got = []
-    end = time.time() + 20
+    end = time.time() + 90
     while len(got) < want and time.time() < end:
         try: rx += s.recv(65536)
         except socket.timeout: pass

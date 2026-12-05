@@ -216,6 +216,19 @@ video_stream_packer.v`). `tools/build.sh` now enforces
 `BUILD_TIMEOUT` (default 30 min) so a thrashing PnR fails loudly instead
 of eating a workday.
 
+The grammar, for when a region is tried anyway (2026-12-03, the HyperRAM
+controller on the 1.0a5 spine): `GROUP grp = {"i_hr_ctrl/*"};` (bare quoted
+instance patterns, no `inst` keyword: that reads as an object named `inst`,
+CT1135) and `GRP_LOC grp R[60:107]C[60:110];` (no `=`: CT2000 near `=`).
+A wrong spelling is cheap to find with a PnR-only run on the existing
+netlist (`printf 'open_project X.gprj\nrun pnr\nexit\n' | gw_sh`, a minute
+to the constraint reader's first complaint). With the grammar right, the
+same run then sat in "Reading constraint file" until the 50-minute CPU cap
+killed it, before any placement message: on this device the thrash begins
+in the constraint reader's handling of a ~1 k-cell wildcard group, so the
+rectangle's correctness never got tested. Region constraints are closed as
+a lever here, whatever the coordinates.
+
 ## a2mega 1.0a5: BUS_PWR_ACTIVE (V19) takes no pull (2026-11-27)
 
 The slot-power supervisor is a TLV803E (open-drain, active-low) whose output
