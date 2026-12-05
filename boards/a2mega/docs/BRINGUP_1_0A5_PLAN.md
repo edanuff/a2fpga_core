@@ -735,7 +735,35 @@ samples loses the cycle is what this build measures:
   -0.049, clk_gs -0.072). hr_pin_check PASS on both clean rolls (slow
   tDS 2.820 / tDH 1.791, fast 1.878 / 2.743 as always), `clk_mem_w` on
   PBR0 + PBR1. **Roll 1 is the build of record**; firmware 240ded13
-  (1,361,216 B, the bus-cycle decode). Neither flashed yet.
+  (1,361,216 B, the bus-cycle decode). Both flashed 2026-12-05 00:00 (serial checked, plain flash.sh, verify OK; firmware hash verified).
+- **THE DASHES ARE THE SOCKET'S ISSUE POINT (2026-12-05 00:05-00:40, Ed at
+  the machine, four transitions A/B/A/B on roll 1 cfa365c0)**: gate first
+  (stamp 20261204213525, link + video, cal 0x1E, eye bins 0-20, SHR rows
+  0-39 crisp, 40-col clean by Ed's eye). Same transition each time, the
+  counters cleared at the y/n prompt:
+  | run | gs window 2 | issue point | NOT_SEEN | RW_LATE | M2B0_WRONG | desktop |
+  |---|---|---|---|---|---|---|
+  | 1 | 1 (power-up) | as every build before | 345 | 21 | 0 | dashes |
+  | 2 | 0 | one sequencer clk (~9 ns) earlier | 0 | 0 | 0 | **clean** |
+  | 3 | 1 | as before | 476 | 7 | 0 | dashes (30-40 by Ed's count) |
+  | 4 | 0 | ~9 ns earlier | 0 | 0 | 0 | **clean** (SHR rows 100-199 dumped: dither unbroken, zero bytes 595 vs 1022 on the dashed dump of 12-04) |
+  So the writes are lost at the socket-to-FPI handoff: with the address,
+  R/W and bank byte reaching the socket ~9 ns earlier (tADS ~57 ns instead
+  of ~66 ns by the Sim 1 figures, R/W a ns behind through U16) the FPI
+  performs every posted bank-01 write and the Mega II shows every one of
+  them to the slot. Ed's reframing was right: not the slot sampling early,
+  the socket driving late. Note the G65SC816 4 MHz grade allows 75 ns, so
+  this FPI (ROM 01) latches earlier than the datasheet grade would permit
+  a real 4 MHz part to be - a scope on the socket (AD3: PHI2 fall to RWB /
+  A0 valid) would give the real number and the real margin at 0. The
+  30-40 dashes against 476 lost writes: a dash is a run of lost bytes (the
+  desktop fill writes consecutive bytes), not one write. The records never
+  showed a NOT_SEEN this time: the posted $07F8 writes at the prompt
+  (M2SEL_MISSED, every ~17 ms) fill both records before the transition -
+  window 60 bit 5 (`slotcap rec notseen`, commit c4532ea8) fixes that in
+  the next core. Open: whether 0 is the right power-up default (fast mode
+  only; a native step clamps to 1), and the ~7 % M2SEL_MISSED at idle,
+  which did not change with the issue point.
 - **Builds of record**: roll 3 of the first farm (seed 20261129154042, sha
   `1a3b73a5…`, 0/0, clk_sym +0.011 / clk_gs +0.047) = the single-pixel
   garbage on board #2 (section 6.2 row, `clk_mem_w` on two quadrants). Final
