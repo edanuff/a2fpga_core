@@ -117,6 +117,15 @@ module gs_accel #(
     input  logic [4:0]  sweep_tap_i,     // (TRACE; else tie low) the read-data sweep's tap, signed: clks from the fall
     input  logic [23:0] trace_rq_i,      // (TRACE; else tie low) window registers {31, 30, 29}: gs_accel_trace's slots
 
+    // keyboard injection (gs_kbd_inject, another clock): a key offered to the core.  While
+    // kbd_v_i is high (synchronised here) kbd_d_i holds still; a read of $C000 then returns
+    // it with bit 7 set in place of the socket's byte, and an access of $C010 - read or
+    // write, the strobe clear - takes it: kbd_ack_o toggles, the offer must drop before the
+    // next.  With nothing offered every byte is the socket's.  Else tie kbd_v_i low.
+    input  logic        kbd_v_i,
+    input  logic [7:0]  kbd_d_i,
+    output logic        kbd_ack_o,
+
     // expansion memory port (EXP_DDR; clk domain; else tie the inputs low): one
     // request at a time, reads answered in the order they were taken
     input  logic        exp_ready_i,     // the memory is initialised (quasi-static)
@@ -162,6 +171,18 @@ module gs_accel #(
     output logic [4:0]  tele_flags_o,    // 5'b00111 with a telemetry word; with a trace entry (TRACE, indices 32 to 63)
                                          // its {VDA, VPA, VP, /IRQ, R/W}
     output logic [1:0]  trace_stat_o,    // (TRACE) {the ring stands still, the trigger fired}
+    // Socket write cycles for the slot-capture check (clk domain, 2026-11-29): one clk at the
+    // PHY's ISSUE of a write cycle to bank 00/01/E0/E1 outside $Cxxx - a posted write (the
+    // broker's buffer, sock_wr_pw_o = 1) or a sync write (sock_wr_pw_o = 0); the address and the
+    // byte written. Taken at the issue, not the PHI2 fall: the slot side reports the cycle at its
+    // data sample (~810 ns in), the fall comes ~170 ns later, and an event queued after its own
+    // cycle scores against the next one (hardware 2026-12-04: 62 % NOT_SEEN in an idle machine).
+    output logic        sock_wr_evt_o,
+    output logic        sock_wr_pw_o,
+    output logic [23:0] sock_wr_addr_o,
+    output logic [7:0]  sock_wr_data_o,
+    output logic [2:0]  sock_wr_prev_o,     // the socket cycle BEFORE this write: {class[1:0], its bank bit 0};
+                                            //   class 0 park read, 1 sync read, 2 sync write, 3 posted write
     output logic [31:0] tele_word_o      // 0 steps, 1 socket cycles for the core, 2 posted writes, 3 clks waited for
                                          // the write buffer, 4 local reads in place, 5 local reads that waited,
                                          // 6 {verify_count, 8'h00, mode}, 7 {8'h00, verify_addr},
@@ -194,9 +215,20 @@ module gs_accel #(
     logic        phy_ended_read, phy_xfall;
     logic [2:0]  phy_state;
 
-    gs_socket_phy #(.CORE_SUBST(1'b0), .WDATA_LATE(1'b1), .PH2_SAMPLED(1'b1)) u_phy (  // the broker substitutes internal I/O cycles itself; no flop on the PH2 pin
+    // The issue point: OUT_DELAY 1 + out_extra_i clks after the synchronised fall.  1 is the
+    // timing of every build before 2026-12-04 (OUT_DELAY 2); 0 puts the address, R/W and bank
+    // byte on the socket one clk (~9 ns) EARLIER and is the power-up value since 2026-12-05:
+    // Ed's question of 2026-12-04 - the slot misses writes because the socket drives them late
+    // for the FPI's latch, not because the slot samples early - held on the board, A/B/A/B
+    // (NOT_SEEN 345 / 476 with dashes at 1, 0 and a clean desktop at 0).  The FPI decides
+    // FAST or SYNC at a 14M tick (~70 ns) in PH2's 140 ns low phase, less PH2's own delay; the
+    // PHY's tADS at the socket is ~66 ns at 1 by the Sim 1 bench (G65SC816 4 MHz grade: 75 ns,
+    // which this FPI does not grant).  A native step needs ADDR_CLKS (2) clks to present its
+    // request, so 0 is clamped to 1 there.
+    wire [3:0]   phy_oe_w;
+    gs_socket_phy #(.OUT_DELAY(1), .CORE_SUBST(1'b0), .WDATA_LATE(1'b1), .PH2_SAMPLED(1'b1)) u_phy (  // the broker substitutes internal I/O cycles itself; no flop on the PH2 pin
         .force_slow_i(1'b0),
-        .clk(clk), .rst_n(rst_n), .armed_i(arm_i), .listen_i(listen_i), .out_extra_i(out_extra_i),
+        .clk(clk), .rst_n(rst_n), .armed_i(arm_i), .listen_i(listen_i), .out_extra_i(phy_oe_w),
         .cpu_clk_o(), .cpu_rst_n_o(),
         .cpu_a_i(phy_a), .cpu_d_out_i(phy_d_out), .cpu_we_n_i(phy_we_n), .cpu_vp_n_i(phy_vp_n),
         .cpu_vpa_i(phy_vpa), .cpu_vda_i(phy_vda),
@@ -221,6 +253,7 @@ module gs_accel #(
     logic        rules_slow;
     logic [3:0]  rules_motor;
     wire         fast    = cfg_fast_i & cardmem & ~rules_slow;
+    assign       phy_oe_w = (out_extra_i == 4'd0 && !fast) ? 4'd1 : out_extra_i;   // (see the PHY instance)
     // (SLOW_COPY) The copy of Mega II RAM is whole - it has every byte the machine was
     // given since its last reset - if that reset found the expansion memory ready and
     // nothing has been lost from its queue since.  (What the machine's RAM held from
@@ -280,11 +313,47 @@ module gs_accel #(
     logic [7:0]  vm_card, vm_sock, vm_src;
     logic [23:0] vm_phys;
     logic        lm_wfwd, brk_slow;
+    logic        kb_inj;                         // keyboard injection: this cycle's $C000 read returns kb_inj_d
+    logic [7:0]  kb_inj_d;
     logic [NEAR_AW-1:0] nm_flush_idx;
     logic [31:0] stat_steps, stat_sock, stat_posted, stat_pwwait, stat_rd_hit, stat_rd_miss;
     logic [7:0]  r_shadow, r_cyareg, r_sltromsel, r_statereg, r_misc;
     logic [7:0]  tr_d_f;
     logic        tr_irq_f;
+    logic        brk_pw_done;
+    logic [23:0] brk_pw_addr;
+    logic [7:0]  brk_pw_data;
+    logic [1:0]  brk_cyc_kind;
+    logic        brk_issue_pw;                   // the cycle being issued is the posted write
+    logic [2:0]  sw_prev_q, sw_cur_q;          // {class, bank0} of the last two cycles that ended
+    // the socket write cycles the slot capture should see (see the port comment): at the issue clk
+    // phy_a / phy_d_out / phy_we_n are the issuing cycle's (as the trace takes them)
+    logic        sw_we_n_q;                      // R/W of the cycle on the bus, from its issue
+    always_ff @(posedge clk) if (issue_evt) sw_we_n_q <= phy_we_n;
+    wire sw_issue_w = issue_evt & ~phy_we_n & enabled & running &
+                      ((phy_a[23:17] == 7'h70) | (phy_a[23:17] == 7'h00)) & (phy_a[15:12] != 4'hC);
+    // the write data is what the PHY drives: with WDATA_LATE it takes phy_d_out again the clk after the
+    // issue (the broker's DATA_LATE path), so the event goes out one clk after the issue with that value
+    // (on the board 12-04 the issue-clk value scored half of the sync writes DATA_WRONG)
+    logic        sw_issue_q, sw_pw_q;
+    logic [23:0] sw_a_q;
+    logic [2:0]  sw_prev_q2;
+    wire [1:0] sw_class_w = (brk_cyc_kind == 2'd2) ? 2'd3 : (brk_cyc_kind == 2'd1) ? (sw_we_n_q ? 2'd1 : 2'd2) : 2'd0;
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            sock_wr_evt_o <= 1'b0; sock_wr_pw_o <= 1'b0; sock_wr_addr_o <= '0; sock_wr_data_o <= '0; sock_wr_prev_o <= '0;
+            sw_prev_q <= '0; sw_cur_q <= '0; sw_issue_q <= 1'b0; sw_pw_q <= 1'b0; sw_a_q <= '0; sw_prev_q2 <= '0;
+        end else begin
+            if (fall_evt) begin sw_prev_q <= sw_cur_q; sw_cur_q <= {sw_class_w, last_addr_o[16]}; end
+            sw_issue_q <= sw_issue_w;
+            if (sw_issue_w) begin sw_a_q <= phy_a; sw_pw_q <= brk_issue_pw; sw_prev_q2 <= sw_cur_q; end
+            sock_wr_evt_o  <= sw_issue_q;
+            sock_wr_pw_o   <= sw_pw_q;
+            sock_wr_addr_o <= sw_a_q;
+            sock_wr_data_o <= phy_d_out;                 // the clk after the issue (see above)
+            sock_wr_prev_o <= sw_prev_q2;                // the cycle that ended before this issue
+        end
+    end
 
     gs_accel_broker #(.STEP_CLKS(STEP_CLKS), .ADDR_CLKS(ADDR_CLKS), .SLOW_CLKS(SLOW_CLKS), .DATA_LATE(1'b1), .RA_COPIES(8), .CE_COPIES(4),
                       .NEAR(1'b1), .NEAR_AW(NEAR_AW), .NEAR_KW(NEAR_KW), .ROM3(ROM3), .FAR_CLKS(2), .WEN_ONE(1'b1),
@@ -298,7 +367,7 @@ module gs_accel #(
         .phy_fall_evt_i(fall_evt), .phy_issue_evt_i(issue_evt),
         .phy_a_o(phy_a), .phy_d_out_o(phy_d_out), .phy_we_n_o(phy_we_n),
         .phy_vpa_o(phy_vpa), .phy_vda_o(phy_vda), .phy_vp_n_o(phy_vp_n),
-        .gs_d_i(gs_d_i), .gs_rdy_i(gs_rdy_i),
+        .gs_d_i(gs_d_i), .gs_rdy_i(gs_rdy_i), .kbd_sel_i(kb_inj), .kbd_d_i(kb_inj_d),
         .gs_irq_n_i(gs_irq_n_i), .gs_nmi_n_i(gs_nmi_n_i), .gs_abort_n_i(gs_abort_n_i),
         .cpu_rst_n_o(cpu_rst_n), .cpu_ce_o(cpu_ce), .cpu_ce_c_o(cpu_ce_c), .cpu_d_in_o(cpu_d_in),
         .cpu_irq_n_o(cpu_irq_n), .cpu_nmi_n_o(cpu_nmi_n), .cpu_abort_n_o(cpu_abort_n),
@@ -313,6 +382,7 @@ module gs_accel #(
         .nm_dwen_o(nm_dwen), .nm_lfill_o(nm_lfill), .lm_risrom_o(lm_risrom),
         .lm_rexp_o(lm_rexp), .lm_rwait_i(x_rwait), .lm_wbusy_i(x_wbusy),
         .fast_o(brk_fast), .step_evt_o(), .sock_evt_o(), .sock_idle_o(), .pw_busy_o(),
+        .pw_done_o(brk_pw_done), .pw_addr_o(brk_pw_addr), .pw_data_o(brk_pw_data), .cyc_kind_o(brk_cyc_kind), .issue_pw_o(brk_issue_pw),
         .verify_miss_o(), .verify_addr_o(verify_addr), .verify_count_o(verify_count_o),
         .verify_any_o(vm_evt), .verify_rcount_o(verify_rcount), .verify_laddr_o(verify_laddr),
         .verify_card_o(vm_card), .verify_sock_o(vm_sock), .verify_phys_o(vm_phys), .verify_src_o(vm_src),
@@ -335,6 +405,44 @@ module gs_accel #(
         .bus_evt_i(issue_q), .bus_a_i(last_addr_o), .cyareg_i(r_cyareg), .sel35_i(r_misc[7]), .shadow6_i(r_shadow[6]),
         .motor_o(rules_motor), .slow_o(rules_slow)
     );
+
+    // ---- keyboard injection: keys from the card's console as if typed
+    // (docs/BRINGUP_1_0A5_PLAN.md).  Decoded as the rules are: from the registered
+    // address (and RWB) a clk after the cycle was issued, so nothing here is in front of
+    // the broker.  A read of $C000 in a bank where I/O is (00/01 with I/O shadowed,
+    // E0/E1) while a key is offered and not yet taken returns the key with bit 7 set:
+    // kb_inj and the byte are latched at issue_q and hold for the cycle, so the
+    // substitution cannot change between the two clks the broker reads the pads in.
+    // An access of $C010 (read or write) in such a bank takes the offered key: the ack
+    // toggles and kb_taken keeps a second ack off the same offer until it drops (the
+    // next key arrives as a new offer).  The socket cycle itself runs as before, so the
+    // machine's own strobe logic sees the access.  An I/O access is a socket cycle in
+    // every mode, so this works in paced and fast mode alike.  Nothing resets with the
+    // machine: a key offered across a reset is taken by the first $C010 after it.
+    logic [1:0] kb_v_s;
+    logic       kb_taken, kb_we_n;
+    wire        kb_pend  = kb_v_s[1] & ~kb_taken;
+    wire        kb_io    = ((last_addr_o[23:17] == 7'h00) & ~r_shadow[6]) | (last_addr_o[23:17] == 7'h70);
+    wire        kb_c000  = kb_io & (last_addr_o[15:0] == 16'hC000) & kb_we_n;
+    wire        kb_c010  = kb_io & (last_addr_o[15:0] == 16'hC010);
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            kb_v_s <= '0; kb_taken <= 1'b0; kb_we_n <= 1'b1; kb_inj <= 1'b0; kb_inj_d <= '0; kbd_ack_o <= 1'b0;
+        end else begin
+            kb_v_s <= {kb_v_s[0], kbd_v_i};
+            if (issue_evt) kb_we_n <= phy_we_n;                  // (valid in the issue clk, as the trace takes it)
+            if (issue_evt)   kb_inj <= 1'b0;
+            else if (issue_q) begin
+                kb_inj   <= kb_c000 & kb_pend;
+                kb_inj_d <= {1'b1, kbd_d_i[6:0]};
+            end
+            if (!kb_v_s[1]) kb_taken <= 1'b0;
+            else if (issue_q & kb_c010 & kb_pend) begin
+                kb_taken  <= 1'b1;
+                kbd_ack_o <= ~kbd_ack_o;
+            end
+        end
+    end
 
     // ---- core
     F65C816 u_cpu (

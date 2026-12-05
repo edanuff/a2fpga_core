@@ -14,6 +14,8 @@
         <File path="hdl/gowin/60B/dp_serdes/dp_serdes.v" type="file.verilog" enable="1"/>
         <File path="hdl/gowin/60B/dp_serdes/upar_arbiter/upar_arbiter.v" type="file.verilog" enable="1"/>
         <File path="hdl/bus/apple_bus.sv" type="file.verilog" enable="1"/>
+        <File path="hdl/bus/slot_capture_check.sv" type="file.verilog" enable="1"/>
+        <File path="../../hdl/support/cdc_2ff.sv" type="file.verilog" enable="1"/>
         <File path="hdl/esp32/ddr3_debug_reader.sv" type="file.verilog" enable="1"/>
         <File path="hdl/esp32/a2_event_log.sv" type="file.verilog" enable="1"/>
         <File path="hdl/esp32/esp32_ospi_connector.sv" type="file.verilog" enable="1"/>

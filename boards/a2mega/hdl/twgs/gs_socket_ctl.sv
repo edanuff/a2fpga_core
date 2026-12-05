@@ -106,8 +106,12 @@ module gs_socket_ctl (
     logic [31:0] cycle_count;
     logic [15:0] stall_count, be_count;
 
-    gs_socket_phy u_phy (
-        .clk(clk), .rst_n(rst_n), .armed_i(arm_i), .listen_i(listen_i), .out_extra_i(out_extra_i), .force_slow_i(force_slow_i),
+    // OUT_DELAY 1 + out_extra_i, clamped to >= 1 = the OUT_DELAY 2 timing of every build before
+    // 2026-12-04 (the register powers up at 0 since 2026-12-05 for the accelerator's fast mode;
+    // the PHI2-clocked core's outputs here are bounded at ~27 ns after the fall, which 0 does
+    // not clear - gs_socket.sdc).
+    gs_socket_phy #(.OUT_DELAY(1)) u_phy (
+        .clk(clk), .rst_n(rst_n), .armed_i(arm_i), .listen_i(listen_i), .out_extra_i((out_extra_i == 4'd0) ? 4'd1 : out_extra_i), .force_slow_i(force_slow_i),
         .cpu_clk_o(cpu_clk), .cpu_rst_n_o(cpu_rst_n),
         .cpu_a_i(cpu_a), .cpu_d_out_i(cpu_d_out), .cpu_we_n_i(cpu_we_n), .cpu_vp_n_i(cpu_vp_n),
         .cpu_vpa_i(cpu_vpa), .cpu_vda_i(cpu_vda),

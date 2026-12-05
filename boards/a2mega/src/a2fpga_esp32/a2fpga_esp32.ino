@@ -1300,6 +1300,7 @@ extern "C" void viddbg_log(void)
     osd_log("C029 WRITES %u LAST %02X", v[1], v[2]);
 #endif
     osd_log("VGC HSYNC %u STALE %u  SHADOW DROPS %u", v[3], v[8], v[4]);
+    slotcap_log();   // slot-capture counters vs the accelerator's posted writes (window 58, 2026-11-29)
 }
 
 void setup() {

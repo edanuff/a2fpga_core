@@ -18,6 +18,7 @@ create_clock -name refclk135 -period 7.407 -waveform {0 3.703} [get_pins {i_dp/i
 create_clock -name clk_logic  -period 18.519 -waveform {0 9.259}     [get_pins {i_hr_pll/u_pll/PLL_inst/CLKOUT0}]
 create_clock -name clk_mem    -period 9.259  -waveform {0 4.630}     [get_pins {i_hr_pll/u_pll/PLL_inst/CLKOUT1}]
 create_clock -name clk_mem_90 -period 9.259  -waveform {2.315 6.944} [get_pins {i_hr_pll/u_pll/PLL_inst/CLKOUT2}]
+// (CK_MODE 1: clk_mem_90 has no loads; the PSRAM write pins are checked at the end)
 
 // DDR3 (kept beside the spine for the accelerator): 27 MHz board-PLL tap
 // -> pll_ddr3 324 MHz -> the IP's 81 MHz app clock. The board PLL's
@@ -244,4 +245,49 @@ set_multicycle_path 1 -hold  -end -from [get_regs {u_acc/*rom_sel_*}] -to [get_r
 set_multicycle_path 2 -setup -end -from [get_regs {u_acc/u_copy/rom_wa_o* u_acc/u_copy/rom_wd_o* u_acc/u_copy/rom_we_o*}] -to [get_pins {u_acc/*mrom_*_s/ADA* u_acc/*mrom_*_s/DI* u_acc/*mrom_*_s/CEA u_acc/*mrom/bram/ADA* u_acc/*mrom/bram/DI* u_acc/*mrom/bram/CEA}]
 set_multicycle_path 1 -hold  -end -from [get_regs {u_acc/u_copy/rom_wa_o* u_acc/u_copy/rom_wd_o* u_acc/u_copy/rom_we_o*}] -to [get_pins {u_acc/*mrom_*_s/ADA* u_acc/*mrom_*_s/DI* u_acc/*mrom_*_s/CEA u_acc/*mrom/bram/ADA* u_acc/*mrom/bram/DI* u_acc/*mrom/bram/CEA}]
 
+// ---------------------------------------------------------------------
+// PSRAM (U10, APS6408L Xccela) write pins against CK.
+// Datasheet, Table 29 "DDR timing parameters" (both the -7 133 MHz and
+// -9 109 MHz columns): tDS = DQ and DM input setup time 1.1 ns, tDH = DQ
+// and DM input hold time 1.1 ns. RWDS is the DM during writes. The part
+// is marked -3OBMx on the board; a faster grade only relaxes these.
+//
+// This core builds the PHY in CK_MODE 1 (A2MEGA_HR_CK_SINGLE_CLOCK):
+// CK, DQ, RWDS and CS# all leave ODDRs clocked by clk_mem, and CK alone
+// goes through a static IODELAY of A2MEGA_HR_CK_DLY taps that centres it
+// (T/4 = 2.315 ns) on each byte. CK-to-data offset = IODELAY + same-bank
+// clock-tree skew + ODDR/buffer differences; the clk_mem tree delay itself
+// is common to both and cancels. In CK_MODE 0 (CK on clk_mem_90, two
+// trees), clk_mem spreading over two quadrants moved every data and mask
+// pin 1.5 ns late against CK and corrupted byte-masked writes
+// (2026-11-29); 0926b3c8 caught that with a generated clock on hr_ck and
+// CK's path folded into constant output delays. That form cannot check
+// CK_MODE 1: the constants would hold CK still while clk_mem's tree moved,
+// and would reject exactly the placements this mode makes safe. Gowin does
+// not propagate a generated clock through the ODDR and output buffer, has
+// no virtual clocks, and rejects a generated clock sourced at an internal
+// pin (TA2004), so the relation between pins is computed outside the
+// analyzer:
+//   - every PSRAM output pin gets a probe output delay against clk_mem
+//     that cannot fail (-max -T: required 2T after launch; -min 0);
+//   - the two reports below list, per pin, the clock delay to its ODDR and
+//     the ODDR-to-pad data delay, slow corner (setup) and fast (hold);
+//   - tools/hr_pin_check.py (run by tools/build.sh whenever these reports
+//     are present) takes arrival = clock delay + data delay per pin and
+//     requires, in each corner,
+//       CK - latest DQ/RWDS              >= tDS (1.1 ns)
+//       earliest DQ/RWDS + T/2 - CK      >= tDH (1.1 ns)
+//     failing the build otherwise.
+// Board traces are taken as matched (no skew term). CE# (tCSP / tCHD
+// 2.5 ns) changes only around bursts with CK gated off; it is reported,
+// not judged.
+// ---------------------------------------------------------------------
+set_output_delay -clock clk_mem -max -9.259 [get_ports {hr_ck hr_cs_n hr_dq[*] hr_rwds}]
+set_output_delay -clock clk_mem -min 0 [get_ports {hr_ck hr_cs_n hr_dq[*] hr_rwds}]
+
 report_timing -setup -max_paths 400 -max_common_paths 1
+// the PSRAM output pins, both corners, read by tools/hr_pin_check.py
+// (4 paths per pin: a DQ/RWDS pin's least-delay path is its tristate enable
+// (ODDR Q1 -> buffer OE), not its data; the script keeps the Q0 data paths)
+report_timing -setup -to [get_ports {hr_ck hr_cs_n hr_dq[*] hr_rwds}] -max_paths 80 -max_common_paths 4
+report_timing -hold -to [get_ports {hr_ck hr_cs_n hr_dq[*] hr_rwds}] -max_paths 80 -max_common_paths 4

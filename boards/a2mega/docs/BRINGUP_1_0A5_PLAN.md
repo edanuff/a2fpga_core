@@ -336,6 +336,7 @@ back-feed rework, review items 4c/13).
 
 | Date | Board / SOM | Bitstream | `27` | cal_map / tap | passes | words | err words | err bits | `19` | notes |
 |---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-05 00:05-00:40 | 138K SOM, board #2, in the IIgs socket (ROM 01) | `a2mega_138B_1_0a5_psram_accel_rb` roll 1 (sha `cfa365c0…`, source 16a203af) + firmware 240ded13 | — | 0x1E, tap 80, bins 0-20 | — | — | — | — | — | **Where the posted bank-01 writes are lost: at the socket-to-FPI handoff, by issue timing.** Four identical transitions (y/n prompt → Launcher), counters cleared at the prompt: gs window 2 = 1 (the issue point of every build before) NOT_SEEN 345 then 476, RW_LATE 21 then 7, dashes on the desktop (30-40 by Ed's count); window 2 = 0 (address/R/W/bank byte one sequencer clock ≈ 9 ns earlier) NOT_SEEN 0 twice, RW_LATE 0, clean desktop (SHR rows 100-199 dump unbroken). M2B0_WRONG 0 in all four. Section 8 has the datasheet numbers |
 | 2026-11-27 | 1.0a5 #1 (ESP32 MAC 90:da:72:49:cd:88), GW5AT-60 SOM (idcode 0x1481b) | `a2mega_psram_test` CK 108, `F0` = 5053006C, sha256 `1fe74f0d…`, loaded to SRAM | **0001930D** on the cold start; **9B0D** (6 of 8) / **9F0D** (2 of 8) after `reconfig` reloads and on the SRAM-loaded run — Xccela detected, det_fail 0, AP Memory; MR2 bits 2-3 mis-captured by the pre-calibration detect read at tap 0 (in this board's error band, see the eye scan); datasheet MR2 = 0x93 | `20` = FFFFFC00, `21` = 0071A4A4: tap A4 calibrated and live, arrival 17, cal_ok, init_done | 446 (`1B` = 0x1BE) before the eye scan, then 0 errors again after it | 0x377FE440 (932 M) | 0 | 0 | 0 (`1A` timeouts 0) | **PASS — first run of the Xccela controller on hardware.** USB power only, Apple II off. Eye scan (`W 08 400008`, 64 reads/tap): errors at taps 0–72 (0x3ED…0x400 of 0x400 words to tap 64, 0x51 at 72), **clean 80–248** = the boot pass map exactly; the window runs to the end of the tap range (note per PSRAM_TEST.md: capture phase near the high edge, ~1.05 ns from the error edge at tap A4). LED 1.5 Hz throughout except the 6 Hz during the scan. `22` = 00004008, `23` = 143F9BCF |
 | 2026-11-27 | same board, same SOM | `a2mega_psram_test` rebuilt with `DLY_DEFAULT 128` (sha256 `424584ff…`), 4 SRAM loads then flashed (`OFL_GW5A_SRAM_FIRST=1`, verify clean) | **0001930D** on all 4 loads | `21` = 0071A4A4 on all 4 (calibration unchanged) | 0x17 at the read, 0 errors on each load | | 0 | 0 | 0 | Confirms the detect-read theory: with the first probe read at tap 128 (inside the clean window) MR2 reads the datasheet 0x93 every time; at tap 0 it read 9B/9F on 8 of 9 boots. Datasheet v4.0 tables 9-11: MR2[7] good die, [4:3] device ID 10 = gen 3, [2:0] 011 = 64 Mb. **Owed in `hyperram_ctrl`:** re-read the ID after calibration (the boot probe's `xc_id_ok` checks only MR1[4:0] and MR2[2:0], so a bad first tap can pass with a wrong ID or fail a good part) |
 | 2026-11-27 | same board, 60K, `a2mega_dp_test_1_0a5` build 1 (AUX PULL_MODE=NONE, 1.0a3 ladder settings) | **Fangor USB-C monitor** (CC1, VDO 00000405, pin C) | — | — | — | — | — | — | — | PD `DP-ACTIVE`, HPD/MUX up. **AUX replies DECODE for the first time on this monitor** (`E:` counting every status line; on 1.0a3 it was `E:00` forever). Ladder loops presence → D0 → `edid_addr` (D:35) → error: the monitor **I2C-NACKs the EDID address write** (`R:4`), and the ladder had no NACK exit in the EDID states (only a DEFER budget). No picture |
@@ -352,8 +353,568 @@ back-feed rework, review items 4c/13).
 | 2026-11-29 ~00:30 | **BOARD #2** in the ROM 01 IIgs (the accelerator machine, card in the CPU socket adapter), hub + stick | **`a2mega_138B_1_0a5_psram_accel` = the PSRAM-spine full core WITH the S7 accelerator** (roll 5, sha `98b5933e…`, stamp 20261128195451) flashed the plain way over the spine core with the IIgs off and the card on the Mac (serial 90:DA:72:49:CE:08 checked first; EF4017, verify clean, first attempt), reloaded over telnet `g` | — | — | — | — | — | — | — | **Boots on USB: stamp 20261128195451 read back, HyperRAM calibrated (0x24 = 1E), DDR3 sequencer 0 retries (the DDR3 IP calibrated first shot), socket telemetry hold_samples 0x005A = the accelerator signature with mode 00.** Machine on → the firmware ladder ran by itself for the first time on a FULL core: `ACCEL: WAITING FOR /RES HIGH 2000 MS → COPYING THE ROM (TRY 1) → ROM IMAGE VALID, SUM 7EE8 → CARD MEMORY AT THE MACHINE'S PACE → THE SAME WITH THE COPY OF E0/E1 → FAST`; `gs accel`: mode 8A, rom copies 1 sum 7EE8, verify 0, e0/e1 copy built whole verify 0, **expansion memory: DDR3, ready, 126 banks**, speed rules on and PACED BY THEM NOW (speed register 02 = CYAREG bit 7 clear → rule 1), stalls 0, hold_mismatch 0; HDD1.HDV mounted, slot power 0x8F, link + video 0x03, `z` FB 14 OVFL 00 STALE 0 SHADOW DROPS 0 (video soft switches 02 = HIRES). First time the accelerator, the PSRAM spine, the DDR3 card memory and the DP output all run together on one die. **Ed: booted (Total Replay), Control Panel speed Fast.** The 02 is software: Total Replay is 8-bit software that drops a IIgs to normal speed, and rule 1 then paces the card by design; `gs accel rules off` for ~35 s → **mode 9A (FAST card memory), stalls 0, hold_mismatch 0, telemetry 0x9A5A**, speed register seen flipping 02 → 82 (software toggling CYAREG bit 7, replica tracking it) → `rules on` → back to 8A. Socket cycle rate ~1.2–1.5 M/s either way (far + I/O traffic). The full core runs the accelerator's fast path on hardware. **Then Ed booted BenchmarkV2 (speed bit set by the software): mode 9A with the rules ON, speed register 82, socket cycle rate 2.62 MHz (62 % high) = the far/I-O traffic of the fast core, stalls 0, hold_mismatch 0 throughout.** ⚠ Telnet `spireg 0x5F/0x4F` cannot read the socket window: the firmware ladder's poll rewrites the select register between two telnet commands (reads back 01, data FF) — a steps/s figure needs a `gs accel` field that reads telemetry word 0 under the link lock (firmware item; `gs_accel_word()` already does the atomic read). **🏆 BenchmarkV2 (TML Pascal, one run, 52.5 entered, Ed's screenshot ~01:00): accelerated ticks sieve 20 / sort 56 / float 30 / Gamm 102 / Fibonacci 96 / integer 75 = 379 total; program's Actual MHz 52.13 / 52.20 / 42.85 / 40.32 / 53.06 / 52.61, AVERAGE 48.86 MHz.** **Reference = the accelerator-only card's last run (Ed's screenshot, 5 runs averaged, same base-pass figures 153.40 / 422.60 / 168.20 / 560.40 / 733.40 / 517.20, so the columns compare directly): 19.80 / 55.20 / 27.20 / 89.80 / 96.20 / 74.60, Actual MHz 52.66 / 52.96 / 47.26 / 45.80 / 52.95 / 52.89, average 50.75.** Full core vs that: sieve, sort, Fibonacci, integer within a tick (one run vs five); **floating point 27.2 → 30 (+10 %) and Gamm 89.8 → 102 (+14 %)**, average 50.75 → 48.86 (−3.7 %). Those two tests are the far-memory ones (SANE in ROM, bank 00/01 data): the accelerator-only build held banks 00/01 + the ROM image in block RAM, the full core reads them through the DDR3 queue (FAR_DDR), and the longer far read shows there and nowhere else. Against the AppleSqueezer GS Turbo's published 22/62/27/91/107/82 = 391 ticks: 379 total, ahead on four tests, behind on the two float tests (27 → 30, 91 → 102). **Ten-run average on the full core (Ed's screenshot): 19.90 / 55.50 / 30.10 / 102.00 / 96.10 / 74.50, Actual MHz 52.39 / 52.67 / 42.70 / 40.32 / 53.01 / 52.96, average 49.01** vs the accelerator-only card's 19.80 / 55.20 / 27.20 / 89.80 / 96.20 / 74.60 = 50.75: the four near-memory tests agree to 0.3 tick, the two far-memory tests cost +2.9 and +12.2 ticks. Deterministic, not placement: PnR never changes a cycle count; the far read is the DDR3 round trip through gs_accel_exp instead of the 2-clk block-RAM far memory. Ed's 11-11 goal (exceed 48 MHz by any margin) is met on the full core (49.01 over ten runs); timing not yet durable (+0.5 ns bar). **Follow-up built the same night: `a2mega_138B_1_0a5_psram_accel_rb` = the same core with gs_accel `ROM_BRAM` (commit 05c3fddc: the ROM 01 image back in its 64 block RAMs, banks 00/01 and the rest still on the DDR3; broker `far_x` keeps ROM reads off the expansion queue; the ROM copy writes block RAM; bench 325/325 incl. 41 new hd_/id_ runs). Farm round: 3 rolls / 3 CLEAN (0/0) under Place 2 / Route 1 in ~18 min wall each (PnR CPU 7-8 min — the DDR3-only far path was the slow placer case, not the ROM blocks): roll 1 clk_gs +0.021, roll 2 +0.113, roll 3 +0.261 / clk_pix +0.039 / clk4x +0.155. Build of record = roll 3, seed 20261128225607, sha `11bec917…`, BSRAM 184/340. Gauge = the benchmark's float (30.1) and Gamm (102.0) ticks vs the accelerator-only card's 27.2 / 89.8** |
 | 2026-11-29 ~11:00 | **BOARD #2**, ROM 01 IIgs, hub + stick | **`a2mega_138B_1_0a5_psram_accel_rb` (ROM_BRAM, roll 3, sha `11bec917…`, stamp 20261128225607)** flashed the plain way over the roll-5 core (IIgs off, card on the Mac, serial 90:DA:72:49:CE:08 and 0x2F = 88 checked first; write + verify clean, first attempt), telnet `g` | — | — | — | — | — | — | — | Stamp 20261128225607 read back, 0x24 = 1E, 0x23 = 0 retries, hold_samples 90. **IIgs on → ladder unaided to FAST again: rom copies 1 sum 7EE8 verify 0, e0/e1 copy built whole verify 0, DDR3 126 banks, mode 9A under BenchmarkV2, 395 M socket cycles stalls 0 hold_mismatch 0, PHI2 2.589 MHz.** 🏆 **BenchmarkV2 ten runs (Ed's screenshot, same base pass 153.40 / 422.60 / 168.20 / 560.40 / 733.40 / 517.20): 19.80 / 55.40 / 28.30 / 95.20 / 96.10 / 74.60 = 369.4 ticks, Actual MHz 52.66 / 52.77 / 45.42 / 43.20 / 53.01 / 52.89, AVERAGE 49.99 MHz.** vs the DDR3-only core (378.1, 49.01): float 30.1 → 28.3, Gamm 102.0 → 95.2, the four near tests unchanged to 0.1 tick. vs the accelerator-only card (370.8, 50.75): float 27.2 → 28.3 (+1.1), Gamm 89.8 → 95.2 (+5.4) = the bank 00/01 traffic still on the DDR3; the ROM blocks bought back ~60 % of the far-memory loss. Total ticks now BELOW the accelerator-only card's own figure (369.4 vs 370.8) and 21.6 below the GS Turbo's 391 (ahead on five tests, behind only on Gamm 91 vs 95). Next lever if wanted: banks 00/01 back in block RAM too (64 more blocks, BSRAM would be 248/340; the slow placer case of rounds 1-2 was the full 128-block far set, so this needs its own farm round). Durability (+0.5 ns on every clock, 3 rolls) still last, on the final source |
 | 2026-11-29 08:45-10:13 | build farm (M1 Ultra), no hardware | **`a2mega_138B_1_0a5_psram_accel_fb` = FAR_BRAM, the benchmax variant** (commit 188dd411: both far memories back in block RAM, 128 blocks, the accelerator-only card's memory map; define `A2MEGA_GS_ACCEL_FAR_BRAM`, no RTL change, bench b105_2t), farm round 5: 3 rolls, Place 2 / Route 1, nothing pinned | — | — | — | — | — | — | — | **Roll 3 CLEAN 0/0** (seed 20261129084456, sha `7dc8ec53…`, every clock above constraint: clk_gs +0.064, clk_pix +0.041, clk_sym +0.144, clk_mem +0.198, clk100 +0.250, clk_logic +1.227; place 9 min / route 17 min CPU), rolls 1 and 2 missed (13 and 50 setup: fast-core and DP-symbol cones, roll 2 the controller and ESP32 link too; routing 23 and 49 min). The 128-block far set that killed rounds 1-2 in routing phase 1 routes under the full core's options; yield 1/3 vs 3/3 for ROM_BRAM. BSRAM 248/340. Build of record installed (`impl/pnr/a2mega_138B_1_0a5_psram_accel_fb.fs`), UNFLASHED; gauge = float and Gamm vs the accelerator-only card's 27.2 / 89.8 (expected: equal, the far set is now identical) |
+| 2026-11-29 afternoon | **BOARD #2**, ROM 01 IIgs, hub + stick, `a2mega_138B_1_0a5_psram_accel_rb` (sha `11bec917…`, stamp 20261128225607) | **Desktop dashes investigation** (session eager-austin-96ed49; scratch tools: a HyperRAM shadow dumper over telnet `spireg` + the debug reader regs 0x34-0x3B, SHR byte offset o → word `0x60000 + (o>>3<<2) + 2 + (o&1)`, lane `o[2:1]`; a 640-mode renderer; a telemetry word reader) | — | — | — | — | — | — | — | **Symptom:** after BenchmarkV2 returns to the System 6 Program Launcher, short black dashes on the desktop dither, static, counters clean (SHADOW DROPS 0, STALE 0, HSYNC 0, OVFL 0, stalls 0, hold_mismatch 0). **Shadow dump of the dashed screen = the picture byte for byte; every defect byte is 0x00** (the launcher's screen clear landed, the desktop fill's 0xDD at those bytes did not), 1-3 bytes wide, no lane pattern, banded by time (rows 143-156 and 180-196 one run, 167-195 another), **every one in rows ≥ 103 = bank 01 / E1 `$6000-$9FFF`**; the dialog (drawn later) and rows < 103 never. Composite (the machine's own VGC): no dashes. **Three-way:** accelerator OFF (S6 passthrough, cold boot) → none; FAST + `gs accel slow` (paced) → none; FAST → dashes, worse with `gs accel rules off` (so neither the speed rules nor a mode switch). **Synthetic streams that are clean in fast mode** (0 lost of 32000, shadow dump counted): Monitor byte moves into E1 in text mode and in SHR/linear mode; a 16-bit `STA $E12000,X` loop (two consecutive socket writes per store); main-bank hires fill (8160/8160). **The one path that fails:** `STA $012000,X` 16-bit from bank 00 with `$C035` = `$00` or `$16` (GS/OS's value, telemetry word 9 = shadow 16 cyareg 82 sltromsel E0 state 0D): E1 gets `$2000-$5FFF`, **never `$6000-$9FFF`**, in fast AND paced mode, on the composite too; the card's E0/E1 copy lacks them as well (`E1/6010` = 00); posted-write counter (telemetry word 2) over three runs of a `$016000,X` loop: +19961 in 67 s = background only, vs +65655 in 49 s for the same loop at `$012000,X` (= 46848 posted + background) → **the card does not post 16-bit indexed stores to 01/6000-9FFF, while a Monitor byte store `1/6000:AA` does reach E1/6000 (seen in the slot-captured shadow)**. Verilator bench T29 (added: the same loop, shadow $16, `broker_test.s`) **passes** on the board's configuration (b105_2h, fast/paced/native): the RTL forwards them, the hardware does not. **Afternoon, second half:** the card's own bank 01 holds the loop's bytes (`1/6010`, `1/8000`, `1/3000` = FF; `0/6010`, `0/8000` = 00): the local store is right, only its forwarding is lost. **Passthrough control (accelerator OFF, cold boot to ROM BASIC, `C035:16`, Monitor move `1/6001<1/6000.9CFFM`): composite flat red = the FPI shadows bank 01 $6000-$9CFF under $16; the card captured all of it** (20 rows dumped: 1600/1600 odd bytes FF, the even bytes the HyperRAM's power-up 0xAA with 146 single-bit deviations = never written; the DP picture looked like garbage because the move ran with linearize off, so the card holds it in the non-linear layout and the linear view interleaves it - the same trap voids every Monitor-move-before-`C029:C1` result of the morning, in both directions). **Paced mode, linear on, Monitor byte move `1/6001<1/6000.60FFM`: shadowed and captured** (row 102 bytes 65-95 = FF). So byte stores to 01/6000+ forward in every mode; the 16-bit `STA long,X` to 01/6000+ forwards in none (fast: not posted; paced: not shadowed), while the same instruction to 01/2000-5FFF forwards, and under $16 both halves depend on one decode term. **Hypothesis (narrowed, not proven): timing margin on the accelerator's address path, not logic** - the indexed long store is the core's slowest address computation, the SDC gives core -> step register (`ea_r`) two clks and `ea_r` -> registered decode (`aq_*`) two more, the rb build's clk_gs closes by a few hundredths of a ns (Fmax 105.547 vs 104.998 in the roll-3 report), a path that always misses for the slowest form misses sometimes for QuickDraw's forms = the dashes; zero-delay simulation cannot see it (T29 passes). **Test that decides it:** the same core with clk_gs at 100 MHz (or the roll with the most clk_gs slack), then the three Monitor lines above in SHR/linear mode and the launcher transition: both clean = timing; the loop still black = a logic/synthesis divergence to hunt with the socket trace (the runaway trigger `gs trig` is the only one that does not clobber the request registers 29/31). **~13:30, the decider for the dashes (byte level):** posted-write counter across one benchmark → launcher transition: +~73000 in 34 s = the clear, the desktop fill and the dialog all go through bank 01 with shadowing (posted writes), and the dashes respect the dialog's clip (Ed), so they are born in the desktop-region fill. Third capture: 681 zero bytes, e.g. E1/7809-780B, 7812-7813, 781C-781D (row 140, right of the dialog). Monitor `E1/7800.781F` with E0/E1 reads from the card's copy (mode 9A): DD at every one of them; with reads from the socket (request 0x0B, mode 98): the **motherboard has DD there too**; composite: no dashes (third time). **So for a dashed byte the card forwarded the store (its copy has it), the posted write reached the Mega II, and only the card's slot-side capture of that cycle into the HyperRAM shadow failed: the dashes are a CAPTURE-side defect, separate from the forwarding defect** of the 16-bit `STA long,X` loop (which the card never forwards: copy empty, machine empty, counter flat). Lead for the dashes (Ed): a posted write issued by the PHY has slot-bus timing (address/data/M2B0/M2SEL vs the card's `apple_bus` sampling points) unlike a native CPU write, and in the launcher it is often followed at once by a different socket cycle (E1 read, I/O), which the clean synthetic posted loop never produced; a probe or the trace build decides it. Oddity to look at: the socket read differed from the copy at E1/7800-7803 (machine `00 C1 DD DD`, copy `FC 00 FF C1`) and 781C-781F (machine `DC F0 FF FF`, copy `DD DD DD DD`). Machine left in FAST, copy, rules on. **SHR titles on this card, afternoon (Ed):** Arkanoid clean, but it runs with shadow $1E (every shadow bit set: draws straight into E1, no posted writes for its picture, so it cannot show this defect); **Bugs clean with shadow $16 and the posted-write counter climbing ~45 000/s: posted writes at full game rate are captured without loss**, so the launcher's loss needs an ingredient the game lacks (disk I/O around the fill, or QuickDraw's region-fill cycle sequence); Finder control not available as planned: a fresh GS/OS runs with shadow $1E (SHR shadowing off, the desktop drawn straight into E1, posted counter idle); the $16 at the launcher is left behind by BenchmarkV2, which enables SHR shadowing, and only then does the launcher's redraw go through bank 01 - which is why everyday GS/OS never shows the dashes. Marble Madness runs with $1F (no posted picture); A2Desktop sets CYAREG 02 and runs paced. **Fourth benchmark → launcher transition of the day (after a power cycle and new GS/OS files on the stick): shadow $16, fast, launcher appears with NO dashes** - three dirty transitions, one clean, so the trigger is intermittent even in its best-known form; the posted-write counter moved 5-12 000/s during the launcher's own activity. Conclusion of the session: a marginal slot-side capture of posted-write cycles, to be located with the capture counters (proposed) rather than more unguided bench runs. Side quest spun off: console keyboard injection via the accelerator (branch `claude/accel-keyboard-inject-8e9b76`, commit 5007c001, unflashed) |
+| 2026-11-29 evening | **BOARD #2**, ROM 01 IIgs, hub + stick, **`a2mega_138B_1_0a5_psram_accel_rb` slot-capture instrumentation build, roll 3 (seed 20261129154042, sha `1a3b73a5…`, 0/0 violations, clk_sym +0.011 / clk_gs +0.047 ns)** + fw 105 `167db7bf…` flashed by Ed (card on the Mac, IIgs off; verify clean) | **Single-pixel garbage on the card's video, composite clean** (Ed's screencap: BenchmarkV2's SHR 640 menu with off-colour dots sprinkled over the picture, glyph bits chipped); survives a cold power cycle (card USB out). Core answers: stamp 20261129154042, accelerator FAST mode 9A, verify 0, e0/e1 copy whole; `z`: MODE F1 FB 14 OVFL 00 RD 60, HSYNC 0 STALE 0, SHADOW DROPS 0 (reg 0x74 = 0); `slotcap`: SEL 1727818 E1 174882 PUSH 174882 NOSEL 1364015 LATE 0, POSTED 14634 | — | — | — | — | — | — | — | **The dots are IN the HyperRAM shadow, deterministic, on one byte lane and two DQ bits.** SHR lines 0-39 dumped twice 136 s apart (`shadow_dump.py`): 0 differing bytes; the render (`shr_a.png` in the session notes) shows the dots in the dump. Over the 26 rows with a dominant byte: 233 single-bit deviations, **228 cleared** (should be 1, is 0) vs 5 set; **bit 6 = 137, bit 7 = 88**, other bits 8; **byte offset mod 8 = 0 or 1 in 229 of 233** = HyperRAM byte lane 0 of words +2/+3 in the LINEARIZE layout = DQ6/DQ7 of one beat of the burst. A slot-capture data error cannot be lane-selective (the lane is an address bit, the data path one 8-bit flop set), so this is the PSRAM PHY of this roll; E1 == PUSH and LATE 0 say the capture itself lost nothing. **PnR compare with 11bec917's report: `clk_mem_w` (108 MHz HyperRAM clock) on PRIMARY quadrant PBR1 only there, on PBR0 + PBR1 here** (clk_mem_90_w PBR1 alone in both): part of `i_hr_ctrl` landed in PBR0, away from the HyperRAM bank's ODDR/IDDRs, with inter-quadrant clock skew on the DQ ODDR data paths that the analyzer does not flag (no DQ path among the 400 worst; clk_mem worst +0.67). No bench exercise was run on this core; Ed flashes 11bec917 back. Next: a roll of the same source with clk_mem_w on one quadrant and ≥ +0.5 ns on every clock, else a placement constraint keeping `i_hr_ctrl` beside the HyperRAM bank (section 8) |
 | 2026-11-28 | 138K SOM, board #1 | **`a2mega_138B_1_0a5_psram` full core on the PSRAM spine** (sha `b5137c5d…`, section 4.3), flashed the plain way over the psram_test SRAM image (erase SRAM, write, verify: first attempt) | USB power only, Apple II off, Mac on the port | — | — | — | — | — | — | — | **Boots on USB:** DONE high, **OSPI link UP (A2FP)**, slot table read (SLOTS 0 0 3 5 2 4 6 1), `status` → `DDR3: CALIBRATED (retries=0 seq=0x1E)` = {hr reset released, HyperRAM PLL locked, init done, **cal_ok 1, rd_err 0**}, read timeouts 0; GS-socket module waiting for the machine clock, Apple /RES released. The whole chain quad POR → `FABRIC_CMU_CK_REF_O` → `i_hr_pll` lock → controller calibration works with no DP link and no machine. Then **in the IIgs (TWGS machine, slot card only) through the Anker hub with the stick: picture, boots from the card's disk images, Total Replay from the stick RUNS** (Ed: "appears to be running fine"); telnet `z` during play: `FB 14 OVFL 00`, `VGC STALE 0`, `SHADOW DROPS 0`, HDD and Disk II serving. Then an **SHR title with DOC audio: picture clean to the eye, audio plays** (Ed). `z` over ~1 min of SHR (`MODE E1`, `C029 LAST C1`): `FB OVFL 00` throughout, `SHADOW DROPS 0`, **`VGC STALE` 0–9 per frame** (nonzero in about half the samples; typical 1–5) — above the a2p25's 0–2 after its DOC-cache fix, well under the 6–32 of the visible-smear case. Most plausible sources: `HS_RETIME` (+1 clk per transaction, off on the a2p25) and the Xccela PROTOCOL 2 timing (first full core on that path; the a2p25 runs PROTOCOL 0 on an Infineon part). Logged as the spine's baseline; levers if it ever shows: FB read burst length (8), VGC preemption of a burst in the arbiter. **All seven ports exercised: the PSRAM spine passes on the 138K.** |
 | 2026-11-27 | 138K SOM, board #1 | `a2mega_dp_test_138b_1_0a5` (sha `6bbcf0a2…`, PULL_MODE=NONE, a2p25 ladder settings, SCHED_HEX, EDID give-up), in flash (second rescue erase, then `OFL_GW5A_SRAM_FIRST=1` on the blank chip) | **Anker hub → HDMI → Sceptre** (CC1, VDO 00000C05, pins CD) | — | — | — | — | — | — | — | **Colorbars.** `D:2E`, `HLVC:111x`, `C:0177`, `R:0`, `K:03`, `SE0/SE1 = 8000` (0 errors), `O:14C2`, `U:48` (EDID abandoned via the hub's DEFER budget), ADJUST `A:0022`. First DP picture from the 138K die on a 1.0a5 board |
 | 2026-11-27 evening | 138K SOM, board #1, **full core** `a2mega_138B_1_0a5` | **Fangor DIRECT (VDO 00000405, pin C, monitor sources VBUS) — PICTURE.** Ed's datapoint: the Fangor shows nothing when the card attaches first; after a **Mac** has driven it once, re-attaching the card gives a picture (the full core, 1.0a3 ladder settings, no EDID give-up). Telnet: PD `DP-ACTIVE SNK/DFP`, CC2, HPD/MUX up; core DP regs `0x3E = 03`, `0x3F = 24`, caps regs 0 ("no DPCD read this session" = the core does not expose them). So the monitor's AUX behaviour is **state-dependent**: cold / after its own power cycle it answers late and with marginal levels (this afternoon's 9-of-9: header 0x4x, EDID write past the 400 µs window), after a Mac's session it answers cleanly enough for our closed-loop ladder. The Mac leaves the sink in some state our D0 write does not (power/link/EQ configuration that persists until the monitor sleeps or power-cycles). **Ed: the a2p25 behaves the same way** — it would not bring up a cold Fangor either; after the MacBook Pro had driven it, the a2p25 lit it, then the 1.0a5 a2mega did. Two boards, two AUX front ends, one monitor state: this is the sink, not the 1.0a5 AUX network. It probably also explains part of the 1.0a3 census's "blind" class, which was never tested after a Mac session. Next: compare what the Mac sends at attach (an AUX capture, or the sink's DPCD after a Mac session via the bench build's `O:`/`X:` fields) with our ladder's attach sequence; the bench image can then try the missing write(s) |
 | 2026-11-27 night | 138K SOM, board #1, full core; **ESP32 fw build 21:37 (CC Ra/Rd fix, commit 8e6a9d80)** | **Anker hub, BOTH plug orientations → picture. Fangor DIRECT, BOTH plug orientations → picture** (Ed, from cold, no Mac session) | — | — | — | — | — | — | — | **The Fangor's 'offset-marginal / state-dependent' story is RETIRED.** Every failing Fangor and hub attempt today was the FUSB302 toggle settling on the cable's Ra pin (§6.1, firmware), which depended on plug orientation — the 'after a Mac session it works' pattern was the plug going back in the other way round. One firmware bug, two sinks, two boards (the a2p25 runs the same usbc_port.c and showed the same symptom; port the fix). Remaining Fangor facts that still stand: I2C EDID NACK (EDID_NACK_GIVEUP) and the late reply drain |
 | 2026-11-27 | 138K SOM, board #1 | **`a2mega_138B_1_0a5` full core** (sha `7a3f9551…`), flashed the PLAIN way onto the chip holding the colorbars image: JEDEC EF4017, RDSR 00, write + read-back verify first attempt (the 138K flashing rule confirmed) | USB power only, Apple II off, Mac on the port | — | — | — | — | — | — | — | Boots: DONE high, **OSPI link UP (A2FP), DDR3 CALIBRATED retries=0**, slot table read (SLOTS 0 0 3 5 2 4 6 1), GS-socket module waiting for the machine clock, Apple /RES released (no media). Then **in the IIgs (the TWGS machine, slot card only, no socket cable) through the Anker hub: boots to the IIgs screen, ProDOS from the USB stick, Total Replay running.** Telnet: DISK1/DISK2.DSK and HDD1.HDV mounted RW from the stick, `SLOTS 0 0 3 5 2 4 6 1`, `A2: RESET RELEASED`, Disk II track reads, `C029 WRITES 23` (GS auto-detect), `VIDDBG MODE E3 FB 34 OVFL 00`, PD `DP-ACTIVE SRC/DFP` (card sources VBUS to the hub), MUX/HPD up. Side notes: `GS SOCKET: SLOT RESET HIGH + DELAY - ARMED` — the socket module auto-arms with no cable attached (harmless here; the reason the socket machine comes second and in listen mode); the hub's RTL8153 Ethernet fails `NO HOST CHANNELS` (the ESP32-S3's 8-channel budget, known). **The 1.0a5 slot side — level-shifter rework, interlock, relocated LEDs — passes with the full core** |
+
+## 7. Typing on the IIgs from the console (`gs type`, 2026-11-29)
+
+Bench work on the accelerator (fills of bank E1, machine-language snippets
+entered as hex, `CALL -151`) needed many Monitor lines typed on the IIgs
+keyboard while everything else was driven over telnet. On the accelerator
+cores built from this day on, the console types them:
+
+```
+:                         (line mode)
+gs type CALL -151\r
+gs type 300:A9 00 8D 00 C0 60\r
+gs type -p 200 E1/2000<E1/2000.3FFFM\r
+gs kbd                    (queue status; `gs kbd flush` empties it)
+```
+
+How it works: the ESP32 pushes key bytes into a 16-deep queue in the gateware
+(`hdl/twgs/gs_kbd_inject.sv`, OSPI window indices 56 push / 57 status+flush,
+the connector's clock). The queue offers one key at a time to the accelerator
+(`gs_accel.sv`, its own clock: level + acknowledge toggle). While a key is
+offered, a read of `$C000` in a bank where I/O is live (00/01 with I/O
+shadowed, E0/E1) hands the core that key with bit 7 set instead of the
+socket's byte, and an access of `$C010` (read or write, the strobe clear)
+takes it, after which the next key is offered. The socket cycle itself still
+runs on every one of those accesses, so the machine's own strobe logic, the
+ADB micro and the slot bus see them as before; only the byte the core takes
+changes (one mux at the broker's second pad-sample flop, selected by a
+register decoded from the registered address a clock after the issue - the
+speed rules' pattern, nothing on the request path). With nothing queued every
+byte is the socket's, so the real keyboard works as before, and a key the
+machine itself has is read and taken as ever. I/O is a socket cycle in every
+mode, so it works paced and fast alike; without the accelerator running the
+CPU the keys just wait in the queue (`gs type` then times out with the count
+and says so). Only `$C010` takes a key, not `$C011-$C01F` (the IIe clears the
+real strobe on those too, but the video firmware reads them between
+keystrokes, which would eat the next queued key).
+
+Bench: `boards/a2mega/hdl/twgs/sim/kbd/run_gs_kbd_sim.sh` - gs_accel with the
+queue against the S2-S6 socket model, native / paced / fast: twelve queued
+keys read in order and taken one each, pass-through of the socket's `$C000`
+and `$C010` bytes with the queue empty, the machine's own key, a key arriving
+while the program polls; every access counted on the socket, verify 0 in
+paced mode.
+
+Build of record: `a2mega_138B_1_0a5_psram_accel_rb` stamp 20261129103343, sha256
+`b50b56e0…`, Place 2 / Route 1, 0 setup / 0 hold, every clock above its
+constraint (clk_gs 106.28 vs 105.00 MHz, clk_logic 54.39 vs 54.00, clk_pix
+152.08 vs 148.50, clk_sym 135.18 vs 135.01: thin, as the rb rolls before it;
+not the +0.5 ns durability bar). The queue costs 110 LUT / 136 REG on
+`clk_logic`; `u_acc` +6 LUT / +14 REG, BSRAM 184/340 unchanged. Firmware
+BOARD_REV=105: 1,357,055 B (69 % of the slot), 0 warnings. Owed: the bench
+try on board #2 (flash the core, `make BOARD_REV=105 upload` or OTA the
+firmware, `gs type CALL -151\r` with the accelerator in fast mode, and watch
+the Monitor prompt take it).
+
+
+## 8. Slot-capture instrumentation and the console's `screen` (2026-11-29 evening)
+
+The desktop-dashes verdict of the afternoon (section 6.2, "Desktop dashes
+investigation") left the card's slot capture as the suspect: posted-write
+cycles (bank-01 stores the accelerator forwards to the socket and the FPI
+shadows into E1) that the card's bank-01 copy and the motherboard's E1 both
+held, but the HyperRAM video shadow did not. `apple_bus.sv` samples the
+address and /M2SEL at ADDR_COUNT (18 clocks into PHI1), M2B0 at the Q3 fall
+in PHI1 and the data at DATA_COUNT (15 clocks into PHI0); `apple_memory.sv`
+qualifies the write with `!m2sel_n` and `E1 = aux | m2b0`. Which of those
+samples loses the cycle is what this build measures:
+
+- **Gateware**: sticky 24-bit counters of the slot WRITE cycles in
+  $2000-$9FFF, and two "last cycle" captures, read through a 24-byte
+  sub-window on OSPI window index 58 (write 58 = byte index, write 0x80 =
+  clear; read 58 = byte, read 59 = index). The layout is in
+  `esp32_ospi_connector.sv` and `ESP32_CONSOLE.md`. In one line: `SEL`
+  (M2SEL seen at the address sample) ≥ `E1` (M2B0 or aux) ≥ `PUSH` (into the
+  shadow FIFO); `NOSEL` (/M2SEL high at the address sample, the cycle dropped
+  before apple_memory) and of those `LATE` (/M2SEL low again at the data
+  sample); the last write in $6000-$9FFF seen with M2SEL but not E1 (a posted
+  bank-01 write whose M2B0 the Q3-fall sample missed would land here, with
+  {M2B0, aux, LINEARIZE, /M2SEL@data, M2B0@data}, data and address); the
+  last NOSEL write the same way. Against the accelerator's posted-write count
+  (telemetry word 2): every posted write must be one SEL, one E1 and one
+  PUSH. A deficit in SEL with NOSEL/LATE growing = the /M2SEL sample; a
+  deficit between SEL and E1 = the M2B0 sample; E1 = PUSH = posted with
+  nothing missing in the counters = the loss is in the data sample (the
+  0xAA fill below shows that as wrong bytes, not missing ones) or behind the
+  FIFO in the HyperRAM write. The plain register space 0x00-0x7E is fully
+  allocated (0x7F is the XFER opcode), hence the sub-window rather than
+  registers beside 0x70-0x78; `accel_only_top.sv` ties the window to zero.
+- **Firmware** (BOARD_REV=105): `screen` prints the IIgs text page (40 or
+  80 columns, page 1 or 2, screen codes decoded to ASCII) out of the video
+  shadow through the debug reader regs 0x34-0x3B, so an agent reads the
+  Monitor's answers instead of decoding bytes; `slotcap [clear]` prints the
+  window-58 block with the posted-write count on the same line; `z` appends
+  the same two lines. `gs type` unchanged from section 7.
+- **Bench**: `broker_test.s` T30 = posted bank-01 writes ($C035 = $16)
+  followed at once by an E1 read and by an I/O read, 8-bit and 16-bit, and
+  three 16-bit stores whose posted pairs straddle an E1 read and an I/O read;
+  twelve result bytes ($0370-$037B), `expect_tab` 124 entries. The bench
+  compares the socket cycle stream (every posted write on the socket, in
+  order, with its data) against the reference machine; it cannot see the
+  slot's sampling margins, which only the counters above can. Adding T30
+  exposed an end-of-run race in the bench itself: the core keeps stepping
+  its loop after the step limit, and the expansion-memory compare fired four
+  clocks after a queue drain, so a loop write issued in that gap read as "1
+  byte differs" (04/6201, T23's loop variable, one write behind) on three
+  b105_2t/b105_2a fast runs at exactly 60000 steps (60050, 60100 and 61000
+  steps passed). The compare now waits for eight consecutive idle clocks and
+  checks in that clock.
+- **HyperRAM calibration readout** (added after the roll-3 verdict below, at
+  the parent session's request): `top.sv` now connects `hyperram_ctrl`'s
+  `cal_tap`, `cal_map` and `rd_arrival`, and window 58 bytes 24-29 carry
+  `{init_done, cal_ok, 0, rd_arrival[4:0]}`, `cal_tap`, `cal_map[31:0]`;
+  `slotcap` and `z` print them as `PSRAM CAL … map … N bins lo-hi`. Every
+  core's read-eye width and chosen tap are readable on first boot; a narrow
+  map or a tap at the edge of the passing run rejects a roll before any
+  screen is looked at. (The bench bitstreams of section 1 read the same
+  values at their regs `20`/`21`; the full cores had them unconnected.)
+- **Two more counters after the first dirty transition on roll 1** (bytes
+  30-35): `NOSEL_B1` = NOSEL writes with M2B0 = 1 at the Q3 sample, and
+  `NOE1_HI` = M2SEL writes in $6000-$9FFF not qualified E1. The dirty
+  transition's four buckets were indistinguishable from the clean one's
+  (SEL/E1/PUSH/NOSEL/LATE all alike, E1 == PUSH, LATE 0, +76358 posted),
+  and its last NOSEL record was a bank-01 write (`$65A8 = 00`, M2B0 1,
+  /M2SEL high at both samples): a bank-01 $2000-$9FFF write with SHR
+  shadowing on should always carry M2SEL, so the count of that class over a
+  dirty vs a clean transition is the next discriminator.
+- **Timeline capture** (bytes 36-87, after the dirty transition): the first
+  NOSEL_B1 cycle after a clear is recorded with a 64-sample history of the
+  raw /M2SEL, M2B0 and PHI0 pins (one clk_logic per sample, ending at the
+  DATA_COUNT clk, 1.18 µs = the whole bus cycle), and the first captured
+  bank-01 write the same way as the reference, so the console shows where
+  /M2SEL actually asserted relative to the two samples instead of guessing.
+  Bench `hdl/bus/sim/tb_slotcap.sv` (apple_bus + apple_memory on synthetic
+  slot cycles): the captured write, /M2SEL late-and-short, late-and-held
+  (LATE), early-and-short, a missed M2B0 pulse (NOE1_HI), /M2SEL only
+  between the two samples (T6 = the T31 of the sticky-OR fix; counts NOSEL
+  today), a plain bank-00 write; PASS. It also measured the address sample
+  at ~400 ns of raw PHI1 time (ADDR_COUNT 18 clks + the two-clk
+  synchroniser), the data sample at ~810 ns.
+- **The dirty transition's verdict so far and the instruments it asked for**
+  (first dirty transition on roll 1, 20:1x): 11 posted 0xDD writes of 76358
+  lost, all single bytes in rows 186-199, both parities, no lane pattern;
+  SEL/E1/PUSH/NOSEL/LATE statistically the same as the clean transition's,
+  E1 == PUSH, reg 0x74 = 0, and **LATE = 0 over 3.3 M in-range writes: no
+  write cycle had /M2SEL high at the address sample and low at the data
+  sample, so sampling /M2SEL later would have recovered nothing** (Ed's
+  simple hypothesis for /M2SEL is answered by the counters). The lost cycles
+  never reached SEL, so they are NOSEL cycles (/M2SEL high at both samples)
+  or were not seen as write cycles at all (R/W or the address missed), or
+  were captured with stale data (the dump cannot tell a missed 0xDD from a
+  captured 0x00). Against the IIgs tech note's Figure 2 (/M2SEL guaranteed
+  only while PH0 is high), the capture's address/R/W//M2SEL sample sits
+  ~400 ns of raw time into PH1 - in the PH0-low half, where the figure
+  draws the /M2SEL fall - and the data sample ~810 ns (both measured by the
+  bench; the "419 ns" in the DATA_COUNT comment is the Gaylor figure it was
+  tuned from). The build after it carries: `RW_LATE` (a write latched as a
+  read), `ADDR_MOVED`, and `slot_capture_check` - the accelerator's socket
+  writes (posted bank-00/01, direct E0/E1) queued at their PHI2 fall through
+  an async FIFO and matched in order against apple_memory's decoded slot
+  writes: MATCH / MISS / MISS_TO / DATA_MISMATCH / BANK_MISMATCH / EXTRA
+  with records, the first fault freezing the 128-sample raw-pin timeline
+  (R/W added; M2B0 in it) so the lost cycle is named with its pins. NOSEL_B1
+  stays a count only (M2B0 is a Mega-II-cycle pulse, so the class is not
+  selective). Ed's M2B0 scope shape (a pulse on a low baseline: a true 0 is
+  U-shaped, a true 1 one solid pulse; a sample outside the whole pulse reads
+  0 for a true 1) gives the hypothesis the symptom fits best: an E1 fill byte
+  qualified E0 - and apple_memory then DROPS it, since bank 00 has nothing
+  shadowed at $6000-$9FFF (`is_unified_write` needs E1 there), leaving E1's
+  00 - which is why the main-bank read Ed proposed cannot be done on roll 1
+  (nothing is stored) and why NOE1_HI and BANK_MISMATCH are the counters
+  that decide it. Ed recalls this behaviour from years ago and asked whether
+  the a2mega sets `M2B0_COUNT` like the a2p25: it does not (top.sv passes
+  neither parameter: the raw pin at the Q3 fall, the 19 unused; the legacy
+  a2p25 moved to a 2FF + phase-count sample because "we're seeing the
+  falling edge of Q3 too late"). So the build makes the sample point a
+  console setting (window 60: the Q3 fall as today, or the synchronised pin
+  at a 6-bit count into PH1; `slotcap m2b0 q3 | <n>`), keeps the clk of the
+  latch as a row of the frozen timeline, splits BANK_MISMATCH into the two
+  directions (E1 read as E0 = sampled outside the pulse; E0 read as E1 =
+  sampled on a ridge) and holds the first 8 faults with a PH1-rise stamp
+  plus the first MATCH's stamp, so one flash sweeps the sample across the
+  pulse by measurement and shows whether the 11 misses are a burst at the
+  end of the fill (all were in rows 186-199; none in $2000-$5FFF, where a
+  mis-qualified E1 write would have left the same hole) or scattered.
+  Bench: 21 cases PASS, including the sample before / centre / leading
+  ridge / after the pulse with Ed's two pulse shapes. Two farms of this
+  instrument missed the gate (21:08: the calibration bits crossing from
+  clk_mem unsynchronised, -4.8 ns, plus long push/record paths; 21:44 after
+  those fixes: 32/55 violations on the rb core's own thin cones and a
+  placer time-out, clk_mem_w on two quadrants), so the instrument was cut
+  to what the question needs (timeline rows 128 -> 64 samples, faults 8 ->
+  4, the last-record registers dropped, the window 239 -> 139 bytes) to
+  keep the placement of the capture path and the HyperRAM controller like
+  11bec917's. Ed's other hypothesis,
+  that the fault is triggered on our socket side (an address/bank set-up the
+  FPI only just accepts, so its /M2SEL and M2B0 for that cycle come out late
+  or malformed while the Mega II still completes the write: the dashes are
+  fast-mode posted writes only, direct E1 drawing and paced mode were clean),
+  gets two things: each fault record carries the class of the socket cycle
+  before the lost write (park read / sync read / sync write / posted write)
+  and its bank bit 0, with MATCH counts by the same class to normalise; and
+  the hardware run sweeps **two axes** with the two BANK_MISMATCH counts as
+  the score - the socket address delay (`gs set 2 <n>`: window index 2 =
+  out_extra, 0-15 extra clk_gs before the address issue, live) and the card's
+  M2B0 sample point (`slotcap m2b0 <n>`). Rate moving with out_extra =
+  socket-side set-up disturbing the FPI; flat in out_extra but moving with
+  the sample point = card-side sampling; both = the pulse shape depends on
+  our set-up and the sample sits at its edge. The frozen timeline answers
+  the shape question directly: the failing cycle's M2B0 and /M2SEL against
+  a reference cycle's. What the history says (Ed, 21:3x): the dashes
+  appeared with one specific build. Between roll 5 (615b475a, sha
+  `98b5933e…`, ten BenchmarkV2 runs on 11-28 clean, the ROM image on the
+  DDR3) and the rb core where they were first seen (7341b93b, sha
+  `11bec917…`) there is exactly one gateware commit, 05c3fddc ROM_BRAM (the
+  ROM image back in block RAM: a ROM line miss costs two clks instead of a
+  DDR3 round trip, plus the rb SDC's multicycle exceptions and Place 2 /
+  Route 1); nothing in the capture, the video path or gs_socket_phy
+  changed. That makes ROM code - QuickDraw's fill loops included - faster,
+  so consecutive posted writes reach the socket closer together, back to
+  back instead of separated by park reads. Three data points of uneven
+  quality: the accelerator-only core (ROM and banks 00/01 in block RAM,
+  fast) with an a2p25 capturing = clean; the 1.0a5 spine core with the ROM
+  on DDR3 = clean over ten runs; the spine core with ROM_BRAM = dashes on
+  about half the transitions. Read together: the fault may need BOTH the
+  fast-ROM socket pattern and this board's capture margin. So the first
+  thing to read on the first run is the faults' predecessor class against
+  the MATCH-side class counters: faults all "after another posted write"
+  while most matches follow park reads = Ed's socket-side trigger confirmed,
+  with the card's sample point the second factor. Candidate for the build
+  after, only if the data points there: a console-settable posted-write gap
+  in the broker (N idle socket cycles forced after a posted write, default
+  0) as both the A/B test and a possible fix; it needs its own bench cases.
+- **The scoreboard (2026-12-03, Ed)**: since both ends are in the FPGA,
+  the card can derive for every socket write what the slot must show and
+  compare the slot cycle as sampled against it, instead of inferring the
+  loss from what apple_memory decoded. `slot_capture_check` now queues the
+  posted bank-00/01 and direct E0/E1 writes at their PHI2 fall, and the
+  first slot write cycle carrying the head's address (the idle echoes of the
+  last address come after it, without /M2SEL) is classified from the
+  samples alone: SEEN_OK, M2SEL_MISSED (with LATE: low again at the data
+  sample), M2B0_WRONG, DATA_WRONG, NOT_SEEN (popped by the next write's
+  cycle or by 8 µs, so a write that never reaches the slot cannot
+  desynchronise the queue), ECHO. The four fault records hold the samples
+  as taken, the stamp and the predecessor class; the timeline freezes on the
+  first fault. This names the failing SAMPLE per lost write and makes the
+  two sweeps direct (M2B0_WRONG against `slotcap m2b0 <n>`, M2SEL_MISSED
+  against `gs set 2 <n>`). It replaces the capture-side matcher (one
+  consumer, no capture-event path: smaller). Bench: 21 cases PASS. With
+  the pin check (0926b3c8, cherry-picked) every seed of that source still
+  split clk_mem_w across PBR0/PBR1 (hr_ck_pin -0.824 on all three), and
+  the region-constraint experiment Ed chose (GROUP/GRP_LOC on i_hr_ctrl)
+  died in Gowin's constraint reader at the 50-min CPU cap before any
+  placement (grammar and verdict in docs/gotchas.md). The instrument was
+  then cut further for placement room: no timeline rows, two fault
+  records, window 58 = 83 bytes (16e90cf3); one farm under the same gate
+  (13:00, three seeds, PnR CPU 36-48 m, 35.7-36.0 K LUT / 30.2 K REG):
+  **the pin check failed on every seed again** - hr_ck_pin setup -0.824 ns
+  on hr_dq_7 and hr_dq_1 (hold +1.745) on all three, `clk_mem_w` on
+  PBR0 + PBR1 on all three (`clk_mem_90_w` PBR1 alone), rolls 1 and 2
+  otherwise 9 setup violations, roll 3 56. The identical -0.824 on the same
+  two pins across seeds says the figure is the two-quadrant clock skew
+  itself, not placement luck: with the HyperRAM controller split across
+  PBR0/PBR1 no re-roll of this source size passes, and the cut bought
+  nothing (the 23:05 instrument was 36.2 K LUT, this one 35.7 K; 11bec917
+  is 33.8 K). Nothing offerable; the board stays on 11bec917 and the
+  instrument waits for the PHY-side fix (an IO-only clock net for the
+  HyperRAM IOLOGIC, or the controller placed by hand) rather than more
+  rolls.
+- **Build of record for the instrument run, take 2 (2026-12-04, PHY
+  CK_MODE 1)**: the structural fix came from eager-austin (41885ed2,
+  cherry-picked as c8e53aab): the PSRAM CK ODDR now runs on clk_mem like
+  DQ/RWDS/CS# and is moved to the centre of the byte by a static output
+  IODELAY of 164 taps, so the clk_mem tree delay is common to CK and data
+  and the two-quadrant spread cancels; the rb SDC's folded hr_ck_pin check
+  is replaced by probe output delays plus `tools/hr_pin_check.py`, which
+  `build.sh` now runs as part of the gate. Rebuilt here from the committed
+  tree with eager-austin's seed (stamp 20261129230546, gw_sh V1.9.12.01,
+  PnR CPU 14 m): **0 setup / 0 hold, hr_pin_check PASS** (slow tDS 2.820 /
+  tDH 1.791, fast 1.878 / 2.743 against 1.1 ns; CS# with the data), with
+  `clk_mem_w` still on PBR0 + PBR1 and `clk_mem_90_w` on PBR1 - the
+  placement the check used to reject, now harmless by construction. The
+  bitstream body is byte-identical to eager-austin's build of the same
+  source and seed (sha of the file differs only in Gowin's header; whole
+  file sha256 `1751a01e76e9c753…`, eager-austin's `14f0f871…`), so the
+  build is reproduced, not merely re-rolled. Per-clock setup slack thin as
+  on every rb roll: clk_sym +0.009, clk_pix +0.022, clk_mem +0.054,
+  clk_gs +0.080, clk_logic +0.094, clk100 +0.272. Resources 36 K LUT
+  (u_slotcap_check 1172 LUT / 1008 REG). Firmware to go with it: BOARD_REV
+  105 build sha256 `06096899d5ca4526…` (1,360,755 B; windows 58/59/60 and
+  the scoreboard decode). **Not flashed; Ed decides.** The board gate is
+  unchanged (eye readout, then a dot-free SHR dump and clean 40-column
+  text before any transition is read): the pin check is a static-timing
+  argument and the IODELAY tap step is uncalibrated across PVT.
+- **On the board (2026-12-04 ~19:40, Ed's go through eager-austin): the
+  PHY gate PASSED, the scoreboard did not.** Flashed per the 138K rules
+  (serial 90:DA:72:49:CE:08 on the Mac's USB, IIgs off, firmware by
+  arduino-cli upload of the prebuilt image, hash verified, then plain
+  `tools/flash.sh` with verify). Stamp 20261129230546 read back; PSRAM
+  init_done 1 cal_ok 1, tap 80 then 76 with the machine on, eye 21 then 20
+  bins at bins 0-20 / 0-19 (against bin 0: the CK phase moved by design and
+  the readout cannot see below tap 0; a CK_DLY calibration should look).
+  IIgs on (cable to the hub): 0x2F 8F, link + video 03, accelerator FAST 9A,
+  stalls 0. SHR rows 0-39 dumped from the shadow = BenchmarkV2's title bar
+  and text, crisp, no stray dots; Ed: 40-column text and SHR clean by eye.
+  So CK_MODE 1 holds with `clk_mem_w` on PBR0 + PBR1 on the instrument
+  build as well. The scoreboard, cleared with the machine idle at the
+  benchmark's menu, ran at ~115 K events/s: NOT_SEEN 62 %, DATA_WRONG 25 %,
+  SEEN_OK 13 %, M2B0_WRONG 0, and the event count equalled the slot side's
+  SEL count exactly - every write was seen, none could be paired. Cause:
+  both socket-event sources fired at the END of the slot cycle (the
+  broker's `pw_done` and the PHI2 fall of a direct write), ~170 ns after
+  the slot side reports the cycle at its data sample (~810 ns), so each
+  event met the NEXT cycle (same address = SEEN_OK or DATA_WRONG, else
+  NOT_SEEN by timeout). The bench had fed events before their cycles.
+  Fix: the event is taken at the PHY's issue (`phy_a` / `phy_d_out` /
+  `phy_we_n` are the issuing cycle's in that clk, as the trace takes them;
+  the broker exports `issue_pw_o` = the one-hot it drives the PHY from),
+  for writes to banks 00/01/E0/E1 outside $Cxxx; bench T22 reproduces the
+  late-event failure (NOT_SEEN by timeout) and the 22 cases PASS.
+- **Build of record, take 3 (2026-12-04 21:00, the issue-time scoreboard,
+  source 0b02e78b)**: a single build with a fresh stamp had 14 setup
+  violations on the usual cones (clk_sym -0.123, clk_pix -0.195, clk_gs
+  -0.295), so a farm of three (PnR CPU 20-31 m): roll 1 (seed
+  20261204200859, sha `f8c460ad…`) 0/0, clk_sym +0.164, clk_pix +0.017,
+  clk_gs +0.101, clk_mem +0.330, clk100 +0.707; roll 3 (seed
+  20261204200901) 0/0, clk_sym +0.042, clk_pix +0.033, clk_gs +0.049,
+  clk_mem +0.583; roll 2 two violations (clk_sym -0.007, clk_gs -0.101).
+  The farm reported the pin check FAILED on the clean rolls only because
+  its snapshot lacked `tools/hr_pin_check.py` (now copied with build.sh);
+  run on their reports it PASSES both with the same figures as take 2
+  (slow tDS 2.820 / tDH 1.791, fast 1.878 / 2.743: the pin numbers do not
+  move with placement, as CK_MODE 1 intends). `clk_mem_w` on PBR0 + PBR1 on
+  all three. **Roll 1 is the build of record**, 36.1 K LUT / 30.2 K REG,
+  with firmware 06096899 unchanged.
+- **First armed transition on roll 1 (2026-12-04 21:10, Ed at the
+  machine)**: dashes seen on the desktop; the scoreboard over the
+  transition NOT_SEEN 876 (0 at the idle prompt), M2B0_WRONG 0, RW_LATE 13.
+  So the lost writes never appear at the slot as WRITE cycles carrying
+  their address; M2B0 was right every time the address was seen, and for
+  the lost writes no cycle was examined at all (Ed's two questions).
+- **Ed's reframing (2026-12-04 ~22:00): solve for the SOCKET, not only the
+  slot.** The socket may be driving the address and R/W too late for the
+  FPI's latch, rather than the slot sampling too early. Datasheet check
+  (G65SC816, April 1985, 5 V - the part the IIgs shipped with, run at
+  2.8 MHz from the 4 MHz grade): tADS max 75 ns at 4 MHz (100 ns at
+  2 MHz), tBAS 90 ns (100), R/W on the same line as A0-A15 in the timing
+  diagram (referenced to the PHI2 fall), tAH min 10 ns. The 2024 W65C816S
+  sheet's 75 ns column is its 2.5 V / 4 MHz one; at 5 V it gives 30 ns.
+  Our chain: fall sampled by clk (0-1 clk) + 2 clks to the fall event + 1
+  wait (OUT_DELAY 2) + the issue clk + register out, then U14 (address,
+  ALVC164245 ~5 ns) or U16 (R/W, SN74LV1T125, 5-6 ns per Ed) - the
+  Sim 1 bench measures tADS 65.5 ns / tBAS 66.5 ns at the socket with
+  5 ns shifters, so R/W lands ~1 ns later than the address. Within the
+  4 MHz grade on paper, but the FPI's real latch point was never
+  measured, and until now the sweep register could only make it LATER.
+  Two instruments in the next core: (1) a NOT_SEEN record carries the
+  first slot cycle (read or write) the bus reported after the write was
+  queued - a READ at our address = R/W latched late, a read at the
+  previous cycle's address = the address latched late too; (2) the PHY
+  instances take OUT_DELAY 1 and the issue-delay register (gs window 2)
+  powers up at 1 (the same issue point as every build before), so
+  `gs set 2 0` puts the address, R/W and bank byte on the socket one
+  sequencer clock (~9 ns) earlier in fast mode (a native step clamps it
+  to 1: it needs ADDR_CLKS = 2 to present its request). Benches: slotcap
+  23 cases, socket Sim 1 (tADS 65.5 / tBAS 66.5 / tAH 56.3 / tBH 47.1 /
+  tMDS 56.3 / tDHW 56.3) and the broker bench PASS at the unchanged
+  issue point. The farm of the 21:30 source (3 rolls at placement 30 %)
+  was stopped for this one.
+- **Build of record, take 4 (2026-12-04 22:00, source 16a203af, farm of
+  three, PnR CPU 13-16 m)**: roll 1 (seed 20261204213525, sha `cfa365c0…`)
+  0/0, clk_logic +0.385, clk_mem +0.530, clk1x +0.502, clk100 +0.669,
+  clk_sym +0.389, clk_pix +0.831, clk_gs +0.038 (Fmax figure); roll 3
+  (seed 20261204213527) 0/0 but thin (clk_logic +0.049, clk_sym +0.005,
+  clk_gs +0.010); roll 2 eight violations (clk_sym -0.036, clk_pix
+  -0.049, clk_gs -0.072). hr_pin_check PASS on both clean rolls (slow
+  tDS 2.820 / tDH 1.791, fast 1.878 / 2.743 as always), `clk_mem_w` on
+  PBR0 + PBR1. **Roll 1 is the build of record**; firmware 240ded13
+  (1,361,216 B, the bus-cycle decode). Both flashed 2026-12-05 00:00 (serial checked, plain flash.sh, verify OK; firmware hash verified).
+- **THE DASHES ARE THE SOCKET'S ISSUE POINT (2026-12-05 00:05-00:40, Ed at
+  the machine, four transitions A/B/A/B on roll 1 cfa365c0)**: gate first
+  (stamp 20261204213525, link + video, cal 0x1E, eye bins 0-20, SHR rows
+  0-39 crisp, 40-col clean by Ed's eye). Same transition each time, the
+  counters cleared at the y/n prompt:
+  | run | gs window 2 | issue point | NOT_SEEN | RW_LATE | M2B0_WRONG | desktop |
+  |---|---|---|---|---|---|---|
+  | 1 | 1 (power-up) | as every build before | 345 | 21 | 0 | dashes |
+  | 2 | 0 | one sequencer clk (~9 ns) earlier | 0 | 0 | 0 | **clean** |
+  | 3 | 1 | as before | 476 | 7 | 0 | dashes (30-40 by Ed's count) |
+  | 4 | 0 | ~9 ns earlier | 0 | 0 | 0 | **clean** (SHR rows 100-199 dumped: dither unbroken, zero bytes 595 vs 1022 on the dashed dump of 12-04) |
+  So the writes are lost at the socket-to-FPI handoff: with the address,
+  R/W and bank byte reaching the socket ~9 ns earlier (tADS ~57 ns instead
+  of ~66 ns by the Sim 1 figures, R/W a ns behind through U16) the FPI
+  performs every posted bank-01 write and the Mega II shows every one of
+  them to the slot. Ed's reframing was right: not the slot sampling early,
+  the socket driving late. Note the G65SC816 4 MHz grade allows 75 ns, so
+  this FPI (ROM 01) latches earlier than the datasheet grade would permit
+  a real 4 MHz part to be - a scope on the socket (AD3: PHI2 fall to RWB /
+  A0 valid) would give the real number and the real margin at 0. The
+  30-40 dashes against 476 lost writes: a dash is a run of lost bytes (the
+  desktop fill writes consecutive bytes), not one write. The records never
+  showed a NOT_SEEN this time: the posted $07F8 writes at the prompt
+  (M2SEL_MISSED, every ~17 ms) fill both records before the transition -
+  window 60 bit 5 (`slotcap rec notseen`, commit c4532ea8) fixes that in
+  the next core. Open: whether 0 is the right power-up default (fast mode
+  only; a native step clamps to 1), and the ~7 % M2SEL_MISSED at idle,
+  which did not change with the issue point.
+- **Why the FPI wants it earlier than the datasheet grade, and which side
+  the loss is on (2026-12-05 01:00, Krue's FPI notes, 2011)**: the FPI is a
+  14M-clocked machine (sequential outputs load on 14M rising edges, ticks
+  of ~70 ns); a normal FAST cycle is PH2 low 2 ticks / high 3 (140 / 210 ns)
+  and the decision to turn the cycle into a SYNC cycle (shadowed video
+  write, I/O, banks E0/E1) is taken at a 14M tick inside that 140 ns low
+  phase - about 70 ns after the fall less PH2's own output delay, so a
+  50-60 ns window for the address, bank and R/W. Our ~66 ns misses it now
+  and then (about one posted write in a thousand); ~57 ns never did in two
+  runs. A real 5 V 65C816 is at 30-40 ns and never saw the edge. The
+  address and data buffers to the slow bus are always on, fast to slow,
+  with no re-timing, so our 9 ns moves the slot-side address and R/W too;
+  the scoreboard still separates the two sides: a card sampling R/W early
+  on a write the FPI DID perform shows up as RW_LATE (R/W high at the
+  address sample, low at the data sample, /M2SEL low) - 21 and 7 of the
+  345 and 476 lost writes. The other ~95 % had no cycle at the address
+  with /M2SEL at all: the FPI ran them as FAST cycles and the Mega II's
+  own RAM never got the byte either (check: the IIgs's own video output
+  should show the same dashes at delay 1). The always-on buffers also
+  explain the ~7 % M2SEL_MISSED at idle: FAST-cycle addresses passing the
+  card's early address sample, rightly not captured. **Decision (Ed,
+  01:00): issue delay 0 is the power-up default** (connector reset 0;
+  gs_socket_ctl clamps 0 to 1 for the PHI2-clocked S6 core, a native step
+  already did); benches PASS unchanged. Owed: a scope of PHI2 fall to RWB
+  and A0 at the socket for the real margin at 0 (the fall detector costs
+  ~2 clks; a faster one is the next lever if the margin is thin).
+- **Build of record, take 5 (2026-12-05 10:20, the delay-0 default, source
+  63e4dc2b, farm of three, PnR CPU 13-19 m)**: roll 3 (seed 20261205094829,
+  sha `3965dedb…`) 0/0, hr_pin_check PASS (slow tDS 2.820 / tDH 1.791, fast
+  1.878 / 2.743), clk_logic +0.186, clk_mem +0.815, clk1x +0.620, clk100
+  +0.518, clk_sym +0.020, clk_pix +0.270, clk_gs +0.010 (thin on clk_sym
+  and clk_gs, as roll 3 of take 4 was; the figures are beyond the SDCs'
+  0.5 ns uncertainty); rolls 1 and 2 27 and 69 violations (clk_gs -0.560
+  / -1.705). **Roll 3 is the build of record**; firmware recompiled for
+  `slotcap rec`.
+- **The fix on the board (2026-12-05 ~11:00, Ed at the machine)**: roll 3
+  `3965dedb…` + firmware 26585952 flashed (serial checked, plain
+  flash.sh, verify Done; four hashes verified). Power-up on USB: stamp
+  20261205094829, `gs` shows out_extra 0 with nothing written, records
+  take posted writes. IIgs on: link + video, cal 0x1E (tap 76, bins
+  0-19), 40-col clean (Ed), SHR rows 0-39 crisp (the same byte counts as
+  take 4's gate), NOT_SEEN 0 over the whole boot (4.1 M writes scored).
+  Then the transition with NO register write, records set to
+  `slotcap rec notseen`, counters cleared at the prompt: **Launcher up, no
+  dashes; NOT_SEEN 0, RW_LATE 0, M2B0_WRONG 0, no record taken**
+  (133 K posted writes, 4.1 M writes scored). SHR rows 100-199 dumped:
+  dither unbroken (the extra zero bytes against last night's run 4 are a
+  disk dialog over the Launcher, Eject / Initialize). **The dashes are
+  fixed at power-up.** Still ~7.8 % M2SEL_MISSED (FAST-cycle addresses
+  through the always-on buffers, by Krue; harmless), LATE 0.
+- **The ~8 % "M2SEL_MISSED" was never a miss (2026-12-05 12:00-13:40, Ed's
+  call: "we're in the clear from a compatibility standpoint" has to be
+  shown for the disk and sound registers, not inferred from the clean
+  desktop)**: the scoreboard (d2439a4d) now KEEPS a queued write across
+  sightings of its address with /M2SEL high at the address sample (the
+  socket's address through the FPI's always-on slow-bus buffers one PH0
+  cycle ahead of its Mega II cycle, by Krue) and counts them as
+  M2SEL_EARLY; M2SEL_MISSED is a true miss (sighted unselected, never
+  selected: popped by the next write or the 8 µs timeout, record with the
+  bus cycle). Bench T11/T12/T23 rewritten, 23 PASS. Farm rolls19 of
+  d2439a4d: roll 2 seed 20261205112955 sha `229b481a…` 0/0, hr_pin_check
+  PASS, clk_logic +0.615 / clk_sym +0.147 / clk_pix +0.107 / clk_gs
+  +0.062 (fatter than 3965dedb on every thin clock; roll 1 clean but
+  clk_gs +0.015, roll 3 8 violations) = build of record (b60bcf5e), flashed
+  with firmware fae2ea0c (serial checked, plain flash.sh, verify Done, four
+  hashes verified). Gate: stamp 20261205112955, 0x8F / 0x03 / 0x1E, tap
+  76 bins 0-19, out_extra 0. **At the idle prompt after boot: 9.11 M
+  writes scored, SEEN_OK 9,112,517, M2SEL_EARLY 742,367 (8.1 %, kept),
+  M2SEL_MISSED 0, NOT_SEEN 0, RW_LATE 0, no record.** Cleared at the
+  prompt with `slotcap rec notseen`; the transition to the Launcher (no
+  dashes, Ed): **7.60 M writes scored, 1.35 M posted bank-01 pushes,
+  M2SEL_EARLY 578,051 kept, M2SEL_MISSED 0, NOT_SEEN 0, RW_LATE 0,
+  M2B0_WRONG 0, no record taken.** Every write the socket queued was
+  captured on a selected cycle; the early sightings track NOSEL (574 K)
+  one for one. Verdict: no single-byte loss on the posted-write path at
+  issue delay 0 - disk, sound and I/O registers included, since they ride
+  the same SYNC-cycle capture. Owed only if dashes return: the AD3 scope of
+  PHI2 fall -> RWB/A0 at the socket.
+- **Builds of record**: roll 3 of the first farm (seed 20261129154042, sha
+  `1a3b73a5…`, 0/0, clk_sym +0.011 / clk_gs +0.047) = the single-pixel
+  garbage on board #2 (section 6.2 row, `clk_mem_w` on two quadrants). Final
+  source (with the calibration readout), farm of three (17:08): all 0/0,
+  all with `clk_mem_w` and `clk_mem_90_w` on PBR1 alone, clk_mem ≥ +0.97 ns;
+  none reaches +0.5 ns on every clock — the thin clocks are the DP and
+  accelerator cones every rb roll has had (roll 1: clk_gs +0.031, clk_sym
+  +0.085, clk_pix +0.145, clk100 +0.152, clk_logic +1.18; roll 2: clk_gs
+  +0.006, clk_sym +0.055, clk_pix +0.041; roll 3: clk_logic +0.033, clk_sym
+  +0.035, clk_gs +0.041). **Roll 1 (seed 20261129170753, sha `c2ee9050…`,
+  PnR CPU 30 m) is the committed candidate**, to be judged by its own eye
+  readout on first boot; the +0.5 ns bar on clk_gs/clk_sym/clk_pix/clk100 is
+  structural work on those cones, not a re-roll.
+- **Build of record for the instrument run**: farm of 23:05 on the cut
+  instrument, roll 1 (seed 20261129230546, sha `96d46f81…`, PnR CPU 10 m):
+  0 setup / 0 hold, clk_logic +0.225, clk_mem +0.616, clk_mem_90 +0.455,
+  clk_sym +0.177, clk_pix +0.353, clk100 +0.326, clk_gs +0.010 ns; roll 2
+  also 0/0 (clk_mem +0.137, clk_gs +0.049), roll 3 12 violations. All three
+  place `clk_mem_w` on PBR0 + PBR1 (11bec917 and the 17:08 farm had PBR1
+  alone; the first farm's dotted roll had both), so the first-boot eye
+  readout and a dot-free dump are the gate before any transition is read.
+  Resources 36175 LUT / 30907 REG against 11bec917's 33807 / 28530.
+  **On the board (2026-11-30 07:40): gate FAILED by eye.** Ed's screencaps:
+  the sprinkled single-pixel noise on every SHR screen as on the afternoon's
+  roll 3, and on the 40-column boot text the characters doubled within each
+  byte pair ("AAppeeIIgg") with stray inverse blocks - adjacent bytes of a
+  DDR pair holding the same value, a PHY-level launch or capture fault worse
+  than roll 3's two bits (the ESP32's OSD text is clean, but it is painted
+  over the scan-out from block RAM and says nothing about the PSRAM). The
+  eye readout at the same moment: init_done 1, cal_ok 1, tap 152 (156
+  before the IIgs came on), 21-22 bins (9-29) - a full-width, centred eye
+  while the data is this bad: **the calibration pattern is blind to this
+  fault and cannot serve as the gate** until it is made to catch it (a
+  pattern whose two bytes per DDR pair differ, read back and compared
+  byte-wise). Second data point for the quadrant rule: both cores with
+  `clk_mem_w` on PBR0 + PBR1 corrupted the PSRAM (roll 3 of the first farm,
+  this one), every PBR1-only core was clean. No transition was read; the
+  board went back to 11bec917. The instrument run needs a core whose
+  HyperRAM controller stays in PBR1, which this source's size does not give
+  the placer room for: either the floorplan constraint (needs the quadrant
+  coordinates from the IDE's floorplanner) or an instrument small enough.
+  Why the eye is blind (from the controller's code, 08:00): the calibration
+  writes its 16-word pattern with every byte enabled (`{4'hF, cal_pattern}`)
+  and the write byte enables leave the chip on RWDS as the data mask (the
+  controller's `p_rwds_r/f` -> the PHY's RWDS ODDR on clk_mem, D0/D1 = the
+  mask of the two bytes of the DDR pair). A fault in the mask's path - the
+  mask arriving one DDR edge late or early against DQ, which inter-quadrant
+  clock skew between a controller placed in PBR0 and the ODDRs in PBR1
+  would do - never shows on an all-enabled write, so the calibration passes
+  with a full eye, while every masked write (the text page: one byte lane of
+  four; SHR: one byte of the pair) hits the neighbouring byte too: the
+  doubled characters. The gate that would catch it: a calibration pass of
+  masked writes (each pattern word written in two half-masked writes and
+  compared byte-wise), or at least a RWDS-path check; and roll 3's DQ6/DQ7
+  lane-0 pattern was the same family one path over (the DQ data ODDR's D0).
+  (Correction after re-reading `cal_pattern`: its words have differing
+  adjacent bytes, so full-word transfers ARE checked by the calibration and
+  are sound on this build; what it never exercises is the byte mask. The
+  mask's path is the data's at every stage - `c_be0`/`c_w0` registered on
+  clk at the request, one 36-bit `{be, word}` entry re-registered on
+  clk_mem, `wr_m0/m1` beside `wr_b0/b1`, `p_rwds_r/f` beside `p_dq_r/f`,
+  ODDRs on the same clk_mem - and constrained alike; what neither has is a
+  constraint at the pins against CK: no generated clock on `hr_ck`, no
+  `set_output_delay` on `hr_dq`/`hr_rwds`, so a placement that skews the
+  RWDS launch against the DQ launch raises no violation. Next build's gate:
+  a masked-write calibration phase (one-hot masks at both byte positions
+  over a known background, neighbours required untouched, its own bit
+  beside cal_ok) and, with the APS6408L CK-to-DQ/RWDS numbers, output
+  delays on DQ and RWDS relative to a generated hr_ck clock.)
+- **Scripts**: `tools/bench/console.py` (line-mode driver, importable),
+  `tools/bench/slotcap_bench.py` (`fill` = the 2026-11-29 posted-write loop
+  with 0xAAAA, `mix` = the loop with an E1 read and an I/O read per pair of
+  posted writes, `counters` = the block before/after a transition done by
+  hand), each reading the counters before and after and `screen` at the end.
