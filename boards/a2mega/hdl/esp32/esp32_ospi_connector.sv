@@ -1081,7 +1081,9 @@ module esp32_ospi_connector #(
             gs_trace_idx_r <= 6'd0;
             gs_trig_addr_r <= 24'd0;
             gs_ctrl_r <= 8'h00;
-            gs_out_extra_r <= 4'd1;   // issue delay = 1 + this (2 = every build before 2026-12-04; 0 = a clk earlier, gs_accel)
+            gs_out_extra_r <= 4'd0;   // issue delay = 1 + this clks after the fall. 0 since 2026-12-05 (the accelerator's fast mode:
+                                      // the dashes' fix, A/B/A/B on the board; a native step and gs_socket_ctl clamp it to 1 = the
+                                      // issue point of every build before 2026-12-04)
             gs_hold_tap_r <= 5'd0;
             video_enable_r <= 1'b0;
             video_mode_r <= 8'b00010001;  // TEXT_MODE=1, AN3=1

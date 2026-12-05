@@ -765,6 +765,32 @@ samples loses the cycle is what this build measures:
   the next core. Open: whether 0 is the right power-up default (fast mode
   only; a native step clamps to 1), and the ~7 % M2SEL_MISSED at idle,
   which did not change with the issue point.
+- **Why the FPI wants it earlier than the datasheet grade, and which side
+  the loss is on (2026-12-05 01:00, Krue's FPI notes, 2011)**: the FPI is a
+  14M-clocked machine (sequential outputs load on 14M rising edges, ticks
+  of ~70 ns); a normal FAST cycle is PH2 low 2 ticks / high 3 (140 / 210 ns)
+  and the decision to turn the cycle into a SYNC cycle (shadowed video
+  write, I/O, banks E0/E1) is taken at a 14M tick inside that 140 ns low
+  phase - about 70 ns after the fall less PH2's own output delay, so a
+  50-60 ns window for the address, bank and R/W. Our ~66 ns misses it now
+  and then (about one posted write in a thousand); ~57 ns never did in two
+  runs. A real 5 V 65C816 is at 30-40 ns and never saw the edge. The
+  address and data buffers to the slow bus are always on, fast to slow,
+  with no re-timing, so our 9 ns moves the slot-side address and R/W too;
+  the scoreboard still separates the two sides: a card sampling R/W early
+  on a write the FPI DID perform shows up as RW_LATE (R/W high at the
+  address sample, low at the data sample, /M2SEL low) - 21 and 7 of the
+  345 and 476 lost writes. The other ~95 % had no cycle at the address
+  with /M2SEL at all: the FPI ran them as FAST cycles and the Mega II's
+  own RAM never got the byte either (check: the IIgs's own video output
+  should show the same dashes at delay 1). The always-on buffers also
+  explain the ~7 % M2SEL_MISSED at idle: FAST-cycle addresses passing the
+  card's early address sample, rightly not captured. **Decision (Ed,
+  01:00): issue delay 0 is the power-up default** (connector reset 0;
+  gs_socket_ctl clamps 0 to 1 for the PHI2-clocked S6 core, a native step
+  already did); benches PASS unchanged. Owed: a scope of PHI2 fall to RWB
+  and A0 at the socket for the real margin at 0 (the fall detector costs
+  ~2 clks; a faster one is the next lever if the margin is thin).
 - **Builds of record**: roll 3 of the first farm (seed 20261129154042, sha
   `1a3b73a5…`, 0/0, clk_sym +0.011 / clk_gs +0.047) = the single-pixel
   garbage on board #2 (section 6.2 row, `clk_mem_w` on two quadrants). Final

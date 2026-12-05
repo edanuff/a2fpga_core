@@ -215,13 +215,16 @@ module gs_accel #(
     logic        phy_ended_read, phy_xfall;
     logic [2:0]  phy_state;
 
-    // The issue point: OUT_DELAY 1 + out_extra_i clks after the synchronised fall.  The
-    // register's power-up value 1 is the timing of every build before 2026-12-04 (OUT_DELAY 2);
-    // 0 puts the address, R/W and bank byte on the socket one clk (~9 ns) EARLIER - Ed's
-    // question of 2026-12-04: the slot may miss writes because the socket drives them late
-    // for the FPI's latch, not because the slot samples early (G65SC816 4 MHz grade, 5 V:
-    // tADS max 75 ns; the PHY's tADS at the socket is ~66 ns by the Sim 1 bench).  A native
-    // step needs ADDR_CLKS (2) clks to present its request, so 0 is clamped to 1 there.
+    // The issue point: OUT_DELAY 1 + out_extra_i clks after the synchronised fall.  1 is the
+    // timing of every build before 2026-12-04 (OUT_DELAY 2); 0 puts the address, R/W and bank
+    // byte on the socket one clk (~9 ns) EARLIER and is the power-up value since 2026-12-05:
+    // Ed's question of 2026-12-04 - the slot misses writes because the socket drives them late
+    // for the FPI's latch, not because the slot samples early - held on the board, A/B/A/B
+    // (NOT_SEEN 345 / 476 with dashes at 1, 0 and a clean desktop at 0).  The FPI decides
+    // FAST or SYNC at a 14M tick (~70 ns) in PH2's 140 ns low phase, less PH2's own delay; the
+    // PHY's tADS at the socket is ~66 ns at 1 by the Sim 1 bench (G65SC816 4 MHz grade: 75 ns,
+    // which this FPI does not grant).  A native step needs ADDR_CLKS (2) clks to present its
+    // request, so 0 is clamped to 1 there.
     wire [3:0]   phy_oe_w;
     gs_socket_phy #(.OUT_DELAY(1), .CORE_SUBST(1'b0), .WDATA_LATE(1'b1), .PH2_SAMPLED(1'b1)) u_phy (  // the broker substitutes internal I/O cycles itself; no flop on the PH2 pin
         .force_slow_i(1'b0),
