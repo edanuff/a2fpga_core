@@ -30,3 +30,9 @@
 // timing (farm f394a4f1: 30/72/50 violations). Define it again only to rebuild the
 // instrument; the PSRAM read-eye bytes in window 58 stay without it.
 // `define A2MEGA_SLOTCAP
+
+// ESP32 menu/console text by the overlay renderer (osd_text_overlay, Apple II text page 1
+// layout, the same page the video-bank path reads), not the video-bank path: the rb core
+// with the video-bank OSD did not close timing (6 rolls, 0 clean, 12-05: d96d2dfa). The
+// firmware is the same for both. Remove this define once the video-bank rb core closes.
+`define A2MEGA_OSD_OVERLAY
