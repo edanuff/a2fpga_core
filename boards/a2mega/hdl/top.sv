@@ -2355,11 +2355,18 @@ module top #(
 `else
     wire [47:0] dbg_slotcap_cal_w = 48'h0;     // DDR3 cores: no HyperRAM calibration to show
 `endif
+`ifdef A2MEGA_SLOTCAP
     wire [663:0] dbg_slotcap_w = {chk_fault_rec_w, chk_ok_prev_w, 4'd0, chk_fault_n_w, chk_first_ok_w,
                                   4'd0, chk_level_w, chk_echo_w, chk_not_seen_w, chk_data_wrong_w, chk_m2b0_wrong_w, chk_m2sel_late_w,
                                   chk_m2sel_missed_w, chk_ok_w, slotcap_addr_moved_cnt_w, slotcap_rw_late_cnt_w, dbg_slotcap_cal_w,
                                   slotcap_text_ss_w, slotcap_noe1_hi_cnt_w, slotcap_nosel_b1_cnt_w, slotcap_late_cnt_w,
                                   slotcap_nosel_cnt_w, slotcap_push_cnt_w, slotcap_e1_cnt_w, slotcap_sel_cnt_w};
+`else
+    // no slot-capture instrument in this core: only the text switches (byte 21, for the
+    // console's `screen`) and the PSRAM calibration bytes (22-27) are live in window 58;
+    // the counters and records read as zero and their logic is not built
+    wire [663:0] dbg_slotcap_w = {440'h0, dbg_slotcap_cal_w, slotcap_text_ss_w, 168'h0};
+`endif
 
     // Octal SPI connector instance
     esp32_ospi_connector #(
@@ -2620,7 +2627,13 @@ module top #(
         .sock_wr_prev_o(acc_sw_prev_w)
     );
 
-    // the accelerator's socket writes against the slot capture (window 58 bytes 118-149, 2026-11-29)
+    // the accelerator's socket writes against the slot capture (window 58 bytes 118-149, 2026-11-29).
+    // A2MEGA_SLOTCAP (the rb instrument core) builds the checker; without it the
+    // checker, apple_bus's and apple_memory's slot-cycle counters and gs_accel's
+    // socket-write queue have no load and leave the netlist (~2,600 LUT / 1,600
+    // REG with the window mux, 2026-12-05: the benchmax FAR_BRAM core lost the
+    // accelerator's near-memory cone to them, 93-123 violations on three seeds).
+`ifdef A2MEGA_SLOTCAP
     slot_capture_check u_slotcap_check (
         .clk_gs(clk_gs_w), .rst_gs_n(device_reset_n_w & gs_pll_lock_w),
         .sock_wr_evt_i(acc_sw_evt_w), .sock_wr_pw_i(acc_sw_pw_w), .sock_wr_addr_i(acc_sw_addr_w), .sock_wr_data_i(acc_sw_data_w),
@@ -2634,6 +2647,11 @@ module top #(
         .fault_rec_o(chk_fault_rec_w), .fault_n_o(chk_fault_n_w), .first_ok_stamp_o(chk_first_ok_w), .ok_prev_o(chk_ok_prev_w),
         .tl_trig_o(), .fifo_level_o(chk_level_w)
     );
+`else
+    assign {chk_ok_w, chk_m2sel_missed_w, chk_m2sel_late_w, chk_m2b0_wrong_w, chk_data_wrong_w, chk_not_seen_w, chk_echo_w} = '0;
+    assign {chk_fault_rec_w, chk_fault_n_w, chk_first_ok_w, chk_ok_prev_w} = '0;
+    assign chk_level_w = 4'd0;   // (no checker in this core: window 58 shows the PSRAM calibration bytes only)
+`endif
 
     // telemetry: accelerator domain -> connector domain (two flops per bit; a
     // wide counter may tear between bytes, as the other debug counters do)
