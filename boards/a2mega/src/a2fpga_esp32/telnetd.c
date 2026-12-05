@@ -408,8 +408,12 @@ void slotcap_format_all(const uint8_t b[SLOTCAP_LEN], uint32_t posted, void (*ou
         /* r[7] bits 3/2 (cores from 2026-12-04 21:30): the write was posted / its bank is E0/E1 */
         const char *wk = (r[7] & 0x08) ? "posted" : "sync";
         const char *bk = (r[7] & 0x04) ? ((r[3] & 0x08) ? "E1" : "E0") : ((r[3] & 0x08) ? "01" : "00");
-        if (k == 4)
-            snprintf(l, sizeof(l), "SLOTCAP FAULT %u: %s %s %s/%02X%02X=%02X stamp %04X (no slot cycle with the address); before it: %s bank%u", i, kind[k],
+        if (k == 4 && (r[7] & 0x01))   /* cores from 2026-12-04 22:00: the bus cycle in the write's place */
+            snprintf(l, sizeof(l), "SLOTCAP FAULT %u: %s %s %s/%02X%02X=%02X; the bus showed a %s at %02X%02X data %02X: m2sel_n@addr=%u @data=%u m2b0@latch=%u @data=%u; before it: %s bank%u", i, kind[k],
+                     wk, bk, r[1], r[0], r[2], (r[7] & 0x02) ? "WRITE" : "READ", r[5], r[4], r[6],
+                     (r[7] >> 7) & 1, (r[7] >> 6) & 1, (r[7] >> 5) & 1, (r[7] >> 4) & 1, pcls[(r[3] >> 1) & 3], r[3] & 1);
+        else if (k == 4)
+            snprintf(l, sizeof(l), "SLOTCAP FAULT %u: %s %s %s/%02X%02X=%02X stamp %04X (no slot cycle at all in its window); before it: %s bank%u", i, kind[k],
                      wk, bk, r[1], r[0], r[2], U16(r, 4), pcls[(r[3] >> 1) & 3], r[3] & 1);
         else
             snprintf(l, sizeof(l), "SLOTCAP FAULT %u: %s %s %s/%02X%02X=%02X stamp %04X; sampled m2sel_n@addr=%u @data=%u m2b0@latch=%u @data=%u data=%02X; before it: %s bank%u", i, kind[k],

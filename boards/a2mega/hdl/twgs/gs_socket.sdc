@@ -19,7 +19,8 @@ create_clock -name gs_ph2 -period 349.0 -waveform {209.4 349.0} [get_ports {gs_p
 // after the fall by design (OUT_DELAY = 2).  STA cannot see that margin:
 // the core's longest internal path bounds its output settle at ~27 ns
 // (Fmax 37 MHz on the probe), so ~10 ns of margin remains.  Keep
-// OUT_DELAY >= 2 unless that bound is re-measured.
+// OUT_DELAY + out_extra >= 2 (since 2026-12-04: OUT_DELAY 1, the sweep
+// register powers up at 1) unless that bound is re-measured.
 set_clock_groups -asynchronous -group [get_clocks {gs_ph2}] -group [get_clocks {clk108}]
 
 // Durability margin policy (boards/a2mega/docs/timing_round2.md) on the

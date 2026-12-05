@@ -215,9 +215,17 @@ module gs_accel #(
     logic        phy_ended_read, phy_xfall;
     logic [2:0]  phy_state;
 
-    gs_socket_phy #(.CORE_SUBST(1'b0), .WDATA_LATE(1'b1), .PH2_SAMPLED(1'b1)) u_phy (  // the broker substitutes internal I/O cycles itself; no flop on the PH2 pin
+    // The issue point: OUT_DELAY 1 + out_extra_i clks after the synchronised fall.  The
+    // register's power-up value 1 is the timing of every build before 2026-12-04 (OUT_DELAY 2);
+    // 0 puts the address, R/W and bank byte on the socket one clk (~9 ns) EARLIER - Ed's
+    // question of 2026-12-04: the slot may miss writes because the socket drives them late
+    // for the FPI's latch, not because the slot samples early (G65SC816 4 MHz grade, 5 V:
+    // tADS max 75 ns; the PHY's tADS at the socket is ~66 ns by the Sim 1 bench).  A native
+    // step needs ADDR_CLKS (2) clks to present its request, so 0 is clamped to 1 there.
+    wire [3:0]   phy_oe_w;
+    gs_socket_phy #(.OUT_DELAY(1), .CORE_SUBST(1'b0), .WDATA_LATE(1'b1), .PH2_SAMPLED(1'b1)) u_phy (  // the broker substitutes internal I/O cycles itself; no flop on the PH2 pin
         .force_slow_i(1'b0),
-        .clk(clk), .rst_n(rst_n), .armed_i(arm_i), .listen_i(listen_i), .out_extra_i(out_extra_i),
+        .clk(clk), .rst_n(rst_n), .armed_i(arm_i), .listen_i(listen_i), .out_extra_i(phy_oe_w),
         .cpu_clk_o(), .cpu_rst_n_o(),
         .cpu_a_i(phy_a), .cpu_d_out_i(phy_d_out), .cpu_we_n_i(phy_we_n), .cpu_vp_n_i(phy_vp_n),
         .cpu_vpa_i(phy_vpa), .cpu_vda_i(phy_vda),
@@ -242,6 +250,7 @@ module gs_accel #(
     logic        rules_slow;
     logic [3:0]  rules_motor;
     wire         fast    = cfg_fast_i & cardmem & ~rules_slow;
+    assign       phy_oe_w = (out_extra_i == 4'd0 && !fast) ? 4'd1 : out_extra_i;   // (see the PHY instance)
     // (SLOW_COPY) The copy of Mega II RAM is whole - it has every byte the machine was
     // given since its last reset - if that reset found the expansion memory ready and
     // nothing has been lost from its queue since.  (What the machine's RAM held from

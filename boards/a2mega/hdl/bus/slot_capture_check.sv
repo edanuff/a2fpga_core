@@ -127,6 +127,13 @@ module slot_capture_check #(
     reg [15:0] last_a_r;               // the last scored address (echo detection)
     reg [9:0]  age_r;
     reg        pop_r, pop2_r;          // pop the head / pop two
+    // the head's cycle as the bus showed it: the first slot cycle (write or read) reported after the head
+    // arrived; a NOT_SEEN record carries it in place of the samples/stamp (Ed's question 2026-12-04)
+    reg        hc_v;
+    reg [15:0] hc_a;
+    reg        hc_wr;
+    reg [3:0]  hc_s;
+    reg [7:0]  hc_d;
     reg        rec_we_q;
     reg        rec_idx_q;
     reg [63:0] rec_d_q;
@@ -141,8 +148,11 @@ module slot_capture_check #(
         else                            score = 3'd0;
     endfunction
     // record: {samples[4], posted, E bank, 00, sampled data, stamp, valid, class[3], e1, prev[3], posted data, addr}
+    // NOT_SEEN (no cycle of its own): {bus cycle's samples[4], posted, E bank, bus cycle was a write, bus cycle
+    //   valid, bus cycle's data, bus cycle's ADDRESS (in the stamp field), valid, 4, e1, prev[3], posted data, addr}
     function automatic [63:0] rec(input [2:0] cls, input has_cyc, input pw, input eb, input e1, input [2:0] prev, input [7:0] d, input [15:0] a);
-        rec = {cyc_s_q & {4{has_cyc}}, pw, eb, 2'b0, cyc_d_q & {8{has_cyc}}, stamp_i, 1'b1, cls, e1, prev, d, a};
+        if (has_cyc) rec = {cyc_s_q, pw, eb, 2'b0, cyc_d_q, stamp_i, 1'b1, cls, e1, prev, d, a};
+        else         rec = {hc_s & {4{hc_v}}, pw, eb, hc_wr & hc_v, hc_v, hc_d & {8{hc_v}}, hc_v ? hc_a : stamp_i, 1'b1, cls, e1, prev, d, a};
     endfunction
     task automatic fault(input [2:0] cls, input has_cyc, input pw, input eb, input e1, input [2:0] prev, input [7:0] d, input [15:0] a);
         if (pw || rec_all_i) begin
@@ -167,6 +177,7 @@ module slot_capture_check #(
         if (!rst_n) begin
             rptr_b <= 5'd0; rptr_g <= 5'd0; wptr_g_s0 <= 5'd0; wptr_g_s1 <= 5'd0;
             cyc_q <= 1'b0; cyc_a_q <= '0; cyc_d_q <= '0; cyc_s_q <= '0; last_a_r <= 16'hFFFF; age_r <= 10'd0;
+            hc_v <= 1'b0; hc_a <= '0; hc_wr <= 1'b0; hc_s <= '0; hc_d <= '0;
             pop_r <= 1'b0; pop2_r <= 1'b0; rec_we_q <= 1'b0; rec_idx_q <= 1'b0; rec_d_q <= '0; op_inc_q <= 4'd0; tl_trig_o <= 1'b0;
             ok_cnt_o <= '0; m2sel_missed_cnt_o <= '0; m2sel_late_cnt_o <= '0; m2b0_wrong_cnt_o <= '0; data_wrong_cnt_o <= '0;
             not_seen_cnt_o <= '0; echo_cnt_o <= '0; fault_rec_o <= '0; fault_n_o <= 4'd0; first_ok_stamp_o <= 16'hFFFF; ok_prev_o <= '0;
@@ -183,6 +194,12 @@ module slot_capture_check #(
             if (clr_i) begin
                 ok_cnt_o <= '0; m2sel_missed_cnt_o <= '0; m2sel_late_cnt_o <= '0; m2b0_wrong_cnt_o <= '0; data_wrong_cnt_o <= '0;
                 not_seen_cnt_o <= '0; echo_cnt_o <= '0; fault_rec_o <= '0; fault_n_o <= 4'd0; first_ok_stamp_o <= 16'hFFFF; ok_prev_o <= '0;
+            end
+            // the head's own bus cycle: the first one reported after the head arrived (any R/W)
+            if (pop_r || pop2_r || empty_w) hc_v <= 1'b0;
+            else if (cyc_evt_i && !hc_v) begin
+                hc_v <= 1'b1; hc_a <= cyc_addr_i; hc_wr <= cyc_wr_i; hc_d <= cyc_data_i;
+                hc_s <= {cyc_m2sel_n_a_i, cyc_m2sel_n_d_i, cyc_m2b0_q_i, cyc_m2b0_d_i};
             end
             // a slot write cycle arrives: hold it for the decision clk
             if (cyc_evt_i && cyc_wr_i) begin

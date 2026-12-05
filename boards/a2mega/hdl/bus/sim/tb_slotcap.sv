@@ -210,6 +210,10 @@ module tb_slotcap;
         settle_timeout();
         expect_u("T9 RW_LATE", rw_late_cnt, 1); expect_u("T9 NOT_SEEN", chk_not_seen, 1); expect_u("T9 OK", chk_ok, 0);
         expect_u("T9 rec0 addr", chk_fault_rec[15:0], 16'h7801); expect_u("T9 rec0 class", chk_fault_rec[30:28], 4); expect_u("T9 records", chk_fault_n, 1);
+        // the bus cycle the record shows in the write's place: the read at 7801, selected, M2B0 high at the latch
+        expect_u("T9 rec0 bus valid", chk_fault_rec[56], 1); expect_u("T9 rec0 bus write", chk_fault_rec[57], 0);
+        expect_u("T9 rec0 bus addr", chk_fault_rec[47:32], 16'h7801); expect_u("T9 rec0 bus m2sel_n@addr", chk_fault_rec[63], 0);
+        expect_u("T9 rec0 bus m2b0@latch", chk_fault_rec[61], 1); expect_u("T9 rec0 posted", chk_fault_rec[59], 1);
         $display("---- T10 stale data at the data sample (00 instead of DD): DATA_WRONG with the sampled byte in the record");
         clear();
         post(24'h017802, 8'hDD, 1);

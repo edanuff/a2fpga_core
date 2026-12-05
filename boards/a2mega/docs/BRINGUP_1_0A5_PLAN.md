@@ -692,6 +692,40 @@ samples loses the cycle is what this build measures:
   move with placement, as CK_MODE 1 intends). `clk_mem_w` on PBR0 + PBR1 on
   all three. **Roll 1 is the build of record**, 36.1 K LUT / 30.2 K REG,
   with firmware 06096899 unchanged.
+- **First armed transition on roll 1 (2026-12-04 21:10, Ed at the
+  machine)**: dashes seen on the desktop; the scoreboard over the
+  transition NOT_SEEN 876 (0 at the idle prompt), M2B0_WRONG 0, RW_LATE 13.
+  So the lost writes never appear at the slot as WRITE cycles carrying
+  their address; M2B0 was right every time the address was seen, and for
+  the lost writes no cycle was examined at all (Ed's two questions).
+- **Ed's reframing (2026-12-04 ~22:00): solve for the SOCKET, not only the
+  slot.** The socket may be driving the address and R/W too late for the
+  FPI's latch, rather than the slot sampling too early. Datasheet check
+  (G65SC816, April 1985, 5 V - the part the IIgs shipped with, run at
+  2.8 MHz from the 4 MHz grade): tADS max 75 ns at 4 MHz (100 ns at
+  2 MHz), tBAS 90 ns (100), R/W on the same line as A0-A15 in the timing
+  diagram (referenced to the PHI2 fall), tAH min 10 ns. The 2024 W65C816S
+  sheet's 75 ns column is its 2.5 V / 4 MHz one; at 5 V it gives 30 ns.
+  Our chain: fall sampled by clk (0-1 clk) + 2 clks to the fall event + 1
+  wait (OUT_DELAY 2) + the issue clk + register out, then U14 (address,
+  ALVC164245 ~5 ns) or U16 (R/W, SN74LV1T125, 5-6 ns per Ed) - the
+  Sim 1 bench measures tADS 65.5 ns / tBAS 66.5 ns at the socket with
+  5 ns shifters, so R/W lands ~1 ns later than the address. Within the
+  4 MHz grade on paper, but the FPI's real latch point was never
+  measured, and until now the sweep register could only make it LATER.
+  Two instruments in the next core: (1) a NOT_SEEN record carries the
+  first slot cycle (read or write) the bus reported after the write was
+  queued - a READ at our address = R/W latched late, a read at the
+  previous cycle's address = the address latched late too; (2) the PHY
+  instances take OUT_DELAY 1 and the issue-delay register (gs window 2)
+  powers up at 1 (the same issue point as every build before), so
+  `gs set 2 0` puts the address, R/W and bank byte on the socket one
+  sequencer clock (~9 ns) earlier in fast mode (a native step clamps it
+  to 1: it needs ADDR_CLKS = 2 to present its request). Benches: slotcap
+  23 cases, socket Sim 1 (tADS 65.5 / tBAS 66.5 / tAH 56.3 / tBH 47.1 /
+  tMDS 56.3 / tDHW 56.3) and the broker bench PASS at the unchanged
+  issue point. The farm of the 21:30 source (3 rolls at placement 30 %)
+  was stopped for this one.
 - **Builds of record**: roll 3 of the first farm (seed 20261129154042, sha
   `1a3b73a5…`, 0/0, clk_sym +0.011 / clk_gs +0.047) = the single-pixel
   garbage on board #2 (section 6.2 row, `clk_mem_w` on two quadrants). Final

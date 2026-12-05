@@ -1081,7 +1081,7 @@ module esp32_ospi_connector #(
             gs_trace_idx_r <= 6'd0;
             gs_trig_addr_r <= 24'd0;
             gs_ctrl_r <= 8'h00;
-            gs_out_extra_r <= 4'd0;
+            gs_out_extra_r <= 4'd1;   // issue delay = 1 + this (2 = every build before 2026-12-04; 0 = a clk earlier, gs_accel)
             gs_hold_tap_r <= 5'd0;
             video_enable_r <= 1'b0;
             video_mode_r <= 8'b00010001;  // TEXT_MODE=1, AN3=1
