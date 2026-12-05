@@ -169,7 +169,7 @@ setup_roll() {
         --include 'impl/pnr/*.cfg' --include 'impl/gwsynthesis/*.cfg' --include 'impl/synthesize/*.cfg' \
         "$bdir/" "$r/$brel/"
     ln -sfn "$REPO/hdl" "$r/hdl"
-    cp "$REPO/tools/build.sh" "$REPO/tools/resource_report.py" "$r/tools/"
+    cp "$REPO/tools/build.sh" "$REPO/tools/resource_report.py" "$REPO/tools/hr_pin_check.py" "$r/tools/"
 }
 
 run_roll() {

@@ -677,6 +677,21 @@ samples loses the cycle is what this build measures:
   the broker exports `issue_pw_o` = the one-hot it drives the PHY from),
   for writes to banks 00/01/E0/E1 outside $Cxxx; bench T22 reproduces the
   late-event failure (NOT_SEEN by timeout) and the 22 cases PASS.
+- **Build of record, take 3 (2026-12-04 21:00, the issue-time scoreboard,
+  source 0b02e78b)**: a single build with a fresh stamp had 14 setup
+  violations on the usual cones (clk_sym -0.123, clk_pix -0.195, clk_gs
+  -0.295), so a farm of three (PnR CPU 20-31 m): roll 1 (seed
+  20261204200859, sha `f8c460ad…`) 0/0, clk_sym +0.164, clk_pix +0.017,
+  clk_gs +0.101, clk_mem +0.330, clk100 +0.707; roll 3 (seed
+  20261204200901) 0/0, clk_sym +0.042, clk_pix +0.033, clk_gs +0.049,
+  clk_mem +0.583; roll 2 two violations (clk_sym -0.007, clk_gs -0.101).
+  The farm reported the pin check FAILED on the clean rolls only because
+  its snapshot lacked `tools/hr_pin_check.py` (now copied with build.sh);
+  run on their reports it PASSES both with the same figures as take 2
+  (slow tDS 2.820 / tDH 1.791, fast 1.878 / 2.743: the pin numbers do not
+  move with placement, as CK_MODE 1 intends). `clk_mem_w` on PBR0 + PBR1 on
+  all three. **Roll 1 is the build of record**, 36.1 K LUT / 30.2 K REG,
+  with firmware 06096899 unchanged.
 - **Builds of record**: roll 3 of the first farm (seed 20261129154042, sha
   `1a3b73a5…`, 0/0, clk_sym +0.011 / clk_gs +0.047) = the single-pixel
   garbage on board #2 (section 6.2 row, `clk_mem_w` on two quadrants). Final
