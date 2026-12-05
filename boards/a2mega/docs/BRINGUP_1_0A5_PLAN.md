@@ -626,6 +626,31 @@ samples loses the cycle is what this build measures:
   instrument waits for the PHY-side fix (an IO-only clock net for the
   HyperRAM IOLOGIC, or the controller placed by hand) rather than more
   rolls.
+- **Build of record for the instrument run, take 2 (2026-12-04, PHY
+  CK_MODE 1)**: the structural fix came from eager-austin (41885ed2,
+  cherry-picked as c8e53aab): the PSRAM CK ODDR now runs on clk_mem like
+  DQ/RWDS/CS# and is moved to the centre of the byte by a static output
+  IODELAY of 164 taps, so the clk_mem tree delay is common to CK and data
+  and the two-quadrant spread cancels; the rb SDC's folded hr_ck_pin check
+  is replaced by probe output delays plus `tools/hr_pin_check.py`, which
+  `build.sh` now runs as part of the gate. Rebuilt here from the committed
+  tree with eager-austin's seed (stamp 20261129230546, gw_sh V1.9.12.01,
+  PnR CPU 14 m): **0 setup / 0 hold, hr_pin_check PASS** (slow tDS 2.820 /
+  tDH 1.791, fast 1.878 / 2.743 against 1.1 ns; CS# with the data), with
+  `clk_mem_w` still on PBR0 + PBR1 and `clk_mem_90_w` on PBR1 - the
+  placement the check used to reject, now harmless by construction. The
+  bitstream body is byte-identical to eager-austin's build of the same
+  source and seed (sha of the file differs only in Gowin's header; whole
+  file sha256 `1751a01e76e9c753…`, eager-austin's `14f0f871…`), so the
+  build is reproduced, not merely re-rolled. Per-clock setup slack thin as
+  on every rb roll: clk_sym +0.009, clk_pix +0.022, clk_mem +0.054,
+  clk_gs +0.080, clk_logic +0.094, clk100 +0.272. Resources 36 K LUT
+  (u_slotcap_check 1172 LUT / 1008 REG). Firmware to go with it: BOARD_REV
+  105 build sha256 `06096899d5ca4526…` (1,360,755 B; windows 58/59/60 and
+  the scoreboard decode). **Not flashed; Ed decides.** The board gate is
+  unchanged (eye readout, then a dot-free SHR dump and clean 40-column
+  text before any transition is read): the pin check is a static-timing
+  argument and the IODELAY tap step is uncalibrated across PVT.
 - **Builds of record**: roll 3 of the first farm (seed 20261129154042, sha
   `1a3b73a5…`, 0/0, clk_sym +0.011 / clk_gs +0.047) = the single-pixel
   garbage on board #2 (section 6.2 row, `clk_mem_w` on two quadrants). Final
