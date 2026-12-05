@@ -1527,6 +1527,14 @@ module top #(
         // Retimed clk_mem -> clk done handshake: the 138B fabric needs it at
         // CK 108 (the CK 100 crystal build missed this cone without it).
         .HS_RETIME   (1)
+`ifdef A2MEGA_HR_CK_SINGLE_CLOCK
+        // CK from clk_mem through a static T/4 output delay, so CK and the
+        // data/mask pins share one clock tree and a placement that spreads
+        // clk_mem over two quadrants cannot skew them (hyperram_phy_gw5a.sv;
+        // checked per build by tools/hr_pin_check.py). clk_mem_90 unused.
+       ,.CK_MODE     (1)
+       ,.CK_DLY      (`A2MEGA_HR_CK_DLY)
+`endif
     ) i_hr_ctrl (
         .clk (clk_logic_w), .clk_mem (clk_mem_w), .clk_mem_90 (clk_mem_90_w), .clk_cap (clk_mem_w),
         .rst_n (hr_rst_n_w),

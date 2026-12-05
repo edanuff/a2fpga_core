@@ -8,7 +8,18 @@
 //                             (FAR_DDR).  The DDR3 round trip on ROM line misses
 //                             cost the benchmark's two SANE tests 10-14 %
 //                             (2026-11-29); the full core has 220 blocks free.
+//   A2MEGA_HR_CK_SINGLE_CLOCK PSRAM CK from clk_mem + a static output delay of
+//                             A2MEGA_HR_CK_DLY taps (hyperram_phy_gw5a CK_MODE 1):
+//                             CK and data on one clock tree, so the write-pin
+//                             timing no longer depends on where placement puts
+//                             the controller (two-quadrant clk_mem, 2026-11-29).
+//                             Gate: tools/hr_pin_check.py (run by build.sh).
 `define A2MEGA_PSRAM_SPINE
 `define A2MEGA_GS_ACCEL
 `define A2MEGA_GS_ACCEL_ROM_BRAM
 `define F65C816_MCODE_ROM
+`define A2MEGA_HR_CK_SINGLE_CLOCK
+// 164 taps: the 2026-12-04 build measured 184 taps as 3.120 ns (slow) /
+// 2.080 ns (fast); 164 centres the CK-to-data offset in tDS..T/2-tDH
+// (1.1..3.53 ns) at both corners, about 0.75 ns each side.
+`define A2MEGA_HR_CK_DLY 164
