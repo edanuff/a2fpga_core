@@ -3,8 +3,8 @@
  *
  * Every subsystem (WiFi, disk serving, menu) appends one line per STATE
  * CHANGE via osd_log() instead of owning the screen and continuously
- * repainting. Backed by the FPGA OSD text page (fpga_screen) + the OSD
- * overlay takeover (reg A2REG_VIDEO_ENABLE).
+ * repainting. Backed by the FPGA OSD text page (fpga_screen) + the video
+ * takeover (reg A2REG_VIDEO_ENABLE).
  *
  * Visibility model:
  *   - osd_console_show(): take over the Apple II display, repaint the log.

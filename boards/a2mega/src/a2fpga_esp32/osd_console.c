@@ -53,12 +53,14 @@ static void repaint(void)
         return;
 
     fpga_link_lock();                 /* keep the frame update atomic */
+    fpga_screen_begin_frame();        /* draw into the mirror, send the diff */
     fpga_screen_clear();
     fpga_screen_home();
     for (int i = 0; i < s_count; i++) {
         fpga_screen_puts(s_lines[i]);
         fpga_screen_puts("\n");
     }
+    fpga_screen_end_frame();
     fpga_link_unlock();
 }
 

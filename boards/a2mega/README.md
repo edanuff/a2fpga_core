@@ -54,8 +54,9 @@ a2p25. It owns the USB-C PD / Alt Mode policy and HPD, the JTAG bridge and the F
 and the a2mega port of the a2n20v2-Enhanced feature set over the 8-bit OSPI link
 ([docs/ESP32_ENHANCED_PORT.md](docs/ESP32_ENHANCED_PORT.md), [docs/ESP32_OSPI_DESIGN.md](docs/ESP32_OSPI_DESIGN.md)):
 
-- on-screen menu and console rendered by the FPGA's OSD overlay, also mirrored on a telnet
-  console over WiFi
+- on-screen menu and console, also mirrored on a telnet console over WiFi (shown by the
+  Apple II text renderer through video bank 1 on the 1.0a5 PSRAM-spine cores, by an OSD
+  overlay renderer on the DDR3 cores)
 - Disk II (.nib/.dsk/.do/.po/.2mg) and ProDOS hard disk (.hdv/.po/.2mg) image serving, with a
   file picker; images live on the ESP32's flash filesystem and arrive by FTP (no SD card on 1.0a3)
 - Uthernet II (W5100) networking: the FPGA emulates the W5100 in MACRAW mode and the ESP32
