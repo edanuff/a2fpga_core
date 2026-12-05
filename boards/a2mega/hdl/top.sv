@@ -396,7 +396,12 @@ module top #(
     );
 
     // Slot-capture instrumentation (apple_bus + apple_memory + slot_capture_check -> OSPI window 58/59/60,
-    // layout in esp32_ospi_connector's port comment; 2026-11-29 desktop dashes)
+    // layout in esp32_ospi_connector's port comment; 2026-11-29 desktop dashes). Built only with
+    // A2MEGA_SLOTCAP_INSTR: the dashes were the socket's issue point (fixed by the issue-delay-0
+    // default, 2026-12-05), and the scoreboard cost the rb core its timing closure. Without the
+    // define the checker is not instantiated, the counters and cycle samples have no loads (pruned),
+    // the M2B0 sample point is the parameter's, and window 58 reads zero except the HyperRAM
+    // read-eye bytes 24-29, which every PSRAM core keeps.
     wire        slotcap_clr_w;
     wire [1:0]  slotcap_raw_at_data_w;
     wire [23:0] slotcap_sel_cnt_w, slotcap_e1_cnt_w, slotcap_push_cnt_w, slotcap_nosel_cnt_w, slotcap_late_cnt_w;
@@ -457,7 +462,12 @@ module top #(
         .sleep_o(sleep_w),
 
         .slotcap_clr_i(slotcap_clr_w),
-        .m2b0_mode_i(slotcap_cfg_w[7]), .m2b0_count_i(slotcap_cfg_w[5:0]), .cycle_stamp_o(slotcap_stamp_w),
+        `ifdef A2MEGA_SLOTCAP_INSTR
+        .m2b0_mode_i(slotcap_cfg_w[7]), .m2b0_count_i(slotcap_cfg_w[5:0]),
+`else
+        .m2b0_mode_i(1'b0), .m2b0_count_i(6'd0),
+`endif
+        .cycle_stamp_o(slotcap_stamp_w),
         .dbg_wr_nosel_cnt_o(slotcap_nosel_cnt_w),
         .dbg_wr_late_cnt_o(slotcap_late_cnt_w),
         .dbg_wr_nosel_b1_cnt_o(slotcap_nosel_b1_cnt_w),
@@ -2426,11 +2436,16 @@ module top #(
 `else
     wire [47:0] dbg_slotcap_cal_w = 48'h0;     // DDR3 cores: no HyperRAM calibration to show
 `endif
+`ifdef A2MEGA_SLOTCAP_INSTR
     wire [663:0] dbg_slotcap_w = {chk_fault_rec_w, chk_ok_prev_w, 4'd0, chk_fault_n_w, chk_first_ok_w,
                                   4'd0, chk_level_w, chk_echo_w, chk_not_seen_w, chk_data_wrong_w, chk_m2b0_wrong_w, chk_m2sel_late_w,
                                   chk_m2sel_missed_w, chk_ok_w, slotcap_addr_moved_cnt_w, slotcap_rw_late_cnt_w, dbg_slotcap_cal_w,
                                   slotcap_text_ss_w, slotcap_noe1_hi_cnt_w, slotcap_nosel_b1_cnt_w, slotcap_late_cnt_w,
                                   slotcap_nosel_cnt_w, slotcap_push_cnt_w, slotcap_e1_cnt_w, slotcap_sel_cnt_w};
+`else
+    // instrument not built: only the read-eye bytes (24-29); the 440 bits above and 176 below read zero
+    wire [663:0] dbg_slotcap_w = {440'd0, dbg_slotcap_cal_w, 176'd0};
+`endif
 
     // Octal SPI connector instance
     esp32_ospi_connector #(
@@ -2699,6 +2714,7 @@ module top #(
         .sock_wr_prev_o(acc_sw_prev_w)
     );
 
+`ifdef A2MEGA_SLOTCAP_INSTR
     // the accelerator's socket writes against the slot capture (window 58 bytes 118-149, 2026-11-29)
     slot_capture_check u_slotcap_check (
         .clk_gs(clk_gs_w), .rst_gs_n(device_reset_n_w & gs_pll_lock_w),
@@ -2713,6 +2729,11 @@ module top #(
         .fault_rec_o(chk_fault_rec_w), .fault_n_o(chk_fault_n_w), .first_ok_stamp_o(chk_first_ok_w), .ok_prev_o(chk_ok_prev_w),
         .tl_trig_o(), .fifo_level_o(chk_level_w)
     );
+`else
+    assign {chk_ok_w, chk_m2sel_missed_w, chk_m2sel_late_w, chk_m2b0_wrong_w, chk_data_wrong_w, chk_not_seen_w, chk_echo_w} = '0;
+    assign {chk_fault_rec_w, chk_fault_n_w, chk_first_ok_w, chk_ok_prev_w} = '0;
+    assign chk_level_w = 4'd0;   // (instrument not built: A2MEGA_SLOTCAP_INSTR)
+`endif
 
     // telemetry: accelerator domain -> connector domain (two flops per bit; a
     // wide counter may tear between bytes, as the other debug counters do)
