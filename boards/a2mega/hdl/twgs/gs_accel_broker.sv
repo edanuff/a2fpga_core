@@ -1140,7 +1140,9 @@ module gs_accel_broker #(
     wire                w_calias = (eff_addr[15:12] == 4'hC) & ~|d_phys[23:17];
     wire [NEAR_AW-1:0]  w_idx    = {eff_addr[NEAR_AW-1:13], eff_addr[12] | w_calias, eff_addr[11:0]};
     wire [NTW-1:0]      w_tag    = nm_sfar_only(w_phys) ? NM_EMPTY : nm_stag(1'b0, w_phys, 4'd0, w_idx[12]);
-    assign nm_ren_o   = NEAR & cpu_ce_o;
+    // (with 8 copies the last is the near memory's read enable alone: cpu_ce_o is the _q
+    // registers, which also feed the sequencer - fb_q -> near-memory CEB -0.8 ns, 138B 12-05)
+    assign nm_ren_o   = NEAR & ((CE_COPIES >= 8) ? cpu_ce_c_o[(CE_COPIES >= 8) ? CE_COPIES - 1 : 0] : cpu_ce_o);
     assign nm_ra_o    = cpu_na_i[NEAR_AW-1:0];
     // (held, nm_flush_i: the entry is made empty)
     wire   nm_flush   = nm_flush_i & held_r;

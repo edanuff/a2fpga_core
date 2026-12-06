@@ -31,6 +31,12 @@ create_clock -name clk1x -period 12.346 -waveform {0 6.173} [get_pins {u_ddr3/gw
 // a settle wait before any capture is used)
 set_false_path -from [get_regs {i_hr_ctrl/dly_code*}]
 
+// HyperRAM read-eye calibration readout (top.sv dbg_slotcap_cal_s0/_s1, window 58
+// bytes 22-27): quasi-static debug values, two flops into clk_logic. The crossing
+// had no exception: the 12-05 farm on f5292df3 failed hold on it in all three rolls
+// (i_hr_ctrl/arr_cyc -> dbg_slotcap_cal_s0, -0.126..-0.153 ns, the only hold misses).
+set_false_path -to [get_regs {dbg_slotcap_cal_s0*}]
+
 // ---------------------------------------------------------------------
 // DisplayPort clocks (unchanged from a2mega_138b.sdc)
 // ---------------------------------------------------------------------
@@ -286,6 +292,9 @@ set_output_delay -clock clk_mem -max -9.259 [get_ports {hr_ck hr_cs_n hr_dq[*] h
 set_output_delay -clock clk_mem -min 0 [get_ports {hr_ck hr_cs_n hr_dq[*] hr_rwds}]
 
 report_timing -setup -max_paths 400 -max_common_paths 1
+// the worst hold paths, so a hold count in the summary is never unnamed (the 12-05 farm on
+// babf1b0e counted 2 hold-violated endpoints that no listed report showed)
+report_timing -hold -max_paths 50 -max_common_paths 1
 // the PSRAM output pins, both corners, read by tools/hr_pin_check.py
 // (4 paths per pin: a DQ/RWDS pin's least-delay path is its tristate enable
 // (ODDR Q1 -> buffer OE), not its data; the script keeps the Q0 data paths)

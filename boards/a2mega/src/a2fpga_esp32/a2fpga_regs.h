@@ -33,12 +33,16 @@
 // ---------------------------------------------------------------------------
 // Video control (0x10-0x15)
 // ---------------------------------------------------------------------------
-#define A2REG_VIDEO_ENABLE  0x10  // [0] 1 = show OSD text overlay (menu/console)
-#define A2REG_VIDEO_MODE    0x11
+// 0x10 is the takeover on every core. 0x11-0x15 are the forced modes of the
+// video-bank OSD (PSRAM-spine a2mega cores: the Apple II renderer shows the
+// page); their reset values are the menu's (text, 40 columns, white on dark
+// blue, SHR off) and the firmware leaves them alone. Overlay cores ignore them.
+#define A2REG_VIDEO_ENABLE  0x10  // [0] 1 = show the OSD text page (menu/console)
+#define A2REG_VIDEO_MODE    0x11  // [0] TEXT [1] MIXED [2] PAGE2 [3] HIRES [4] AN3 [5] STORE80 [6] COL80 [7] ALTCHAR
 #define A2REG_TEXT_COLOR    0x12
 #define A2REG_BG_COLOR      0x13
 #define A2REG_BORDER_COLOR  0x14
-#define A2REG_VIDEO_FLAGS   0x15
+#define A2REG_VIDEO_FLAGS   0x15  // [0] MONO [1] MONO_DHIRES [2] SHRG
 
 // ---------------------------------------------------------------------------
 // USB HID readback (0x16-0x1B) — fed by the FPGA-fabric usb_hid_host
@@ -151,8 +155,9 @@
 // XFER memory spaces (reg 0x7F portal)
 // ---------------------------------------------------------------------------
 #define A2SPACE_TEST        0   // 64B test memory
-#define A2SPACE_OSD         1   // 2KB OSD text page, 40x24 screen codes at y*40+x
-                                // (write-only from the ESP32 side)
+#define A2SPACE_OSD         1   // 2KB OSD text page, Apple II text page 1 layout:
+                                // byte {A, aux} for Apple address $0400 + A (main byte
+                                // even, aux byte odd). Write-only from the ESP32 side
 #define A2SPACE_VRAM1       2   // unimplemented (reads return 0xFF)
 #define A2SPACE_W5100       3   // 32KB W5100 address space (0x0000-0x7FFF)
 #define A2SPACE_DISK        4   // 16KB: 2 x 8KB Disk II track windows

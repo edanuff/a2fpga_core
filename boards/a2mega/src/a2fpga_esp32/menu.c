@@ -165,6 +165,7 @@ static void paint(void)
     int top = s_scroll[s_depth];
 
     fpga_link_lock();                  /* keep the frame update atomic */
+    fpga_screen_begin_frame();         /* draw into the mirror, send the diff */
     fpga_screen_clear();
 
     char bar[41];
@@ -199,6 +200,7 @@ static void paint(void)
 
     put_row(23, " A:OK B:BACK Y:CONSOLE SELECT:APPLE II ", true);
 
+    fpga_screen_end_frame();
     fpga_reg_write(A2REG_VIDEO_ENABLE, 1);
     fpga_link_unlock();
 }
@@ -979,6 +981,7 @@ static void fpga_install(int id)
     s_fw_installing = true;
     ESP_LOGW(TAG, "FPGA core install committed");
     fpga_link_lock();
+    fpga_screen_begin_frame();
     fpga_screen_clear();
     put_row(0,  "           UPDATING FPGA CORE           ", true);
     put_row(4,  "  THE SCREEN WILL GO COMPLETELY DARK    ", false);
@@ -991,6 +994,7 @@ static void fpga_install(int id)
     put_row(15, "  DARK, RE-FLASH THE FPGA FROM A PC     ", false);
     put_row(16, "  (SEE THE BOARD README).               ", false);
     put_row(23, "            DO NOT POWER OFF            ", true);
+    fpga_screen_end_frame();
     fpga_reg_write(A2REG_VIDEO_ENABLE, 1);
     fpga_link_unlock();
     fpgaupdate_commit();   /* the disk task takes it from here */
@@ -1415,9 +1419,11 @@ static void root_restart_mcu(int id)
     (void)id;
     ESP_LOGW(TAG, "user-requested ESP32 restart");
     fpga_link_lock();
+    fpga_screen_begin_frame();
     fpga_screen_clear();
     put_row(0,  "             RESTART ESP32              ", true);
     put_row(8,  "            RESTARTING...               ", false);
+    fpga_screen_end_frame();
     fpga_reg_write(A2REG_VIDEO_ENABLE, 1);
     fpga_link_unlock();
     vTaskDelay(pdMS_TO_TICKS(100));   /* let the frame land */

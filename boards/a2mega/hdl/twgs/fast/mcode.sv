@@ -13247,6 +13247,7 @@ module F65C816_mcode_s
    input       CLK,
    input       RST_N,
    input       EN,
+   input       EN_B,        // EN again (same value), for the row register's upper half (2026-12-05)
    input [7:0] IR,          // registered opcode
    input [3:0] STATE,       // registered state
    input [7:0] NIR,         // fetch step: the opcode on the data bus (00 for an interrupt)
@@ -13264,9 +13265,15 @@ module F65C816_mcode_s
    // STATE_CTRL 000, so NS_ZERO and NS_INC2 are 0 there and need no qualifying)
    wire [126:0] early = (STATE == 4'b0000) ? q1 : qa;
    logic [126:0] R;
+   wire  [126:0] R_n = NS_ZERO ? FETCH_ROW : NS_INC2 ? qb : early;
+   // (two copies of the step enable, one per half of the row: 127 loads on one net
+   // spanned the microcode ROM's 24 blocks)
    always @(posedge CLK or negedge RST_N)
-      if (RST_N == 1'b0)   R <= FETCH_ROW;
-      else if (EN == 1'b1) R <= NS_ZERO ? FETCH_ROW : NS_INC2 ? qb : early;
+      if (RST_N == 1'b0)     R[63:0] <= FETCH_ROW[63:0];
+      else if (EN == 1'b1)   R[63:0] <= R_n[63:0];
+   always @(posedge CLK or negedge RST_N)
+      if (RST_N == 1'b0)     R[126:64] <= FETCH_ROW[126:64];
+      else if (EN_B == 1'b1) R[126:64] <= R_n[126:64];
    FMicroInst_r MI;
    FALUCtrl_r   AF, ALUFlags;
    logic [24:0] XT;

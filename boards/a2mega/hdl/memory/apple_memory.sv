@@ -284,10 +284,11 @@ module apple_memory #(
 
     // Mux between text (flat shadow) and unified ($2000+) addressing.
     // NOTE: the text WRITE path never encodes a video bank, while the text
-    // READ path muxes on video_bank_i. On a2mega video_bank_i is constant 0
-    // (video_control_if.enable tied off in top.sv); if a video-control
-    // override is ever enabled, bank-1 text reads would hit unwritten DDR3 —
-    // tie the read bank to 0 or add bank encoding here first.
+    // READ path muxes on video_bank_i. On a2mega video_bank_i is constant 0:
+    // the OSD's bank-1 fetches are answered from its block RAM by
+    // osd_text_bank_mux in top.sv and never reach this module. A board that
+    // routes bank-1 reads here must add bank encoding first, or they hit
+    // unwritten memory.
     wire [20:0] write_addr = is_text_write ?
         {6'b0, a2bus_if.addr[15:1]} : unified_write_addr;
     wire [3:0]  write_byte_en = is_text_write ?

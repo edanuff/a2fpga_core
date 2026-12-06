@@ -317,12 +317,24 @@ module DebugOverlay #(
     reg [10:0]        sB_rel_hex_pos, sB_rel_bits_pos;
     reg [7:0]         sB_hex_hval;
     reg               sB_bits_bv;
-    reg [7:0]         sB_ver_ch;
     reg               sB_x_version_in_range, sB_y_in_range;
     reg [2:0]         sB_y_bit;
     reg [7:0]         sB_r, sB_g, sB_b;
+    // (2026-12-05, 138B clk_pix floor "sB_rel_x -> s1_rom_addr", -0.58 ns: the 12-bit
+    // end-of-region compare and the version character's class compares sat in front of
+    // the ROM-address composition. Both are functions of stage-A registers, so they are
+    // made here and registered with the rest of stage B; the composition below is a mux.)
+    reg               sB_rel_lt_end;     // sB_rel_x < DEBUG_END
+    reg               sB_ver_glyph;      // the version character is 0-9, A-F or a-f
+    reg [3:0]         sB_ver_nib;        // ... and its glyph index
 
     always @(posedge clk_i) begin
+        sB_rel_lt_end   <= (sA_rel_x < DEBUG_END);
+        sB_ver_glyph    <= (ver_ch >= 8'h30 && ver_ch <= 8'h39) ||
+                           (ver_ch >= 8'h41 && ver_ch <= 8'h46) ||
+                           (ver_ch >= 8'h61 && ver_ch <= 8'h66);
+        sB_ver_nib      <= (ver_ch >= 8'h30 && ver_ch <= 8'h39) ? ver_ch[3:0]
+                                                                 : 4'd10 + (ver_ch[3:0] - 4'd1);
         sB_is_hex       <= sA_is_hex;
         sB_is_bits      <= sA_is_bits;
         sB_in_space     <= sA_in_space;
@@ -332,7 +344,6 @@ module DebugOverlay #(
         sB_rel_bits_pos <= comb_rel_bits_pos;
         sB_hex_hval     <= hex_hval;
         sB_bits_bv      <= bits_bv;
-        sB_ver_ch       <= ver_ch;
         sB_x_version_in_range <= sA_x_version_in_range;
         sB_y_in_range   <= sA_y_in_range;
         sB_y_bit        <= sA_y_bit;
@@ -363,11 +374,11 @@ module DebugOverlay #(
                 if (sB_in_space) begin
                     comb_in_bounds = 1'b1;
                     comb_is_space = 1'b1;
-                end else if (sB_is_bits && sB_rel_x < DEBUG_END) begin
+                end else if (sB_is_bits && sB_rel_lt_end) begin
                     comb_in_bounds = 1'b1;
                     comb_x_bit = sB_rel_bits_pos[2:0];
                     comb_rom_addr = {4'(sB_bits_bv ? 4'd1 : 4'd0), sB_y_bit};
-                end else if (sB_is_hex && sB_rel_x < DEBUG_END) begin
+                end else if (sB_is_hex && sB_rel_lt_end) begin
                     comb_in_bounds = 1'b1;
                     comb_x_bit = sB_rel_hex_pos[2:0];
                     comb_rom_addr = {hex_nibble, sB_y_bit};
@@ -376,12 +387,8 @@ module DebugOverlay #(
                 if (sB_x_version_in_range) begin
                     comb_in_bounds = 1'b1;
                     comb_x_bit = sB_rel_x[2:0];
-                    if (sB_ver_ch >= 8'h30 && sB_ver_ch <= 8'h39)
-                        comb_rom_addr = {sB_ver_ch[3:0], sB_y_bit};
-                    else if (sB_ver_ch >= 8'h41 && sB_ver_ch <= 8'h46)
-                        comb_rom_addr = {4'd10 + (sB_ver_ch[3:0] - 4'd1), sB_y_bit};
-                    else if (sB_ver_ch >= 8'h61 && sB_ver_ch <= 8'h66)
-                        comb_rom_addr = {4'd10 + (sB_ver_ch[3:0] - 4'd1), sB_y_bit};
+                    if (sB_ver_glyph)
+                        comb_rom_addr = {sB_ver_nib, sB_y_bit};
                     else
                         comb_is_solid = 1'b1;
                 end

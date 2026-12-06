@@ -43,7 +43,9 @@ FTP). The board has not been attached since 2026-10-11; the 2026-10-22 merge and
       character-ROM address straight off the OSD VRAM block-RAM output in one clk_pix (−1.1 ns), and
       the `framebuffer_1080p` issue compare is at 14 levels in clk_logic (−0.4). Structural fixes
       under the `docs/timing_round2.md` bar; the last clean 60K bitstream on record is `c34f7765`
-      (2026-11-15), before the audio CDC mailbox and the S7 merges
+      (2026-11-15), before the audio CDC mailbox and the S7 merges. The overlay cone is gone on the
+      PSRAM-spine cores since 2026-11-30 (video-bank OSD, `docs/ESP32_ENHANCED_PORT.md`); the 60K
+      projects are DDR3 cores and still build the overlay
 - [ ] Flash and re-verify the merged core on the IIgs: SHR, 2-lane DP audio, disk boot, the
       ESP32 menu (the SHR scanout fix and the 4-lane audio fix came from the a2p25 and have not
       been seen on this board)
