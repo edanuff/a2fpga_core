@@ -618,3 +618,17 @@ INS_LOC "u_acc/u_cpu/MCode/Rom/qa_0_s9" BSRAM_R82[10][A];
 INS_LOC "u_acc/u_cpu/MCode/Rom/qb_0_s9" BSRAM_R82[10][B];
 INS_LOC "u_acc/u_cpu/MCode/Rom/qa_0_s10" BSRAM_R82[11];
 INS_LOC "u_acc/u_cpu/MCode/Rom/qb_0_s10" BSRAM_R82[12][A];
+
+// Near memory (8 line banks + tag) held in the R82 strip where the placer itself
+// packs them (roll 1 of the f5292df3 farm, which met clk_gs), the tag beside the ROM
+// at R100. Rolls 2 and 3 of that farm pushed one bank to R100[3][A]; every roll-3
+// clk_gs miss (-0.25 ns, BRAM DO -> u_cpu X/Y/P over the 2-clk budget) starts there.
+INS_LOC "u_acc/g_line.g_nb[0].nmem/bram" BSRAM_R82[2][A];
+INS_LOC "u_acc/g_line.g_nb[6].nmem/bram" BSRAM_R82[2][B];
+INS_LOC "u_acc/g_line.g_nb[2].nmem/bram" BSRAM_R82[3];
+INS_LOC "u_acc/g_line.g_nb[7].nmem/bram" BSRAM_R82[4][A];
+INS_LOC "u_acc/g_line.g_nb[3].nmem/bram" BSRAM_R82[4][B];
+INS_LOC "u_acc/g_line.g_nb[5].nmem/bram" BSRAM_R82[5];
+INS_LOC "u_acc/g_line.g_nb[4].nmem/bram" BSRAM_R82[6][A];
+INS_LOC "u_acc/g_line.g_nb[1].nmem/bram" BSRAM_R82[6][B];
+INS_LOC "u_acc/g_line.g_nt.nmem_g_line.g_nt.nmem_0_0_s" BSRAM_R100[2];

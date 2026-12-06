@@ -31,6 +31,12 @@ create_clock -name clk1x -period 12.346 -waveform {0 6.173} [get_pins {u_ddr3/gw
 // a settle wait before any capture is used)
 set_false_path -from [get_regs {i_hr_ctrl/dly_code*}]
 
+// HyperRAM read-eye calibration readout (top.sv dbg_slotcap_cal_s0/_s1, window 58
+// bytes 22-27): quasi-static debug values, two flops into clk_logic. The crossing
+// had no exception: the 12-05 farm on f5292df3 failed hold on it in all three rolls
+// (i_hr_ctrl/arr_cyc -> dbg_slotcap_cal_s0, -0.126..-0.153 ns, the only hold misses).
+set_false_path -to [get_regs {dbg_slotcap_cal_s0*}]
+
 // ---------------------------------------------------------------------
 // DisplayPort clocks (unchanged from a2mega_138b.sdc)
 // ---------------------------------------------------------------------
