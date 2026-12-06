@@ -60,6 +60,7 @@ module tb_slotcap;
 
     apple_memory #(.VGC_MEMORY(1)) u_mem (
         .a2bus_if(a2bus_if), .a2mem_if(a2mem_if), .main_mem_if(main_if), .video_mem_if(video_if),
+        .video_reset_n_i(rst_n),
         .video_address_i(16'h0), .video_bank_i(1'b0), .video_rd_i(1'b0), .video_data_o(), .video_ready_o(),
         .vgc_active_i(1'b0), .vgc_address_i(13'h0), .vgc_rd_i(1'b0), .vgc_data_o(), .vgc_ready_o(),
         .dbg_shadow_drop_o(drop_cnt), .dbg_rd_state_o(rd_state),

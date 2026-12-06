@@ -32,6 +32,13 @@ module apple_memory #(
     mem_port_if.client main_mem_if,    // CPU writes to DDR3
     mem_port_if.client video_mem_if,   // video gen reads from DDR3
 
+    // Reset for the read side (request latches, read FSM, burst cache,
+    // prefetch): the generators' reset, so a fetch they issue is always
+    // served. top.sv keeps it released while the card itself holds the Apple
+    // II in reset; the soft switches and the write FIFO stay on
+    // system_reset_n.
+    input video_reset_n_i,
+
     input [15:0] video_address_i,
     input video_bank_i,
     input video_rd_i,
@@ -570,8 +577,8 @@ module apple_memory #(
     // one cycle behind is safe; the live pf_want_r term prevents re-issue in
     // the transitional cycle after a prefetch completes.
     reg pf_ok_r;
-    always @(posedge a2bus_if.clk_logic or negedge a2bus_if.system_reset_n) begin
-        if (!a2bus_if.system_reset_n)
+    always @(posedge a2bus_if.clk_logic or negedge video_reset_n_i) begin
+        if (!video_reset_n_i)
             pf_ok_r <= 1'b0;
         else
             pf_ok_r <= pf_want_r &&
@@ -600,8 +607,8 @@ module apple_memory #(
     wire vid_grant_fire_w = issue_text_rd || issue_vid_burst || hit_vid_w;
     wire vgc_grant_fire_w = issue_vgc_burst || hit_vgc_w;
 
-    always @(posedge a2bus_if.clk_logic or negedge a2bus_if.system_reset_n) begin
-        if (!a2bus_if.system_reset_n) begin
+    always @(posedge a2bus_if.clk_logic or negedge video_reset_n_i) begin
+        if (!video_reset_n_i) begin
             vid_req_r      <= 1'b0;
             vgc_req_r      <= 1'b0;
             vid_req_addr_r <= 16'd0;
@@ -641,8 +648,8 @@ module apple_memory #(
     // aux-bank bytes in every main slot: stable, deterministic scrambling of
     // hires while text stayed clean.
 
-    always @(posedge a2bus_if.clk_logic or negedge a2bus_if.system_reset_n) begin
-        if (!a2bus_if.system_reset_n) begin
+    always @(posedge a2bus_if.clk_logic or negedge video_reset_n_i) begin
+        if (!video_reset_n_i) begin
             rd_state_r    <= RD_IDLE;
             burst_cnt_r   <= 2'd0;
             cache_valid_r <= 1'b0;
