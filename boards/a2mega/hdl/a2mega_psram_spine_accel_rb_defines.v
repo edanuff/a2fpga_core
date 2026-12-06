@@ -31,3 +31,16 @@
 // 2.080 ns (fast); 164 centres the CK-to-data offset in tDS..T/2-tDH
 // (1.1..3.53 ns) at both corners, about 0.75 ns each side.
 `define A2MEGA_HR_CK_DLY 164
+
+// Slot-capture scoreboard (window 58/59/60, slot_capture_check; the 2026-11-29..12-05
+// desktop-dashes instrument). Off: the dashes were the socket's issue point, fixed by the
+// issue-delay-0 default, and with the video-bank OSD the instrumented core no longer closes
+// timing (farm f394a4f1: 30/72/50 violations). Define it again only to rebuild the
+// instrument; the PSRAM read-eye bytes in window 58 stay without it.
+// `define A2MEGA_SLOTCAP
+
+// DP 8b/10b lanes in precompute form (lane_encoder_8b10b PRECOMP): both disparity
+// versions of each word are registered a stage early, so the clk_sym disparity loop
+// is one 2:1 mux (sym_q -> tx_code missed by up to 0.58 ns on some rb rolls). Same
+// code stream, one more symbol clock of latency on every lane.
+`define DP_ENC_PRECOMP

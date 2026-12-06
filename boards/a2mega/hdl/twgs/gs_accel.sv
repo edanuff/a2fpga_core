@@ -282,7 +282,7 @@ module gs_accel #(
 
     // ---- broker
     logic        cpu_rst_n, cpu_ce, cpu_irq_n, cpu_nmi_n, cpu_abort_n;
-    logic [3:0]  cpu_ce_c;
+    logic [7:0]  cpu_ce_c;          // copies of cpu_ce: [6:0] the core's CE_X, [7] the near memory's read enable
     logic [7:0]  cpu_d_in, cpu_d_out;
     logic [23:0] cpu_a, cpu_na;
     logic [13:0] cpu_na_b;
@@ -355,7 +355,7 @@ module gs_accel #(
         end
     end
 
-    gs_accel_broker #(.STEP_CLKS(STEP_CLKS), .ADDR_CLKS(ADDR_CLKS), .SLOW_CLKS(SLOW_CLKS), .DATA_LATE(1'b1), .RA_COPIES(8), .CE_COPIES(4),
+    gs_accel_broker #(.STEP_CLKS(STEP_CLKS), .ADDR_CLKS(ADDR_CLKS), .SLOW_CLKS(SLOW_CLKS), .DATA_LATE(1'b1), .RA_COPIES(8), .CE_COPIES(8),
                       .NEAR(1'b1), .NEAR_AW(NEAR_AW), .NEAR_KW(NEAR_KW), .ROM3(ROM3), .FAR_CLKS(2), .WEN_ONE(1'b1),
                       .EXP_WAIT(EXP_DDR), .FAR_DDR(FAR_DDR), .ROM_BRAM(ROM_BRAM), .NEAR_SPLIT(NEAR_SPLIT), .NEAR_LINE(NEAR_LINE), .SLOW_COPY(SLOW_COPY)) u_brk (
         .clk(clk), .rst_n(rst_n),
@@ -445,8 +445,8 @@ module gs_accel #(
     end
 
     // ---- core
-    F65C816 u_cpu (
-        .CLK(clk), .RST_N(cpu_rst_n), .CE(cpu_ce), .CE_X(cpu_ce_c), .RDY_IN(1'b1),
+    F65C816 #(.CEX(7)) u_cpu (
+        .CLK(clk), .RST_N(cpu_rst_n), .CE(cpu_ce), .CE_X(cpu_ce_c[6:0]), .RDY_IN(1'b1),
         .NMI_N(cpu_nmi_n), .IRQ_N(cpu_irq_n), .ABORT_N(cpu_abort_n),
         .D_IN(cpu_d_in), .D_OUT(cpu_d_out), .A_OUT(cpu_a), .WE(cpu_we_n), .RDY_OUT(cpu_rdyo),
         .VPA(cpu_vpa), .VDA(cpu_vda), .MLB(cpu_mlb), .VPB(cpu_vp_n), .I_FLAG(cpu_iflag),

@@ -207,8 +207,11 @@ TX: A5 5A 7F 11 00 00 00 00 01 [256 data bytes]
 3. **Interface Priorities**: Register writes take effect immediately. Memory writes
    are processed as they arrive.
 
-4. **Text VRAM**: Directly mapped to block RAM. The video controller reads from
-   this RAM for OSD/text overlay rendering.
+4. **Text VRAM**: Directly mapped to block RAM. Its consumer is per core: the
+   OSD overlay renderer reads it (DDR3 cores, a2p25), or the Apple II renderer
+   reads it as its video bank 1 through `osd_text_bank_mux` (1.0a5 PSRAM-spine
+   cores). The ESP32 writes it in Apple II text page 1 layout. See
+   ESP32_ENHANCED_PORT.md, "OSD menu rendering".
 
 5. **F18A Integration**: The GPU interface signals are directly exposed. The ESP32
    can read/write VRAM, palette, and registers, and control GPU execution.
