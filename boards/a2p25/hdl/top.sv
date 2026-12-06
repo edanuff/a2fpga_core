@@ -1064,6 +1064,7 @@ module top #(
         .RESYNC_THRESHOLD(2)     // VBL polarity auto-detected via a2bus_if.sw_gs
     ) scan_timer (
         .a2bus_if(a2bus_if),
+        .reset_n_i(a2bus_if.system_reset_n),
         .scanline_o(scanline_w),
         .hsync_o(hsync_w),
         .vsync_o(vsync_w),

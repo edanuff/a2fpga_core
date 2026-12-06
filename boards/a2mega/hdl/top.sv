@@ -334,6 +334,16 @@ module top #(
 
     wire system_reset_n_w = device_reset_n_w & a2_reset_n;
 
+    // Video reset (scan timer, generators, framebuffer writers, apple_memory's
+    // read side): stays released while the card itself holds /RESET. Made in
+    // the Video section.
+    wire video_reset_n_w;
+
+    // The GS socket has seen the IIgs's PHI2: this card is in a IIgs, known
+    // while the machine is still in reset (sticky; the GS socket section).
+    wire sock_gs_seen_w;
+    wire sock_ph2_alive_w;   // raw, clk_gs (assigned in the GS socket section)
+
     // Interface to Apple II
 
     // Buffer/level shifters are held in tri-state
@@ -434,7 +444,7 @@ module top #(
         .a2_q3_i(a2_q3),
         .a2_7M_i(a2_7M),
 
-        .sw_gs_i(!dip_switches_n[3]),
+        .sw_gs_i(!dip_switches_n[3] | sock_gs_seen_w),
 
         .a2bus_if(a2bus_if),
 
@@ -619,6 +629,7 @@ module top #(
 
         .main_mem_if(ddr3_mem_ports[SHADOW_WRITE_PORT]),
         .video_mem_if(ddr3_mem_ports[SHADOW_READ_PORT]),
+        .video_reset_n_i(video_reset_n_w),
 
         .video_address_i(video_address_w),
 `ifdef A2MEGA_OSD_VIDEO_BANK
@@ -714,6 +725,41 @@ module top #(
     assign video_control_if.SHRG_MODE = 1'b0;
 `endif
 
+    // Video reset. The scan timer, both generators, their framebuffer writers
+    // and apple_memory's read side run on this, not on system_reset_n: they
+    // stop for a reset of the Apple II, but keep running while the card
+    // itself holds /RESET (a2bus_control_if.reset_hold: the ESP32's storage
+    // bring-up, seconds at every power-up, and its POR probe). Otherwise the
+    // video-bank OSD, which apple_video_gen draws, cannot appear before the
+    // release, and the screen shows the framebuffer's power-up contents
+    // (bench 2026-12-06). The IIgs's clocks run in reset, so the scan timer
+    // keeps its timing.
+    // A machine reset counts once /RESET has been low, with the card not
+    // holding it and the OSD not on screen, for EXT_RST_FILTER: longer than
+    // the POR probe's 40 us release windows and the line's rise after the
+    // card lets go. With the OSD up the renderer draws only the OSD page
+    // (forced text, bank 1), so a machine reset under it needs no restart.
+    localparam integer EXT_RST_FILTER = CLOCK_SPEED_HZ / 10_000;   // 100 us
+    localparam integer EXT_RST_CW     = $clog2(EXT_RST_FILTER + 1);
+    reg [1:0]            vrst_a2_s;
+    reg [EXT_RST_CW-1:0] vrst_cnt_r;
+    reg                  video_reset_n_r;
+    always @(posedge clk_logic_w or negedge device_reset_n_w) begin
+        if (!device_reset_n_w) begin
+            vrst_a2_s       <= 2'b00;
+            vrst_cnt_r      <= '0;
+            video_reset_n_r <= 1'b0;
+        end else begin
+            vrst_a2_s <= {vrst_a2_s[0], a2_reset_n};
+            if (vrst_a2_s[1] || a2bus_control_if.reset_hold || video_control_if.enable)
+                vrst_cnt_r <= '0;
+            else if (vrst_cnt_r != EXT_RST_CW'(EXT_RST_FILTER))
+                vrst_cnt_r <= vrst_cnt_r + 1'b1;
+            video_reset_n_r <= (vrst_cnt_r != EXT_RST_CW'(EXT_RST_FILTER));
+        end
+    end
+    assign video_reset_n_w = video_reset_n_r;
+
     wire [8:0] scanline_w;
     wire hsync_w;
     wire vsync_w;
@@ -759,7 +805,7 @@ module top #(
         .PIXEL_START_TICK(10)
     ) apple_video_gen (
         .clk_i(clk_logic_w),
-        .reset_n_i(system_reset_n_w),
+        .reset_n_i(video_reset_n_w),
 
         .a2mem_if(a2mem_if),
         .video_control_if(video_control_if),
@@ -778,7 +824,7 @@ module top #(
         .GAP_CYCLES(4)
     ) apple_fb_writer (
         .clk_i(clk_logic_w),
-        .reset_n_i(system_reset_n_w),
+        .reset_n_i(video_reset_n_w),
 
         .pixel_stream(apple_ps),
 
@@ -806,7 +852,7 @@ module top #(
 
     vgc_gen vgc_gen (
         .clk_i(clk_logic_w),
-        .reset_n_i(system_reset_n_w),
+        .reset_n_i(video_reset_n_w),
 
         .a2mem_if(a2mem_if),
         .video_control_if(video_control_if),
@@ -827,7 +873,7 @@ module top #(
         .GAP_CYCLES(2)
     ) vgc_fb_writer (
         .clk_i(clk_logic_w),
-        .reset_n_i(system_reset_n_w),
+        .reset_n_i(video_reset_n_w),
 
         .pixel_stream(vgc_ps),
 
@@ -1315,6 +1361,7 @@ module top #(
         .RESYNC_THRESHOLD(2)     // VBL polarity auto-detected via a2bus_if.sw_gs
     ) scan_timer (
         .a2bus_if(a2bus_if),
+        .reset_n_i(video_reset_n_w),
         .scanline_o(scanline_w),
         .hsync_o(hsync_w),
         .vsync_o(vsync_w),
@@ -2077,9 +2124,33 @@ module top #(
     // Video-bank OSD: nothing is painted here. The two register stages the
     // overlay had in the pixel path stay, so the picture keeps its place
     // against the scanline stage, the DebugOverlay and the sync signals.
+    // The first one also blanks the picture (black) until the framebuffer
+    // holds a frame the generators wrote since the video reset: before that
+    // it holds the memory's power-up contents (FPGA configuration to the
+    // first frame, and after a machine reset). VIDEO_BLANK_VSYNCS frame
+    // starts: one to start a written frame, one to finish it, one of margin
+    // for the 1080p read side, which is not locked to the Apple II frame.
+    localparam [1:0] VIDEO_BLANK_VSYNCS = 2'd3;
+    reg       vblank_vs_q_r;
+    reg [1:0] vblank_vs_cnt_r;
+    reg       video_blank_r;
+    always @(posedge clk_logic_w or negedge video_reset_n_w) begin
+        if (!video_reset_n_w) begin
+            vblank_vs_q_r   <= 1'b0;
+            vblank_vs_cnt_r <= 2'd0;
+            video_blank_r   <= 1'b1;
+        end else begin
+            vblank_vs_q_r <= vsync_w;
+            if (vsync_w && !vblank_vs_q_r && vblank_vs_cnt_r != VIDEO_BLANK_VSYNCS)
+                vblank_vs_cnt_r <= vblank_vs_cnt_r + 2'd1;
+            video_blank_r <= (vblank_vs_cnt_r != VIDEO_BLANK_VSYNCS);
+        end
+    end
+    reg [1:0]  video_blank_px_s = 2'b11;     // clk_logic -> clk_pixel
     reg [23:0] fb_rgb_osd_r, fb_rgb_osd2_r;
     always @(posedge clk_pixel_w) begin
-        fb_rgb_osd_r  <= fb_rgb_w;
+        video_blank_px_s <= {video_blank_px_s[0], video_blank_r};
+        fb_rgb_osd_r  <= video_blank_px_s[1] ? 24'h000000 : fb_rgb_w;
         fb_rgb_osd2_r <= fb_rgb_osd_r;
     end
     assign osd_rgb_w = fb_rgb_osd2_r;
@@ -2631,6 +2702,7 @@ module top #(
     wire        gs_d_oe_w;
     assign gs_d = gs_d_oe_w ? gs_d_o_w : 8'bz;
     wire [7:0]  acc_status_w, acc_mode_w;
+    assign sock_ph2_alive_w = acc_status_w[7];   // {ph2_alive, ...}
     wire [31:0] acc_cycle_w, acc_word_w;
     wire [15:0] acc_stall_w, acc_be_w, acc_per_w, acc_high_w, acc_verify_w;
     wire [23:0] acc_last_w;
@@ -2786,6 +2858,7 @@ module top #(
     assign gs_d = gs_d_oe_w ? gs_d_o_w : 8'bz;
 
     wire [7:0]  gs_status_w;
+    assign sock_ph2_alive_w = gs_status_w[7];    // {ph2_alive, ...}
     wire [31:0] gs_cycle_w;
     wire [15:0] gs_stall_w, gs_be_w, gs_hmis_w, gs_hsmp_w, gs_per_w, gs_high_w;
     wire [23:0] gs_last_w;
@@ -2853,8 +2926,29 @@ module top #(
     assign {chk_ok_w, chk_m2sel_missed_w, chk_m2sel_late_w, chk_m2b0_wrong_w, chk_data_wrong_w, chk_not_seen_w, chk_echo_w} = '0;
     assign {chk_fault_rec_w, chk_fault_n_w, chk_first_ok_w, chk_ok_prev_w} = '0;
     assign chk_level_w = 4'd0;   // (no accelerator: no socket writes to check)
+    assign sock_ph2_alive_w = 1'b0;   // (no socket)
 
 `endif
+
+    // The socket's PHI2 detector (gs_socket_phy ph2_alive, clk_gs) says this
+    // card is in a IIgs as soon as the machine's clock runs, also while it is
+    // held in reset - long before gs_autodetect can tell from the running
+    // machine. Latched until FPGA reset and fed to apple_bus's sw_gs, so the
+    // IIgs palette (OSD, border) and the IIgs bus behaviour hold from the first
+    // frame. Without the ribbon it stays low and the autodetect decides.
+    reg [1:0] sock_ph2_s;
+    reg       sock_gs_seen_r;
+    always @(posedge clk_logic_w or negedge device_reset_n_w) begin
+        if (!device_reset_n_w) begin
+            sock_ph2_s     <= 2'b00;
+            sock_gs_seen_r <= 1'b0;
+        end else begin
+            sock_ph2_s <= {sock_ph2_s[0], sock_ph2_alive_w};
+            if (sock_ph2_s[1])
+                sock_gs_seen_r <= 1'b1;
+        end
+    end
+    assign sock_gs_seen_w = sock_gs_seen_r;
 
     /*
     // Data bus IOBUF instantiation

@@ -158,6 +158,7 @@ module tb_osd_text_bank;
     apple_memory #(.VGC_MEMORY(1)) u_mem (
         .a2bus_if (a2bus), .a2mem_if (a2mem),
         .main_mem_if (ports[2]), .video_mem_if (ports[1]),
+        .video_reset_n_i (sys_rst_n),
         .video_address_i (vaddr), .video_bank_i (1'b0), .video_rd_i (m_rd),
         .video_data_o (m_data), .video_ready_o (m_ready),
         .vgc_active_i (a2mem.SHRG_MODE),          // as vgc_gen drives it
