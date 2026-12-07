@@ -338,3 +338,5 @@ banks, 16-byte lines, NEAR_KW 9, ROM and banks 00/01 in block RAM, the E0/E1 cop
 81 MHz DDR3 clock, a private 2-port arbiter and nothing else on the DDR3 in the PSRAM-spine build. The
 remaining 0.6 / 0.2 ticks to the GS Turbo's rounded 27 / 91 are the price of the writes the Mega II must
 see; the levers above (a 32 KB near memory, line interleave) address a different cost and stay on the shelf.
+
+**12-06: the fb core on the integrated main (91aec8ed, PR #53, boot-video source df1f4d31) on board #2, five runs:** 20.0 / 55.2 / 27.2 / 91.6 / 96.0 / 74.6 = 364.6 ticks, 50.53 MHz at issue delay 0 — the 12-05 build's 364.6 / 50.52 to the tick. The CE-copy split the rb timing work put into the accelerator (CEX 7, the near-memory read enable on its own copy, f5292df3) and the registered socket mode bits are cycle-neutral on hardware. The rb (ROM_BRAM) core of the same morning gave 373.1 / 49.61 with Fibonacci at 97.9 (every other core 96.0-96.3); that 1.8 is the rb variant's own, and the fb core remains the benchmark core.
