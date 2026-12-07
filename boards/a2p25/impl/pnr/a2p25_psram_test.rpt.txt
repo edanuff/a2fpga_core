@@ -5,34 +5,34 @@
 1. PnR Messages
 
   <Report Title>: PnR Report
-  <Design File>: /Users/edanuff/GitHub/a2fpga_core/boards/a2p25/impl/gwsynthesis/a2p25_psram_test_ck108_xc.vg
-  <Physical Constraints File>: /Users/edanuff/GitHub/a2fpga_core/boards/a2p25/hdl/psram_test/a2p25_psram_test.cst
-  <Timing Constraints File>: /Users/edanuff/GitHub/a2fpga_core/boards/a2p25/hdl/psram_test/a2p25_psram_test_ck108.sdc
+  <Design File>: /Users/edanuff/GitHub/a2fpga_core/.claude/worktrees/eager-austin-96ed49/boards/a2p25/impl/gwsynthesis/a2p25_psram_test.vg
+  <Physical Constraints File>: /Users/edanuff/GitHub/a2fpga_core/.claude/worktrees/eager-austin-96ed49/boards/a2p25/hdl/psram_test/a2p25_psram_test.cst
+  <Timing Constraints File>: /Users/edanuff/GitHub/a2fpga_core/.claude/worktrees/eager-austin-96ed49/boards/a2p25/hdl/psram_test/a2p25_psram_test_ck108.sdc
   <Tool Version>: V1.9.12.01
   <Part Number>: GW5A-LV25MG121NC1/I0
   <Device>: GW5A-25
   <Device Version>: A
-  <Created Time>:Tue Nov  3 22:20:09 2026
+  <Created Time>:Sun Dec  6 20:54:30 2026
 
 
 2. PnR Details
 
   Running placement:
-    Placement Phase 0: CPU time = 0h 0m 0.488s, Elapsed time = 0h 0m 0.501s
-    Placement Phase 1: CPU time = 0h 0m 0.138s, Elapsed time = 0h 0m 0.143s
-    Placement Phase 2: CPU time = 0h 0m 10s, Elapsed time = 0h 0m 11s
-    Placement Phase 3: CPU time = 0h 0m 8s, Elapsed time = 0h 0m 9s
-    Total Placement: CPU time = 0h 0m 19s, Elapsed time = 0h 0m 20s
+    Placement Phase 0: CPU time = 0h 0m 0.468s, Elapsed time = 0h 0m 0.482s
+    Placement Phase 1: CPU time = 0h 0m 0.137s, Elapsed time = 0h 0m 0.138s
+    Placement Phase 2: CPU time = 0h 0m 12s, Elapsed time = 0h 0m 15s
+    Placement Phase 3: CPU time = 0h 0m 7s, Elapsed time = 0h 0m 8s
+    Total Placement: CPU time = 0h 0m 20s, Elapsed time = 0h 0m 24s
  Running routing:
-    Routing Phase 0: CPU time = 0h 0m 0.011s, Elapsed time = 0h 0m 0.011s
-    Routing Phase 1: CPU time = 0h 0m 19s, Elapsed time = 0h 0m 20s
-    Routing Phase 2: CPU time = 0h 0m 0.335s, Elapsed time = 0h 0m 0.357s
+    Routing Phase 0: CPU time = 0h 0m 0.009s, Elapsed time = 0h 0m 0.011s
+    Routing Phase 1: CPU time = 0h 0m 18s, Elapsed time = 0h 0m 24s
+    Routing Phase 2: CPU time = 0h 0m 0.288s, Elapsed time = 0h 0m 0.325s
     Routing Phase 3: CPU time = 0h 0m 0s, Elapsed time = 0h 0m 0s
-    Total Routing: CPU time = 0h 0m 20s, Elapsed time = 0h 0m 21s
+    Total Routing: CPU time = 0h 0m 19s, Elapsed time = 0h 0m 24s
  Generate output files:
-    CPU time = 0h 0m 5s, Elapsed time = 0h 0m 5s
+    CPU time = 0h 0m 4s, Elapsed time = 0h 0m 6s
 
- Total Time and Memory Usage: CPU time = 0h 0m 43s, Elapsed time = 0h 0m 46s, Peak memory usage = 772MB
+ Total Time and Memory Usage: CPU time = 0h 0m 42s, Elapsed time = 0h 0m 53s, Peak memory usage = 783MB
 
 
 3. Resource Usage Summary
@@ -40,15 +40,15 @@
   --------------------------------------------------------------------------------
   Resources                   | Usage                               | Utilization
   --------------------------------------------------------------------------------
-  Logic                       | 8308/23040                          |  37%
-    --LUT,ALU,ROM16           | 8308(7260 LUT, 1048 ALU, 0 ROM16)   | -
+  Logic                       | 9038/23040                          |  40%
+    --LUT,ALU,ROM16           | 9038(7980 LUT, 1058 ALU, 0 ROM16)   | -
     --SSRAM(RAM16)            | 0                                   | -
-  Register                    | 3744/23280                          |  17%
+  Register                    | 3848/23280                          |  17%
     --Logic Register as Latch | 0/23040                             |  0%
-    --Logic Register as FF    | 3742/23040                          |  17%
+    --Logic Register as FF    | 3846/23040                          |  17%
     --I/O Register as Latch   | 0/240                               |  0%
     --I/O Register as FF      | 2/240                               |  <1%
-  CLS                         | 5798/11520                          |  51%
+  CLS                         | 6242/11520                          |  55%
   I/O Port                    | 16/86                               |  19%
   I/O Buf                     | 16                                  | -
     --Input Buf               | 2                                   | -
@@ -58,9 +58,8 @@
     --IDDR                    | 9
     --ODDR                    | 11
     --IODELAY                 | 9
-  BSRAM                       | 3/56                                | 6%
+  BSRAM                       | 2/56                                | 4%
     --SDPB                    | 2
-    --pROM                    | 1
   ================================================================================
 
 
@@ -72,10 +71,10 @@
   --------------------------------------
   bank 0   | 0/6         | 0%          
   bank 1   | 1/10        | 10%         
-  bank 2   | 4/12        | 34%         
+  bank 2   | 6/12        | 50%         
   bank 3   | 4/4         | 100%        
   bank 4   | 2/11        | 19%         
-  bank 5   | 3/13        | 24%         
+  bank 5   | 1/13        | 8%          
   bank 6   | 1/10        | 10%         
   bank 7   | 1/16        | 7%          
   bank 10  | 0/4         | 0%          
@@ -87,9 +86,9 @@
   ------------------------------------------
   Clock Resource| Usage         | Utilization 
   ------------------------------------------
-  PRIMARY       | 5/8           | 63%
-  LW            | 7/8           | 88%
-  GCLK_PIN      | 12/30         | 40%
+  PRIMARY       | 7/8           | 88%
+  LW            | 8/8           | 100%
+  GCLK_PIN      | 11/30         | 37%
   PLLA          | 2/6           | 34%
   ==========================================
 
@@ -102,15 +101,18 @@
   clk50_in_d     | PRIMARY        |  BR BL
   clk54          | PRIMARY        |  TL
   clk            | PRIMARY        |  TR TL BR BL
-  clk_mem        | PRIMARY        |  TR TL BR
+  clk_mem        | PRIMARY        |  TR BR
   clk_mem_90     | PRIMARY        |  TL
+  i_cmd/n14159_4 | PRIMARY        |  TL BL
+  i_cmd/out[4]_2_14| PRIMARY        |  TL BL
   rst_n          | LW             |  -
-  i_ctrl/n3148_19| LW             |  -
-  i_bist/n9849_4 | LW             |  -
-  i_bist/n8891_7 | LW             |  -
-  i_bist/n8980_5 | LW             |  -
-  i_cmd/n14159_4 | LW             |  -
-  i_cmd/out[4]_2_15| LW             |  -
+  i_ctrl/n2173_12| LW             |  -
+  i_ctrl/req_tgl_19| LW             |  -
+  i_ctrl/state[1]| LW             |  -
+  i_bist/n9872_4 | LW             |  -
+  i_bist/bist_rvalid| LW             |  -
+  i_bist/n8914_7 | LW             |  -
+  i_bist/n9003_5 | LW             |  -
   ===========================================
 
 
@@ -120,10 +122,10 @@
 Port Name    | Diff Pair | Loc./Bank     | Constraint | Dir.  | Site     | CFG             | IO Type    | Drive | Pull Mode | PCI Clamp | Hysteresis | Open Drain | Vref       | Single Resistor | Diff Resistor | BankVccio  | Pull Strength | Ctle         
 --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 clk50_in     | -         | E2/5          | Y          | in    | IOB12[A] | GCLKT_10B/D07/SSPI_WPN/SSI2 | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
-uart_rx      | -         | F2/5          | Y          | in    | IOB26[A] | GCLKT_9B        | LVCMOS33   | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
+uart_rx      | -         | G2/2          | Y          | in    | IOR24[A] | -               | LVCMOS33   | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
 hr_ck        | -         | J11/7         | Y          | out   | IOT1[A]  | GCLKT_15/LPLL0_T_IN0 | LVCMOS33   | 8     | NONE      | OFF       | OFF        | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
 hr_cs_n      | -         | C3/4          | Y          | out   | IOB56[B] | -               | LVCMOS33   | 8     | UP        | OFF       | OFF        | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
-uart_tx      | -         | C2/5          | Y          | out   | IOB4[B]  | D09/SCL/LPLL1_C_FB0 | LVCMOS33   | 8     | UP        | OFF       | OFF        | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
+uart_tx      | -         | G1/2          | Y          | out   | IOR24[B] | -               | LVCMOS33   | 8     | UP        | OFF       | OFF        | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
 led          | -         | B10/6         | Y          | out   | IOL12[B] | -               | LVCMOS33   | 8     | NONE      | OFF       | OFF        | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
 a2_bus_oe_n  | -         | H5/1          | Y          | out   | IOT61[A] | GCLKT_2/TPLL_T_IN0 | LVCMOS33   | 8     | UP        | OFF       | OFF        | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
 hr_rwds      | -         | E3/4          | Y          | io    | IOB60[A] | -               | LVCMOS33   | 8     | DOWN      | OFF       | OFF        | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
@@ -180,7 +182,7 @@ G5/1     | -            | in    | IOT72[B] | -               | LVCMOS33 | OFF   
 -----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 D8/5     | -            | in    | IOB1[A]  | RECONFIG_N      | LVCMOS33 | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3   | MEDIUM        | NONE         
 B2/5     | -            | in    | IOB4[A]  | D08/SDA         | LVCMOS33 | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3   | MEDIUM        | NONE         
-C2/5     | uart_tx      | out   | IOB4[B]  | D09/SCL/LPLL1_C_FB0 | LVCMOS33 | 8     | UP        | OFF       | OFF        | OFF        | OFF        | OFF             | OFF           | 3.3   | MEDIUM        | NONE         
+C2/5     | -            | in    | IOB4[B]  | D09/SCL/LPLL1_C_FB0 | LVCMOS33 | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3   | MEDIUM        | NONE         
 A2_B8A/5 | -            | in    | IOB8[A]  | D05/SO/SSI1     | LVCMOS33 | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3   | MEDIUM        | NONE         
 B1_B10A/5 | -            | in    | IOB10[A] | D03/SSPI_CS_N   | LVCMOS33 | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3   | MEDIUM        | NONE         
 A3_B10B/5 | -            | in    | IOB10[B] | D04/SI/SSI0     | LVCMOS33 | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3   | MEDIUM        | NONE         
@@ -189,7 +191,7 @@ E1/5     | -            | in    | IOB12[B] | GCLKC_10B/RDWR_B/LPLL1_C_IN1 | LVCM
 C1_B14A/5 | -            | in    | IOB14[A] | SSPI_CLK        | LVCMOS33 | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3   | MEDIUM        | NONE         
 D1/5     | -            | in    | IOB14[B] | CLKHOLD_N/SSI3  | LVCMOS33 | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3   | MEDIUM        | NONE         
 A1/5     | -            | in    | IOB24[A] | -               | LVCMOS33 | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3   | MEDIUM        | NONE         
-F2/5     | uart_rx      | in    | IOB26[A] | GCLKT_9B        | LVCMOS33 | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3   | MEDIUM        | NONE         
+F2/5     | -            | in    | IOB26[A] | GCLKT_9B        | LVCMOS33 | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3   | MEDIUM        | NONE         
 F1/5     | -            | in    | IOB26[B] | GCLKC_9B        | LVCMOS33 | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3   | MEDIUM        | NONE         
 E8/4     | -            | in    | IOB37[A] | READY           | LVCMOS33 | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3   | MEDIUM        | NONE         
 E6/4     | -            | in    | IOB37[B] | MCS_N/CSO_B     | LVCMOS33 | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3   | MEDIUM        | NONE         
@@ -229,8 +231,8 @@ K1/2     | -            | in    | IOR20[A] | -               | LVCMOS33 | OFF   
 K2/2     | -            | in    | IOR20[B] | -               | LVCMOS33 | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3   | MEDIUM        | NONE         
 J4/2     | -            | in    | IOR22[A] | -               | LVCMOS33 | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3   | MEDIUM        | NONE         
 K4/2     | -            | in    | IOR22[B] | -               | LVCMOS33 | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3   | MEDIUM        | NONE         
-G2/2     | -            | in    | IOR24[A] | -               | LVCMOS33 | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3   | MEDIUM        | NONE         
-G1/2     | -            | in    | IOR24[B] | -               | LVCMOS33 | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3   | MEDIUM        | NONE         
+G2/2     | uart_rx      | in    | IOR24[A] | -               | LVCMOS33 | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3   | MEDIUM        | NONE         
+G1/2     | uart_tx      | out   | IOR24[B] | -               | LVCMOS33 | 8     | UP        | OFF       | OFF        | OFF        | OFF        | OFF             | OFF           | 3.3   | MEDIUM        | NONE         
 L4/2     | hr_dq[0]     | io    | IOR31[A] | GCLKT_4/RPLL1_T_IN0 | LVCMOS33 | 8     | NONE      | OFF       | OFF        | OFF        | OFF        | OFF             | OFF           | 3.3   | MEDIUM        | NONE         
 L3/2     | hr_dq[1]     | io    | IOR31[B] | GCLKC_4/RPLL1_C_FB1 | LVCMOS33 | 8     | NONE      | OFF       | OFF        | OFF        | OFF        | OFF             | OFF           | 3.3   | MEDIUM        | NONE         
 J1/2     | hr_dq[2]     | io    | IOR33[A] | GCLKT_5/RPLL1_T_IN1 | LVCMOS33 | 8     | NONE      | OFF       | OFF        | OFF        | OFF        | OFF             | OFF           | 3.3   | MEDIUM        | NONE         
