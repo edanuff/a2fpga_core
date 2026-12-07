@@ -81,6 +81,7 @@ verified on the a2p25.
     - [bringup_1_0a3_log.md](docs/bringup_1_0a3_log.md) — the 1.0a3 bring-up journal · [BRINGUP_1_0A3_PLAN.md](docs/BRINGUP_1_0A3_PLAN.md) — the executed plan (section 1 lists the board's USB-C, PD, SERDES and ESP32 pin facts)
     - [BRINGUP_1_0A5_PLAN.md](docs/BRINGUP_1_0A5_PLAN.md) — the 1.0a5 board: what moved, the PSRAM (APS6408L Xccela) test bitstreams `a2mega_psram_test(_138b).gprj`, the 1.0a5 `.cst` variants, the ESP32 pin change
     - [board_1_0a4_requirements.md](docs/board_1_0a4_requirements.md) — the 1.0a4 rev gate · [a2p25_carryover_2026-10-11.md](docs/a2p25_carryover_2026-10-11.md) — what the a2p25 proved for it (its *Remaining gates* section is the live list; the 2026-08 exercise plan is archived)
+    - [usb_host_through_dock_test.md](docs/usb_host_through_dock_test.md) — runbook for the second 1.0a4 gate: ESP32 USB host (stick, keyboard) through the alt-mode dock while DP runs
     - [apple_off_backfeed_level_shifters.md](docs/apple_off_backfeed_level_shifters.md) — level-shifter back-feed with the Apple off (1.0a4 design note)
     - [btb_pinout_1_0a3.md](docs/btb_pinout_1_0a3.md), [a2mega_pinmap_1_0a3.csv](docs/a2mega_pinmap_1_0a3.csv), [a2mega_pinmap_1_0a5.csv](docs/a2mega_pinmap_1_0a5.csv), [tang_mega_die_names.json](docs/tang_mega_die_names.json) — pin and ball maps (cited from the `.cst` files)
     - [SOM_138B_BALLMAP.md](docs/SOM_138B_BALLMAP.md), [tang_mega_138k_analysis.md](docs/tang_mega_138k_analysis.md) — the 138K SOM
