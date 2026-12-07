@@ -1,16 +1,20 @@
 # A2P25 Card
 
-> Status (2026-10-25): rewritten for the displayport1 board revision. The IIgs boots on the
-> new core over DisplayPort 1080p with SHR and DOC audio (2026-10-11); the board is in
-> active bring-up and not a release.
+> Status (2026-12-06): describes board revision **displayport2**, the release candidate
+> (unreleased, boards on order). The gateware and firmware pin maps for it come from the ordered
+> netlist and have **not run on hardware yet**. The design was proven on the previous
+> revision, displayport1 (IIgs over DisplayPort 1080p with SHR and DOC audio, 2026-10-11),
+> which this folder no longer supports: its last core is in the git history.
 
 The A2P25 is the A2FPGA Apple II card built around the
 [Tang Primer 25K](https://wiki.sipeed.com/hardware/en/tang/tang-primer-25k/primer-25k.html)
-SOM (Gowin GW5A-LV25MG121). The current board revision, **displayport1**, adds a 64 Mbit
+SOM (Gowin GW5A-LV25MG121). The current board revision, **displayport2**, has a 64 Mbit
 HyperBus PSRAM (Infineon S27KL0642), an ESP32-S3 coprocessor on an 8-bit OSPI link, and a
 USB-C DisplayPort Alt Mode output driven from the GW5A's hardened MIPI D-PHY used as a raw
-serializer (4 lanes, RBR, 1080p) through an SN75DP130 retimer. It is unreleased and under
-development; the earlier revision is not maintained.
+serializer (4 lanes, RBR, 1080p) through an SN75DP130 retimer. Against displayport1 it adds a slot-power sense
+with a hardware interlock on the bus drivers' output enable (the drivers cannot turn on with
+the Apple off), a dedicated UART between the FPGA and the ESP32, and a full-speed USB PHY
+(TUSB1106) for the ESP32 on the DisplayPort receptacle. It is unreleased and under development.
 
 What the core carries on this board (decided in `hdl/a2p25_profile.vh`; the GW5A-25 is
 logic-bound at ~97% CLS and 52/56 BSRAM):
@@ -24,8 +28,8 @@ logic-bound at ~97% CLS and 52/56 BSRAM):
 - Mockingboard (slot 4) and Uthernet II (slot 3, ESP32 WiFi bridge, or a CDC-ECM/NCM
   USB-Ethernet adapter on USB1) since the 2026-11-15
   BSRAM pass (`docs/RESOURCE_AUDIT.md` §8)
-- Off: SuperSprite (16 BSRAM + ~5k logic, does not fit), Super Serial Card (no UART pins on
-  this revision)
+- Off: SuperSprite (16 BSRAM + ~5k logic, does not fit), Super Serial Card (no room in the
+  device; the board has the UART pins for it)
 
 ## Building and flashing
 
@@ -43,7 +47,7 @@ Build with `bit_security 0` as every GW5A project here does (see `docs/gotchas.m
 ## ESP32-S3 coprocessor
 
 The board runs the **shared a2mega ESP32-S3 firmware** (`boards/a2mega/src/a2fpga_esp32/`)
-built as board revision 225: USB-C PD and DP Alt Mode entry (FUSB302B, mux control, HPD
+built as board revision 226 (`make BOARD_REV=226 DP_TEST=0 compile`; 225 is displayport1): USB-C PD and DP Alt Mode entry (FUSB302B, mux control, HPD
 reconstruction from PD VDMs), the Enhanced feature set over the OSPI link (on-screen menu and
 console, Disk II and HDD image serving, slot configuration, reset hold), WiFi with a telnet
 console and FTP, and network bitstream streaming. Build and flash instructions:
