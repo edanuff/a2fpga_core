@@ -31,13 +31,13 @@ FTP). The board has not been attached since 2026-10-11; the 2026-10-22 merge and
       NACK/timeout added and verified). 138K SOM: PSRAM PASSED at CK 90 (tap D8, eye narrower),
       colorbars through the Anker hub; flash it the plain way (`OFL_GW5A_SRAM_FIRST=1` wedges
       this die; `flash_rescue_138b.gprj` erases it from inside when stuck). The
-      `a2mega_138B_1_0a5.gprj` full core is in the 138K SOM's flash and boots on USB (OSPI link,
+      `a2mega_138B_1_0a5.gprj` (since replaced by `a2mega_138B.gprj`) full core is in the 138K SOM's flash and boots on USB (OSPI link,
       DDR3 calibrated). **Runs the IIgs (TWGS machine, Total Replay from the stick via the hub).** Next: the socket
       machine in listen mode (the socket module auto-arms on slot reset even without a cable;
       the 1.0a5 socket balls are untested), the direct USB-C→DP Sceptre cable retest, the
       Apple-off isolation measurement of the Q2 interlock (its enabling half and USB-first
       ordering are PROVEN by the Total Replay run, plan §6.1),
-      `hyperram_ctrl` post-cal ID re-read. The 60K `a2mega_1_0a5.gprj` waits on the item below
+      `hyperram_ctrl` post-cal ID re-read. The 60K `a2mega.gprj` waits on the item below
 - [ ] **60K full core does not close on current main** (found 2026-11-27 building the 1.0a5
       variant; the 1.0a3 `a2mega.gprj` misses on the same source): `osd_text_overlay` computes the
       character-ROM address straight off the OSD VRAM block-RAM output in one clk_pix (−1.1 ns), and

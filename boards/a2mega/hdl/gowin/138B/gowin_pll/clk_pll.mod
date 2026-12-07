@@ -7,7 +7,7 @@
 
 -mod_name clk_pll_MOD
 -file_name clk_pll_mod
--path /Users/edanuff/GitHub/a2fpga_core/boards/a2mega/hdl/gowin/138B/gowin_pll/
+-path boards/a2mega/hdl/gowin/138B/gowin_pll/
 -type PLL_ADV
 -file_type vlg
 -ip_version 1.0

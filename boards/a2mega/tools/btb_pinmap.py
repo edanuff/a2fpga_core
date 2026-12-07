@@ -208,7 +208,9 @@ SERDES_ROWS = [
 
 
 def main():
-    hw_repo = sys.argv[1] if len(sys.argv) > 1 else '/Users/edanuff/GitHub/a2-mega'
+    if len(sys.argv) < 2:
+        sys.exit('usage: btb_pinmap.py <path to the a2-mega hardware repo>')
+    hw_repo = sys.argv[1]
     rev = sys.argv[2] if len(sys.argv) > 2 else '1_0a3'
 
     die_path = os.path.join(os.path.dirname(__file__), '..', 'docs',

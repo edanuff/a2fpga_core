@@ -1,5 +1,5 @@
-// a2-p25 (displayport1 rev) DP bring-up (colorbars) — physical constraints
-// Ball map: boards/a2p25/docs/PINOUT_DISPLAYPORT1.md (netlist-derived,
+// a2-p25 (displayport2 rev) DP bring-up (colorbars) — physical constraints
+// Ball map: netlist-derived from the a2-p25 board repo (displayport2).
 // cross-checked against the rev3 a2p25.cst for all 75 legacy signals).
 
 // 50 MHz SOM oscillator
@@ -18,8 +18,9 @@ IO_PORT "dp_aux_p" IO_TYPE=LVDS25 PULL_MODE=DOWN BANK_VCCIO=3.3;
 IO_LOC  "dp_hpd" B2;
 IO_PORT "dp_hpd" IO_TYPE=LVCMOS33 PULL_MODE=DOWN;
 
-// Telemetry UART TX — BRING-UP REPURPOSE of ESP32_OPI_D0 (C2)
-IO_LOC  "uart_tx" C2;
+// Telemetry UART TX — the displayport2 board's dedicated link to the ESP32's
+// UART0 RXD0 (G1)
+IO_LOC  "uart_tx" G1;
 IO_PORT "uart_tx" IO_TYPE=LVCMOS33 PULL_MODE=UP;
 
 // Status LED D8 (active high)

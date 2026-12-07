@@ -739,8 +739,8 @@ static void cmd_process(String cmd) {
         Serial.printf("  RECONFIG_N=%d (input; `reconfig` pulses it) SRST dummy=%d BOOT=%d\n",
                       PIN_FPGA_RECONFIG_N, PIN_SRST, PIN_BOOT_BTN);
 #endif
-#if A2MEGA_BOARD_REV == 225
-        Serial.printf("  dp_test mode: %s\n", A2P25_DP_TEST ? "ON (IO10=HPD out, IO11=UART RX, no OSPI)" : "off");
+#if A2_IS_A2P25
+        Serial.printf("  dp_test mode: %s\n", A2P25_DP_TEST ? "ON (IO10=HPD out, FPGA telemetry UART, no OSPI)" : "off");
         Serial.printf("  RECONFIG_N=%d A2_RESET_OUT=%d (high=assert) LED0=%d LED1=%d BOOT=%d\n",
                       PIN_FPGA_RECONFIG_N, PIN_A2_RESET_OUT, PIN_LED0, PIN_LED1, PIN_BOOT_BTN);
 #endif
@@ -850,7 +850,7 @@ static void cmd_process(String cmd) {
                       (unsigned long)(millis() - t0));
         disk_request_remount();           // re-register the disks in the new fabric
 #endif
-#if A2MEGA_BOARD_REV == 225
+#if A2_IS_A2P25
     } else if (cmd.startsWith("fwupdate")) {
         // fwupdate <file>   check a .bin on the volume (relative to /sdcard)
         // fwupdate go       install the checked file and restart
@@ -903,7 +903,7 @@ static void cmd_process(String cmd) {
 #ifdef PIN_FPGA_RECONFIG_N
         Serial.println("  reconfig  - Pulse FPGA RECONFIG_N (reload from flash)");
 #endif
-#if A2MEGA_BOARD_REV == 225
+#if A2_IS_A2P25
         Serial.println("  fwupdate [<file>|go|cancel] - MCU self-update from a .bin on the volume");
 #endif
         Serial.println("  restart   - Reboot the ESP32");
@@ -1155,8 +1155,8 @@ static void start_network() {
         }
         if (why) osd_log("RESET REASON: %s (%d)", why, (int)rr);
     }
-#if A2MEGA_BOARD_REV == 225 && A2P25_DP_TEST
-    osd_log("DP_TEST MODE: HPD->IO10, TELEM<-IO11");
+#if A2_IS_A2P25 && A2P25_DP_TEST
+    osd_log("DP_TEST MODE: HPD->IO10, TELEM<-IO%d", PIN_RXD);
 #endif
 #if A2MEGA_HAS_SD
     osd_log(sd_mounted ? "SD CARD MOUNTED" : "NO SD CARD");
@@ -1291,7 +1291,7 @@ extern "C" void viddbg_log(void)
     }
     fpga_link_unlock();
     osd_log("VIDDBG MODE %02X FB %02X OVFL %02X RD %02X", v[0], v[5], v[6], v[7]);
-#if A2MEGA_BOARD_REV == 225
+#if A2_IS_A2P25
     osd_log("DOC TIMEOUTS %u  LATMAX %u CLK (0x%02X)", v[1], v[2], v[2]);
     osd_log("DOC/FRAME REQ %u MEMRD %u LATE %u", (unsigned)pf[0] | ((unsigned)pf[1] << 8),
             (unsigned)pf[2] | ((unsigned)pf[3] << 8), (unsigned)pf[4] | ((unsigned)pf[5] << 8));

@@ -5,6 +5,7 @@
     <Version>5</Version>
     <Device name="GW5AST-138B" pn="GW5AST-LV138PG484AC1/I0">gw5ast138b-011</Device>
     <FileList>
+        <File path="hdl/a2mega_138b_defines.v" type="file.verilog" enable="1"/>
         <File path="hdl/twgs/gs_socket_defines.v" type="file.verilog" enable="1"/>
         <File path="hdl/twgs/65C816/P65C816_pkg.sv" type="file.verilog" enable="1"/>
         <File path="hdl/twgs/65C816/mcode.sv" type="file.verilog" enable="1"/>
@@ -15,6 +16,25 @@
         <File path="hdl/twgs/65C816/ALU.sv" type="file.verilog" enable="1"/>
         <File path="hdl/twgs/65C816/AddrGen.sv" type="file.verilog" enable="1"/>
         <File path="hdl/twgs/65C816/P65C816.sv" type="file.verilog" enable="1"/>
+        <File path="hdl/twgs/fast/F65C816_pkg.sv" type="file.verilog" enable="1"/>
+        <File path="hdl/twgs/fast/mcode.sv" type="file.verilog" enable="1"/>
+        <File path="hdl/twgs/fast/AddSubBCD.sv" type="file.verilog" enable="1"/>
+        <File path="hdl/twgs/fast/ALU.sv" type="file.verilog" enable="1"/>
+        <File path="hdl/twgs/fast/AddrGen.sv" type="file.verilog" enable="1"/>
+        <File path="hdl/twgs/fast/AddrBus.sv" type="file.verilog" enable="1"/>
+        <File path="hdl/twgs/fast/F65C816.sv" type="file.verilog" enable="1"/>
+        <File path="hdl/twgs/gs_mmu_decode.sv" type="file.verilog" enable="1"/>
+        <File path="hdl/twgs/gs_mmu_replica.sv" type="file.verilog" enable="1"/>
+        <File path="hdl/twgs/gs_accel_broker.sv" type="file.verilog" enable="1"/>
+        <File path="hdl/twgs/gs_accel_romcopy.sv" type="file.verilog" enable="1"/>
+        <File path="hdl/twgs/gs_accel_rules.sv" type="file.verilog" enable="1"/>
+        <File path="hdl/twgs/gs_bram16be.sv" type="file.verilog" enable="1"/>
+        <File path="hdl/twgs/gs_accel_trace.sv" type="file.verilog" enable="1"/>
+        <File path="hdl/twgs/gs_accel.sv" type="file.verilog" enable="1"/>
+        <File path="hdl/twgs/gs_kbd_inject.sv" type="file.verilog" enable="1"/>
+        <File path="hdl/twgs/gs_accel_exp.sv" type="file.verilog" enable="1"/>
+        <File path="hdl/accel_only/gowin_acc_pll_mod.v" type="file.verilog" enable="1"/>
+        <File path="hdl/accel_only/gowin_acc_pll.sv" type="file.verilog" enable="1"/>
         <File path="hdl/twgs/gs_socket_phy.sv" type="file.verilog" enable="1"/>
         <File path="hdl/twgs/gs_socket_ctl.sv" type="file.verilog" enable="1"/>
         <File path="hdl/dp_test_138b/pll/gowin_gs_pll_mod.v" type="file.verilog" enable="1"/>
@@ -70,6 +90,14 @@
         <File path="hdl/esp32/esp32_ospi_connector.sv" type="file.verilog" enable="1"/>
         <File path="hdl/esp32/esp32_ospi_proto_proc.sv" type="file.verilog" enable="1"/>
         <File path="hdl/esp32/osd_text_overlay.sv" type="file.verilog" enable="1"/>
+        <File path="hdl/esp32/osd_text_bank_mux.sv" type="file.verilog" enable="1"/>
+        <File path="hdl/memory/apple_memory.sv" type="file.verilog" enable="1"/>
+        <File path="../../hdl/support/iir_filter_gw5a.v" type="file.verilog" enable="1"/>
+        <File path="../../hdl/hyperram/hyperram_phy_gw5a.sv" type="file.verilog" enable="1"/>
+        <File path="../../hdl/hyperram/hyperram_ctrl.sv" type="file.verilog" enable="1"/>
+        <File path="../../hdl/hyperram/hyperram_ports.sv" type="file.verilog" enable="1"/>
+        <File path="../../hdl/hyperram/hyperram_ports_if.sv" type="file.verilog" enable="1"/>
+        <File path="hdl/psram_test/hr_clk_pll_138b.sv" type="file.verilog" enable="1"/>
         <File path="hdl/gowin/138B/ddr3_memory_interface/ddr3_memory_interface.v" type="file.verilog" enable="1"/>
         <File path="hdl/clocks_138b.sv" type="file.verilog" enable="1"/>
         <File path="hdl/gowin/138B/gowin_pll/clk_pll.v" type="file.verilog" enable="1"/>
@@ -78,8 +106,8 @@
         <File path="hdl/gowin/138B/gowin_pll/pll_ddr3_mod.v" type="file.verilog" enable="1"/>
         <File path="hdl/gowin/138B/gowin_pll/pll_usb.v" type="file.verilog" enable="1"/>
         <File path="hdl/gowin/138B/gowin_pll/pll_usb_mod.v" type="file.verilog" enable="1"/>
-        <File path="hdl/memory/apple_memory.sv" type="file.verilog" enable="1"/>
-        <File path="../../hdl/support/iir_filter_gw5a.v" type="file.verilog" enable="1"/>
+        <File path="../../hdl/ddr3/ddr3_port_cdc.sv" type="file.verilog" enable="1"/>
+        <File path="../../hdl/ddr3/ddr3_ports.sv" type="file.verilog" enable="1"/>
         <File path="hdl/top.sv" type="file.verilog" enable="1"/>
         <File path="hdl/usb_hid_host/usb_hid_host.v" type="file.verilog" enable="1"/>
         <File path="hdl/usb_hid_host/usb_hid_host_rom.v" type="file.verilog" enable="1"/>
@@ -88,8 +116,6 @@
         <File path="../../hdl/bus/a2bus_if.sv" type="file.verilog" enable="1"/>
         <File path="../../hdl/bus/a2bus_timing.sv" type="file.verilog" enable="1"/>
         <File path="../../hdl/bus/gs_detector.sv" type="file.verilog" enable="1"/>
-        <File path="../../hdl/ddr3/ddr3_port_cdc.sv" type="file.verilog" enable="1"/>
-        <File path="../../hdl/ddr3/ddr3_ports.sv" type="file.verilog" enable="1"/>
         <File path="../../hdl/debug/debugoverlay.sv" type="file.verilog" enable="1"/>
         <File path="../../hdl/disk/apple_disk.sv" type="file.verilog" enable="1"/>
         <File path="../../hdl/disk/drive_ii.sv" type="file.verilog" enable="1"/>

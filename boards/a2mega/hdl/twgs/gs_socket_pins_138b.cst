@@ -1,35 +1,36 @@
-// GS socket pins — GW5AST-138B (Tang Mega 138K SOM) balls, from
-// docs/a2mega_pinmap_1_0a3.csv.  Merged into a2mega_138b.cst at S4; the
+// GS socket pins — GW5AST-138B (Tang Mega 138K SOM) balls on board rev
+// 1.0a5, from docs/a2mega_pinmap_1_0a5.csv (every control and data ball
+// moved from 1.0a3; address, RW and D_DIR stayed). Merged into a2mega_138b.cst; the
 // 60K SOM uses the same balls (a2mega.cst) — only the bank numbers differ.
 // Port names are the gs_* ports of the top level (gs_d is the inout).
 //
 // Control inputs (U13 port 1, 5 V -> 3.3 V).  Pulled to their inactive
 // state so an unarmed card (shifter disabled, pads floating) reads idle;
 // PH2 pulled down so a floating clock does not toggle.
-IO_LOC  "gs_ph2" AB17;
+IO_LOC  "gs_ph2" AA16;
 IO_PORT "gs_ph2" IO_TYPE=LVCMOS33 PULL_MODE=DOWN;
-IO_LOC  "gs_rdy" AB16;
+IO_LOC  "gs_rdy" L13;
 IO_PORT "gs_rdy" IO_TYPE=LVCMOS33 PULL_MODE=UP;
-IO_LOC  "gs_irq_n" Y17;
+IO_LOC  "gs_irq_n" AB17;
 IO_PORT "gs_irq_n" IO_TYPE=LVCMOS33 PULL_MODE=UP;
-IO_LOC  "gs_nmi_n" N13;
+IO_LOC  "gs_nmi_n" N14;
 IO_PORT "gs_nmi_n" IO_TYPE=LVCMOS33 PULL_MODE=UP;
-IO_LOC  "gs_res_n" AA15;
+IO_LOC  "gs_res_n" AB16;
 IO_PORT "gs_res_n" IO_TYPE=LVCMOS33 PULL_MODE=UP;
-IO_LOC  "gs_abort_n" AA16;
+IO_LOC  "gs_abort_n" M13;
 IO_PORT "gs_abort_n" IO_TYPE=LVCMOS33 PULL_MODE=UP;
-IO_LOC  "gs_be" N14;
+IO_LOC  "gs_be" Y17;
 IO_PORT "gs_be" IO_TYPE=LVCMOS33 PULL_MODE=UP;
 
 // Data (U13 port 2, bidirectional)
-IO_LOC  "gs_d[0]" N15;
-IO_LOC  "gs_d[1]" M15;
-IO_LOC  "gs_d[2]" M16;
-IO_LOC  "gs_d[3]" N17;
-IO_LOC  "gs_d[4]" P17;
-IO_LOC  "gs_d[5]" M17;
-IO_LOC  "gs_d[6]" U20;
-IO_LOC  "gs_d[7]" V20;
+IO_LOC  "gs_d[0]" N13;
+IO_LOC  "gs_d[1]" N15;
+IO_LOC  "gs_d[2]" M15;
+IO_LOC  "gs_d[3]" M16;
+IO_LOC  "gs_d[4]" N17;
+IO_LOC  "gs_d[5]" P17;
+IO_LOC  "gs_d[6]" M17;
+IO_LOC  "gs_d[7]" U20;
 IO_PORT "gs_d[0]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8;
 IO_PORT "gs_d[1]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8;
 IO_PORT "gs_d[2]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8;
@@ -77,15 +78,15 @@ IO_PORT "gs_a[15]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8;
 // up on the board (4.7 k) so they idle inactive while the FPGA configures.
 IO_LOC  "gs_rw" U18;
 IO_PORT "gs_rw" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8;
-IO_LOC  "gs_vp" W14;
+IO_LOC  "gs_vp" U16;
 IO_PORT "gs_vp" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8;
-IO_LOC  "gs_rdy_out" V15;
+IO_LOC  "gs_rdy_out" W16;
 IO_PORT "gs_rdy_out" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8;
 IO_LOC  "gs_d_dir" W21;
 IO_PORT "gs_d_dir" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8;
-IO_LOC  "gs_data_oe_n" AB15;
+IO_LOC  "gs_data_oe_n" V20;
 IO_PORT "gs_data_oe_n" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8;
-IO_LOC  "gs_addr_oe_n" Y16;
+IO_LOC  "gs_addr_oe_n" W22;
 IO_PORT "gs_addr_oe_n" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8;
-IO_LOC  "gs_oe_n" W15;
+IO_LOC  "gs_oe_n" U17;
 IO_PORT "gs_oe_n" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8;

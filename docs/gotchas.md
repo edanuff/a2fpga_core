@@ -37,14 +37,14 @@ working in these areas. **When you discover a new one, add it here** — that's 
   device-detect layer (+390 LUT in a 97 % CLS design) until the selects were gated at wires.
 - **Closing a cone in a small test project does not close it in the full core.** The a2p25
   full core runs at 96–97 % CLS; a one-clk_mem-period clk→clk_mem path that had +0.5 ns in
-  `a2p25_psram_test_ck108_xc` missed by 0.8 ns in `a2p25.gprj` (2026-11-05 → 11-13). Any change
+  `a2p25_psram_test` missed by 0.8 ns in `a2p25.gprj` (2026-11-05 → 11-13). Any change
   to a shared module on a knife-edge clock needs the full-core rebuild before it is called closed
   (see `boards/a2p25/docs/MODERNIZATION_PLAN.md` §8).
 - **A new `.gprj` that instantiates the GW5A SERDES PHY fails PnR with `ERROR (CM2031): csr file
   should be specified`** unless the generated IP's `.csr` sidecar is registered in the project's
   `.gprj.user` (`<ResultFile ResultFileType="RES.serdes.csr" ResultFilePath="hdl/gowin/<die>/
   dp_serdes/dp_serdes.csr"/>`). `*.user` is gitignored, so the SERDES projects' `.gprj.user`
-  files are force-tracked (`git add -f`); when cloning a project (a `_1_0a5` variant, a probe),
+  files are force-tracked (`git add -f`); when cloning a project (a variant, a probe),
   copy the parent's `.gprj.user` with the output names substituted and force-add it. gw_sh
   rewrites the file with a minimal one on every run, which is how the entry gets lost
   (a2mega 1.0a5 variants, 2026-11-27).

@@ -18,13 +18,14 @@ ARDUINO_CLI = arduino-cli
 # 105 = 1.0a5 (same module and flash settings; IO38 = FPGA RECONFIG_N, so a
 # rev-103 image must NEVER run on a 1.0a5 — the JTAG bridge would drive it),
 # 102 = 1.0a2/1.0a2a (N8 module), 225 = a2p25 displayport1 (N4R2).
-# Set BOARD_REV=102 to build for old boards, BOARD_REV=105 for 1.0a5.
+# BOARD_REV defaults to 105 (a2mega 1.0a5). Set BOARD_REV=226 for the a2p25
+# displayport2; 102, 103 and 225 are earlier boards.
 # a2p25 only: DP_TEST=1 (default) builds the dp_test-bitstream variant
 # (IO10 = HPD to FPGA ball B2, UART1 RX on IO11 = FPGA telemetry, no OSPI);
 # DP_TEST=0 builds for an OSPI-speaking core.
 # NOTE: all revs share ./build; arduino-cli rebuilds fully when the flags
 # change, but run 'make clean' if in doubt before switching BOARD_REV.
-BOARD_REV ?= 103
+BOARD_REV ?= 105
 DP_TEST ?= 1
 ifeq ($(BOARD_REV),102)
 FQBN = esp32:esp32:$(BOARD):USBMode=hwcdc,CDCOnBoot=cdc,CPUFreq=240,FlashSize=8M,PSRAM=disabled,PartitionScheme=default_8MB
@@ -36,6 +37,12 @@ else ifeq ($(BOARD_REV),105)
 FQBN = esp32:esp32:$(BOARD):USBMode=hwcdc,CDCOnBoot=cdc,CPUFreq=240,FlashSize=4M,PSRAM=enabled,PartitionScheme=min_spiffs
 REV_FLAGS = --build-property compiler.c.extra_flags=-DA2MEGA_BOARD_REV=105 \
             --build-property compiler.cpp.extra_flags=-DA2MEGA_BOARD_REV=105
+else ifeq ($(BOARD_REV),226)
+# a2p25 displayport2 (the release candidate): module and partitions as 225,
+# the pin map differs. DP_TEST defaults to 1; DP_TEST=0 is the OSPI core.
+FQBN = esp32:esp32:$(BOARD):USBMode=hwcdc,CDCOnBoot=cdc,CPUFreq=240,FlashSize=4M,PSRAM=enabled,PartitionScheme=min_spiffs
+REV_FLAGS = --build-property "compiler.c.extra_flags=-DA2MEGA_BOARD_REV=226 -DA2P25_DP_TEST=$(DP_TEST)" \
+            --build-property "compiler.cpp.extra_flags=-DA2MEGA_BOARD_REV=226 -DA2P25_DP_TEST=$(DP_TEST)"
 else ifeq ($(BOARD_REV),225)
 # a2p25 displayport1: same N4R2 module + partition rationale as 1.0a3 below.
 FQBN = esp32:esp32:$(BOARD):USBMode=hwcdc,CDCOnBoot=cdc,CPUFreq=240,FlashSize=4M,PSRAM=enabled,PartitionScheme=min_spiffs
@@ -55,7 +62,8 @@ else
 # flash). The board footprint accepts either MINI variant — an N8-fitted
 # 1.0a3 builds with BOARD_REV=103 plus the 102 flash settings if needed.
 FQBN = esp32:esp32:$(BOARD):USBMode=hwcdc,CDCOnBoot=cdc,CPUFreq=240,FlashSize=4M,PSRAM=enabled,PartitionScheme=min_spiffs
-REV_FLAGS =
+REV_FLAGS = --build-property compiler.c.extra_flags=-DA2MEGA_BOARD_REV=$(BOARD_REV) \
+            --build-property compiler.cpp.extra_flags=-DA2MEGA_BOARD_REV=$(BOARD_REV)
 endif
 
 # Source files
@@ -161,7 +169,8 @@ help:
 	@echo "  make init           # First time setup"
 	@echo "  make compile        # Build only"
 	@echo "  make BOARD_REV=105 compile          # a2mega 1.0a5"
-	@echo "  make BOARD_REV=225 compile          # a2p25 displayport1 (dp_test mode)"
-	@echo "  make BOARD_REV=225 DP_TEST=0 compile # a2p25, OSPI core"
+	@echo "  make BOARD_REV=226 DP_TEST=0 compile # a2p25 displayport2, OSPI core"
+	@echo "  make BOARD_REV=226 compile          # a2p25 displayport2 (dp_test mode)"
+	@echo "  make BOARD_REV=225 DP_TEST=0 compile # a2p25 displayport1, OSPI core"
 	@echo "  make PORT=/dev/ttyUSB0 upload  # Upload to specific port"
 	@echo "  make flash          # Upload and monitor"

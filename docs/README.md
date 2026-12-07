@@ -51,12 +51,6 @@ follow links into the topic you need.
 |---|---|
 | [adr/](adr/README.md) | Architecture Decision Records: the *why* behind irreversible choices, and the candidates still to be written |
 
-## Hardware notes
-
-| Doc | What's in it |
-|---|---|
-| [gameport-dongle.md](gameport-dongle.md) | USB game-port dongle design note (gamepad to joystick hardware path) + schematic in `images/` |
-
 ## Deep references
 
 | Doc | Topic |

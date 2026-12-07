@@ -1,5 +1,5 @@
 ///////////////////////////////////////////////////////////////////////////////
-// a2p25_dp_test_top.sv — a2-p25 (displayport1 rev) DisplayPort bring-up top
+// a2p25_dp_test_top.sv — a2-p25 (displayport2 rev) DisplayPort bring-up top
 //
 // First-light bitstream for the DP-over-MIPI-D-PHY architecture
 // (boards/a2p25/docs/DP_ALTMODE_DPHY_DESIGN.md): colorbars + a quiet test
@@ -24,8 +24,8 @@
 //   dp_hpd  <- B2  ESP32_INT_N   ESP32 drives HPD level + 0.75 ms IRQ low
 //                                pulses reconstructed from PD VDMs (a2mega
 //                                firmware model, GPIO10 on this board)
-//   uart_tx -> C2  ESP32_OPI_D0  115200 8N1 telemetry; ESP32 routes a UART
-//                                RX to GPIO11 and tees it to its console
+//   uart_tx -> G1  ESP32 RXD0    115200 8N1 telemetry on the dedicated UART
+//                                (not a repurposed pin on displayport2)
 //
 // LED (B10, active high): heartbeat, ~1.5 Hz, toggling in every state
 // (a2mega led[0] parity) — a dark or solid LED means the bitstream/clock is
@@ -100,7 +100,7 @@ module a2p25_dp_test_top #(
     input  logic dp_hpd,            // B2 (ESP32_INT_N, repurposed)
 
     output logic led,               // B10, active high
-    output logic uart_tx,           // C2 (ESP32_OPI_D0, repurposed)
+    output logic uart_tx,           // G1 (ESP32 RXD0)
 `ifdef DP_TEST_FB
     // HyperRAM U6 (S27KL0642), pins as a2p25_psram_test.cst
     output wire  hr_ck,

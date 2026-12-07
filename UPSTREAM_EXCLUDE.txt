@@ -10,16 +10,28 @@ MERGE_RESOLUTIONS_*.md
 docs/archive/merges/
 docs/DOCS_AUDIT_*.md
 
-# Gowin vendor-IP evaluation and reverse-engineering notes (third-party IP)
-boards/a2mega/docs/archive/dp_gowin/
-boards/a2mega/docs/WS4_GOWIN_STACK.md
-boards/a2mega/docs/gowin_serdes_re_findings.md
+# a2mega and a2p25 board documentation (ed, 2026-12-06): the whole of both folders stays in
+# the fork. They are the bring-up record (plans, bench journals, AUX captures, pin maps of
+# every board revision, vendor-IP evaluation notes) and carry too much work in progress to
+# publish without a review. This supersedes the 2026-10-25 decision that the bench journals
+# were public. Files that ship (READMEs, docs/, code comments) must not link into them:
+# tools/upstream_export.sh fails on a link that the exclusion breaks.
+boards/a2mega/docs/
+boards/a2p25/docs/
+
+# Gowin vendor-IP evaluation (third-party IP) outside the docs folders
 boards/a2mega/a2mega_dp_gowin.gprj
 boards/a2mega/hdl/dp_gowin/
 
+# Board work lists: bring-up state of unreleased hardware
+boards/a2mega/TODO.md
+boards/a2p25/TODO.md
+
+# Bitstreams of record from the bring-up campaigns (provenance for the fork's journals)
+boards/a2mega/impl/archive/
+
 # Vendor documents, if any ever reappear (board schematics under boards/*/sch are ours and stay)
 docs/**/*.pdf
-boards/*/docs/**/*.pdf
 
 # Outreach and correspondence drafts
 **/outreach/
@@ -29,9 +41,6 @@ boards/*/docs/**/*.pdf
 # and .claude/hooks/guard-mcu-flash.py is the guard against bricking a fused Tang Nano 20K.
 # Nothing private lives there; keep it that way or list the file here.
 
-# Decided 2026-10-25 (ed): the bench journals and AUX captures (test_log.md,
-# bringup_1_0a3_log.md, acquisition_matrix_results.md, archive/dp-bringup-2026-08/)
-# are PUBLIC; the design docs cite them by row.
-
-# Third-party-derived notes (boards/a2mega/docs/twgs_reference.md, adb_micro_rom01_notes.md)
-# are the author's own synthesis and stay PUBLIC (ed, 2026-10-25).
+# Only the release-candidate board revisions are published: a2mega 1.0a5 and a2p25
+# displayport2 (ed, 2026-12-06). Projects, constraints and tops of other revisions are
+# deleted from the tree rather than listed here; keep it that way.
