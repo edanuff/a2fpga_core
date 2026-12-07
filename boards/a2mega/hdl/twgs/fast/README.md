@@ -141,10 +141,5 @@ table) and rerun it; do not hand-edit the tables.
     the byte written at the same edge (the bench returns garbage from the
     memory there, so the bypass is proven necessary and sufficient).
 
-Probe variants: `a2mega_cpu_probe_138b_fast_addr.gprj` constrains only the
-register → BSRAM-address paths to one 108 MHz clock (`set_max_delay`), so
-its report shows the address cone the normal probe hides behind the data cone.
-`a2mega_cpu_probe_138b_fast_dl.gprj` is the data-late probe: one clock per step, so its
-reported Fmax is the step rate. The two-edge probes still build, but since rung 3
-their address clock starts at the `A_OUT` register, so they no longer measure the
-address cone.
+The Fmax probe projects that produced these numbers (`a2mega_cpu_probe_138b_*.gprj`)
+were bring-up instruments and are no longer in the tree; they are in the git history.

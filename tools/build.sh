@@ -270,7 +270,7 @@ if [[ "$stage" == "all" ]]; then
         # PSRAM/HyperRAM write pins (CK against DQ/RWDS): the analyzer cannot
         # relate output pins to each other, so an SDC that asks for the
         # per-pin reports gets this check as part of the gate (see
-        # tools/hr_pin_check.py and the end of a2mega_138b_psram_accel_rb.sdc).
+        # tools/hr_pin_check.py and the end of boards/a2mega/hdl/a2mega_138b.sdc).
         if grep -q 'get_ports {hr_ck hr_cs_n' "$tr"; then
             echo
             if ! python3 "$here/hr_pin_check.py" "$tr"; then

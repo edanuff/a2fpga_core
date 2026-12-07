@@ -179,7 +179,7 @@ psram_test_top: $(HR_BUILD)/psram_test_top.vvp
 	vvp $(HR_BUILD)/psram_test_top.vvp | grep -v 'Timing checks'
 
 # Same bitstream-level test built from the _xc defines file (PROTOCOL 2,
-# the a2p25_psram_test_ck108_xc.gprj configuration) on the HyperRAM model:
+# the a2p25_psram_test.gprj configuration) on the HyperRAM model:
 # proves the detection build boots a HyperRAM board and reports 0x27 = 0C81.
 #   make psram_test_top_xc
 PT_RTL_XC = $(subst psram_test_defines_ck108.v,psram_test_defines_ck108_xc.v,$(PT_RTL))

@@ -54,7 +54,7 @@
 `timescale 1ns / 1ps
 
 `ifdef PT_CK_MHZ
- // rates set by the defines file (psram_test_defines_138b_casc.v)
+ // rates set by the defines file (a bring-up defines variant, no longer in the tree)
 `elsif PSRAM_TEST_138B
  // GW5AST-138B: PLL (not PLLA) straight from the 50 MHz oscillator.
  // VCO = 50 x 18 = 900 MHz; /20 = 45 (logic), /10 = 90 (CK), /10 + 90 deg.
@@ -261,7 +261,7 @@ module a2mega_psram_test_top #(
         end
     end
 `elsif PSRAM_TEST_138B_CASC
-    // Cascade experiment (psram_test_defines_138b_casc.v): the full core's
+    // Cascade experiment (a bring-up defines variant, no longer in the tree): the full core's
     // 138B board PLL (clk_pll: 675 MHz VCO, FRACTIONAL /12.5 = 54 MHz on
     // clkout2) as the reference of the HyperRAM PLL. Measures whether the
     // fractional reference's wobble reaches the PSRAM capture as jitter.

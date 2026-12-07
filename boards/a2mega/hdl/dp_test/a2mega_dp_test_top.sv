@@ -28,9 +28,8 @@
 module a2mega_dp_test_top #(
     // BLIND=1 builds the open-loop (BLIND_SINK) variant for sinks whose AUX
     // replies the 1.0a3 receiver cannot decode (Fangor, generic dongles,
-    // VMM7100 header-only). Kept as a SEPARATE project
-    // (a2mega_dp_test_blind.gprj -> a2mega_dp_test_blind_top) per ed
-    // 2026-09-02 so the closed-loop test bin stays the default.
+    // VMM7100 header-only). Off by default so the closed-loop test bin
+    // stays the default; no project in the tree sets it.
     parameter int BLIND = 0
 ) (
     input  logic clk50_in,          // 50 MHz SOM oscillator (V22)
