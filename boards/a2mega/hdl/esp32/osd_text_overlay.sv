@@ -45,9 +45,12 @@ module osd_text_overlay #(
     parameter Y_OFFSET = 48,   // top edge of the 24-row window
     parameter H_REP    = 2,    // screen pixels per glyph pixel (cell = 7*H_REP)
     parameter V_REP    = 2,    // screen lines per glyph line (cell = 8*V_REP)
-    // 1 = one extra register on the text RAM address and one on its read
-    // data (needs H_REP >= 4; see "Text RAM pipeline" below)
-    parameter VRAM_PIPE = 0
+    // Text RAM read timing (see "Text RAM pipeline" below).
+    // VRAM_PIPE = 1 adds a register here on the address and one on the read
+    // data; VRAM_LATENCY is the external read latency in cycles (1 = a plain
+    // registered read). Required: 1 + 2*VRAM_PIPE + VRAM_LATENCY <= H_REP.
+    parameter VRAM_PIPE    = 0,
+    parameter VRAM_LATENCY = 1
 )(
     input  wire        clk_i,
     input  wire        reset_n,
@@ -141,15 +144,16 @@ module osd_text_overlay #(
     // at 148.5 MHz the address and read-data hops were ~5.5 ns of pure
     // routing each and missed setup on two rolls of three in the 60K. The
     // address is issued at gpx 0 and the character is consumed H_REP cycles
-    // later at gpx 1, while the unpiped read needs only 2 of them, so with
-    // H_REP >= 4 there is room for one register on each hop and nothing else
+    // later at gpx 1, while the plain read needs only 2 of them. At the
+    // Apple scale (H_REP = 6) that leaves room for a register at each end of
+    // each hop (here, and the connector's OSD_RD_PIPE) and nothing else
     // moves: the same character reaches the font ROM on the same cycle.
     reg  [10:0] vram_addr_r;
     wire [7:0]  vram_data_w;
+    generate if (1 + 2 * (VRAM_PIPE != 0) + VRAM_LATENCY > H_REP) begin : g_bad_latency
+        initial $fatal(1, "osd_text_overlay: text RAM read does not fit in H_REP cycles");
+    end endgenerate
     generate if (VRAM_PIPE != 0) begin : g_vram_pipe
-        if (H_REP < 4) begin : g_bad_h_rep
-            initial $fatal(1, "osd_text_overlay: VRAM_PIPE needs H_REP >= 4");
-        end
         (* syn_preserve = 1 *) reg [10:0] vram_addr_q = 11'd0;
         (* syn_preserve = 1 *) reg [7:0]  vram_data_q = 8'd0;
         always @(posedge clk_i) begin

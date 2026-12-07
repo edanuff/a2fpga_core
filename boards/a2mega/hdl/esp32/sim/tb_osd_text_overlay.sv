@@ -60,7 +60,14 @@ module tb_osd_text_overlay;
     wire [10:0] ra_d, ra_p;
     reg  [7:0]  rq_d, rq_p;
     wire [7:0]  r_d, g_d, b_d, r_p, g_p, b_p;
-    always @(posedge clk) begin rq_d <= vram[ra_d]; rq_p <= vram[ra_p]; end
+    // the piped instance reads through the connector's OSD_RD_PIPE = 1 port:
+    // address register, RAM read, output register
+    reg  [10:0] ra_p_q;
+    reg  [7:0]  rq_p_raw;
+    always @(posedge clk) begin
+        rq_d <= vram[ra_d];
+        ra_p_q <= ra_p; rq_p_raw <= vram[ra_p_q]; rq_p <= rq_p_raw;
+    end
     osd_text_overlay #(.X_OFFSET(120), .Y_OFFSET(YO), .H_REP(6), .V_REP(2), .VRAM_PIPE(0)) dut_direct (
         .clk_i (clk), .reset_n (rst_n), .enable_i (1'b1),
         .screen_x_i (sx2), .screen_y_i (sy2),
@@ -68,7 +75,7 @@ module tb_osd_text_overlay;
         .r_i (8'h12), .g_i (8'h34), .b_i (8'h56),
         .r_o (r_d), .g_o (g_d), .b_o (b_d)
     );
-    osd_text_overlay #(.X_OFFSET(120), .Y_OFFSET(YO), .H_REP(6), .V_REP(2), .VRAM_PIPE(1)) dut_piped (
+    osd_text_overlay #(.X_OFFSET(120), .Y_OFFSET(YO), .H_REP(6), .V_REP(2), .VRAM_PIPE(1), .VRAM_LATENCY(3)) dut_piped (
         .clk_i (clk), .reset_n (rst_n), .enable_i (1'b1),
         .screen_x_i (sx2), .screen_y_i (sy2),
         .vram_addr_o (ra_p), .vram_data_i (rq_p),
