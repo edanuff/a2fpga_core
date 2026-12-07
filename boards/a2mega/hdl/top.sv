@@ -2176,7 +2176,8 @@ module top #(
         .X_OFFSET(120),   // Apple-display-matched: 1680x960, the same rectangle
         .Y_OFFSET(60),    // as the framebuffer's x3/x5 scan-out window
         .H_REP(6),        // 3x of the 2x-doubled source, like the Apple fb
-        .V_REP(5)
+        .V_REP(5),
+        .VRAM_PIPE(1)     // text RAM is far from the overlay: register both hops
     ) osd_overlay (
         .clk_i      (clk_pixel_w),
         .reset_n    (device_reset_n_w),
