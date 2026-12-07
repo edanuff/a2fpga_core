@@ -55,7 +55,10 @@ the ESP32's LittleFS plus USB mass storage on the ESP32's own USB port; there is
 
 - [Project documentation wiki](../../docs/README.md) — Gowin CLI setup, architecture, conventions, gotchas
 - [Agent & contributor guide](../../AGENTS.md)
+<!-- fork-only -->
 - [This board's tasks & status (TODO.md)](TODO.md)
+<!-- /fork-only -->
+<!-- fork-only -->
 - Board design docs (`docs/`):
   - [MODERNIZATION_PLAN.md](docs/MODERNIZATION_PLAN.md) — the displayport1 plan: priorities, clocking, the HyperRAM controller and memory map, the bench ladder and every bench result (DP first light, PSRAM, 4-lane 1080p, framebuffer, the IIgs boot, SHR and DOC root causes, the USB-C-to-HDMI adapter investigation), known risks, build provenance
   - [DP_ALTMODE_DPHY_DESIGN.md](docs/DP_ALTMODE_DPHY_DESIGN.md) — why DisplayPort over the D-PHY, the analog chain, the alternatives rejected, the link policy inherited from the a2mega census
@@ -67,4 +70,5 @@ the ESP32's LittleFS plus USB mass storage on the ESP32's own USB port; there is
   - [ESP32_FW_A2P25.md](docs/ESP32_FW_A2P25.md) · [ESP32_FEATURE_PORT.md](docs/ESP32_FEATURE_PORT.md) — the firmware on this board and the Enhanced feature port; its consoles (serial CLI, key-driven telnet, FTP, port 2323) are in [../a2mega/docs/ESP32_CONSOLE.md](../a2mega/docs/ESP32_CONSOLE.md)
   - [HyperRAM bandwidth budget (§3)](../../docs/memory_bandwidth_analysis.md#3-a2p25--hyperram-bandwidth-budget) — the original budget, revised by the modernization plan's section 4
   - [docs/archive/](docs/archive/README.md) — the previous revision's material: the LCAM capture-link notes (the link is proven lossless transfer work and may be reused; its ES5503 use is abandoned), the 3-wire SPI protocol
+<!-- /fork-only -->
 - [src/README.md](src/README.md) — points at the shared ESP32 firmware in `boards/a2mega/src/` (the previous revision's firmware was deleted 2026-10-25)

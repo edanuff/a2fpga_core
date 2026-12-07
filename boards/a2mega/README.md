@@ -1,24 +1,20 @@
 # A2Mega Card
 
-> Status (2026-10-25): describes board revision 1.0a3 (unreleased, under development; two SOM
-> options). Hardware verification of the ESP32 feature port on the a2mega itself is not
-> recorded in the repo; the a2p25 carries the same firmware and verified it there.
+> Status (2026-12-06): describes board revision **1.0a5**, the release candidate (unreleased;
+> two SOM options). Earlier board revisions are not supported by the files in this folder.
 
 The A2Mega is the A2FPGA Apple II card built around a Sipeed Tang Mega SOM on a carrier of
 our own design. Two interchangeable SOMs are supported, each with its own project:
 
 | SOM | Device | Project | Notes |
 |---|---|---|---|
-| Tang Mega 60K | GW5AT-LV60PG484AC1/I0 | `a2mega.gprj` | BSRAM-bound (107/118); the three classic cards are off on this die |
-| Tang Mega 138K | GW5AST-LV138PG484AC1/I0 | `a2mega_138B.gprj` | all cards; the 65C816 in-socket build (`GS_SOCKET`); its own DP SERDES IP generated in the IDE |
+| Tang Mega 60K | GW5AT-LV60PG484AC1/I0 | `a2mega.gprj` | DDR3 framebuffer core; BSRAM-bound, the three classic cards are off on this die |
+| Tang Mega 138K | GW5AST-LV138PG484AC1/I0 | `a2mega_138B.gprj` | all cards; memory spine on the 1.0a5 PSRAM (APS6408L); the 65C816 in-socket accelerator with the DDR3 as its memory; its own DP SERDES IP generated in the IDE |
 
 The board's one external port is USB-C: 4-lane DisplayPort Alt Mode (2 lanes used, HBR,
 1080p), USB 2 to the ESP32, and USB-PD, with a TUSB1046A redriver and a FUSB302B PD
 controller managed by the ESP32. There is no SD card and no USB-A port; storage and input go
 through the ESP32. The framebuffer, the shadow memory and the Ensoniq wavetable live in DDR3.
-The next revision, 1.0a4, is specified in
-[docs/board_1_0a4_requirements.md](docs/board_1_0a4_requirements.md) and gated on the
-exercise plan.
 
 What the core carries (decided in `hdl/a2mega_profile.vh` and per die in `dp_test_die_pkg`):
 Apple II / //e / IIgs video including SHR through `framebuffer_1080p` and the shared
@@ -35,8 +31,8 @@ GPRJ=a2mega_138B.gprj tools/build.sh a2mega     # 138K SOM
 GPRJ=a2mega.gprj      tools/flash.sh a2mega     # to SPI flash; --sram for a volatile test load
 ```
 
-`GPRJ=` is required: the board has several projects (the two cores, `a2mega_dp_test*.gprj`
-colorbars benches for each die, `flash_rescue.gprj`). Flashing goes through the ESP32-S3's USB
+`GPRJ=` is required: the board has several projects (the two cores, the `a2mega_dp_test*.gprj`
+colorbars benches and `a2mega_psram_test*.gprj` memory tests for each die, `flash_rescue*.gprj`). Flashing goes through the ESP32-S3's USB
 JTAG bridge (`openFPGALoader -c esp32s3`); the GW5A rules (SecurityBit off in every project, a
 500 kHz flash phase, bulk-erase first when the board's state is unknown) are in
 `docs/gotchas.md` and applied by `tools/flash.sh`. Every a2mega build is held to the timing
@@ -49,7 +45,7 @@ consoles themselves (serial CLI, the **key-driven** telnet console, FTP, port 23
 ## ESP32-S3 coprocessor
 
 The on-board ESP32-S3 runs the shared firmware in [`src/a2fpga_esp32/`](src/a2fpga_esp32/)
-(`make compile` with `arduino-cli`; `BOARD_REV=103` for this board), which also serves the
+(`make compile` with `arduino-cli`; `BOARD_REV=105` for this board), which also serves the
 a2p25. It owns the USB-C PD / Alt Mode policy and HPD, the JTAG bridge and the FPGA updater,
 and the a2mega port of the a2n20v2-Enhanced feature set over the 8-bit OSPI link
 ([docs/ESP32_ENHANCED_PORT.md](docs/ESP32_ENHANCED_PORT.md), [docs/ESP32_OSPI_DESIGN.md](docs/ESP32_OSPI_DESIGN.md)):
@@ -58,7 +54,7 @@ and the a2mega port of the a2n20v2-Enhanced feature set over the 8-bit OSPI link
   Apple II text renderer through video bank 1 on the 1.0a5 PSRAM-spine cores, by an OSD
   overlay renderer on the DDR3 cores)
 - Disk II (.nib/.dsk/.do/.po/.2mg) and ProDOS hard disk (.hdv/.po/.2mg) image serving, with a
-  file picker; images live on the ESP32's flash filesystem and arrive by FTP (no SD card on 1.0a3)
+  file picker; images live on the ESP32's flash filesystem and arrive by FTP (the board has no SD card)
 - Uthernet II (W5100) networking: the FPGA emulates the W5100 in MACRAW mode and the ESP32
   bridges frames to WiFi with MAC NAT (`wifi.txt` on the filesystem: SSID, password, optional
   static address) or, when a CDC-ECM/NCM USB-Ethernet adapter is plugged into the USB-C port,
@@ -75,7 +71,10 @@ verified on the a2p25.
 
 - [Project documentation wiki](../../docs/README.md) — Gowin CLI setup, architecture, conventions, gotchas
 - [Agent & contributor guide](../../AGENTS.md)
+<!-- fork-only -->
 - [This board's tasks & status (TODO.md)](TODO.md)
+<!-- /fork-only -->
+<!-- fork-only -->
 - Board documentation (`docs/`), grouped:
   - **Board revision and bench ground truth**
     - [test_log.md](docs/test_log.md) — the bench log (every experiment, two tables); ground truth for the 1.0a3 campaign
@@ -110,3 +109,4 @@ verified on the a2p25.
   - **Board variants**
     - [a2mega_60k_usb_host_variant_scoping.md](docs/a2mega_60k_usb_host_variant_scoping.md) — 60K SOM, socket path replaced by an FPGA-driven USB 2.0 host port (Gowin EHCI IP + ESP32 driver over quad SPI); IP builds for GW5AT-60B, toolchain and PHY findings, questions for Gowin (2026-11-29)
   - [docs/archive/](docs/archive/README.md) — the DDR3 framebuffer refactor, Ensoniq-on-DDR3 post-mortem, JTAG research, the 2026-08 DP bring-up planning and AUX captures
+<!-- /fork-only -->

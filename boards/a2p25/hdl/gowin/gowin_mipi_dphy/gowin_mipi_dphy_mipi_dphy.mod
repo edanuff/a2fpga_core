@@ -7,7 +7,7 @@
 
 -mod_name Gowin_MIPI_DPHY_MIPI_DPHY
 -file_name gowin_mipi_dphy_mipi_dphy
--path /Users/edanuff/GitHub/a2fpga_core/.claude/worktrees/inspiring-hellman-22a2e1/boards/a2p25/hdl/gowin/gowin_mipi_dphy/
+-path boards/a2p25/hdl/gowin/gowin_mipi_dphy/
 -type MIPI_DPHY
 -file_type vlg
 -ip_version 1.1

@@ -82,6 +82,48 @@ if [ -s "$REMOVED" ]; then
   find "$EXPORT" -mindepth 1 -type d -empty -not -path "$EXPORT/.git*" -delete 2>/dev/null || true
 fi
 
+# --- markdown that pointed at what was removed ----------------------------------
+# 1. A block between <!-- fork-only --> and <!-- /fork-only --> is dropped (use it for a
+#    README's index of fork-only documents).
+# 2. Any remaining relative link whose target was removed by the manifest is reduced to
+#    its text, and listed, so the published page has no dead links.
+REMOVED="$REMOVED" python3 - "$EXPORT" <<'PY'
+import os, re, subprocess, sys
+root = sys.argv[1]
+removed = set(open(os.environ["REMOVED"]).read().split("\n")) - {""}
+removed_dirs = {os.path.dirname(p) for p in removed}
+md = subprocess.check_output(["git", "-C", root, "ls-files", "-z", "--", "*.md"]).decode().split("\0")
+block = re.compile(r"[ \t]*<!-- fork-only -->.*?<!-- /fork-only -->[ \t]*\n?", re.S)
+link = re.compile(r"\[([^\]\n]+)\]\(([^)\s#]+)(#[^)\s]*)?\)")
+changed, delinked = [], []
+for f in filter(None, md):
+    p = os.path.join(root, f)
+    try:
+        src = open(p, encoding="utf-8").read()
+    except (OSError, UnicodeDecodeError):
+        continue
+    out = block.sub("", src)
+    def fix(m, f=f):
+        t = m.group(2)
+        if re.match(r"[a-zA-Z][a-zA-Z0-9+.-]*:", t) or t.startswith("/"):
+            return m.group(0)
+        tgt = os.path.normpath(os.path.join(os.path.dirname(f), t))
+        if tgt in removed or tgt in removed_dirs or any(r.startswith(tgt.rstrip("/") + "/") for r in removed):
+            if not os.path.exists(os.path.join(root, tgt)):
+                delinked.append(f"{f}: {t}")
+                return m.group(1)
+        return m.group(0)
+    out = link.sub(fix, out)
+    if out != src:
+        open(p, "w", encoding="utf-8").write(out)
+        changed.append(f)
+if changed:
+    subprocess.check_call(["git", "-C", root, "add", "--"] + changed)
+print(f"\nfork-only blocks dropped / links to excluded files reduced to text: {len(changed)} files, {len(delinked)} links")
+for d in delinked:
+    print("  ~ " + d)
+PY
+
 echo
 echo "removed by UPSTREAM_EXCLUDE.txt ($(wc -l < "$REMOVED" | tr -d ' ') files):"
 sed 's/^/  - /' "$REMOVED"

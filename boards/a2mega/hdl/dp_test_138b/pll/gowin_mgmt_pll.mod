@@ -7,7 +7,7 @@
 
 -mod_name gowin_mgmt_pll_MOD
 -file_name gowin_mgmt_pll_mod
--path /Users/edanuff/GitHub/a2fpga_core/.claude/worktrees/agent-ad6d030eaf516667d/boards/a2mega/hdl/dp_test_138b/pll/
+-path boards/a2mega/hdl/dp_test_138b/pll/
 -type PLL_ADV
 -file_type vlg
 -ip_version 1.0
