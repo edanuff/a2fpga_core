@@ -2,9 +2,9 @@
 
 ## Documentation
 
-- Gowin Software EDA IDE User Guide: https://cdn.gowinsemi.com.cn/SUG100E.pdf
-- Gowin Software Tcl Commands User Guide: https://cdn.gowinsemi.com.cn/SUG1220E.pdf
-- Gowin Software Quick Start Guide: https://cdn.gowinsemi.com.cn/SUG918E.pdf
+- Gowin Software EDA IDE User Guide: https://eda.gowinsemi.cn/SUG100E.pdf
+- Gowin Software Tcl Commands User Guide: https://eda.gowinsemi.cn/SUG1220E.pdf
+- Gowin Software Quick Start Guide: https://eda.gowinsemi.cn/SUG918E.pdf
 
 ## Getting The Software
 

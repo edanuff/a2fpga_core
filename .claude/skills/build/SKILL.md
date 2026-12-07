@@ -46,7 +46,8 @@ same script directly).
 
 - Never invoke `gw_sh` with `-exit -e` or from `~/bin/` — only the pipe method (the script
   uses it). Toolchain setup: [docs/setup-gowin-cli.md](../../../docs/setup-gowin-cli.md).
-- macOS gw_sh path is the default; override with `GW_SH=/path/to/gw_sh` if needed.
+- gw_sh default: GowinIDE.app on macOS; `gw_sh` on PATH or `/opt/gowin/IDE/bin/gw_sh` on Linux
+  (the script also sets the Qt/Tcl env Gowin needs on Linux). Override with `GW_SH=/path/to/gw_sh`.
 - GW5A (a2mega) PnR has run-to-run variance (placement reseeds every full-core build). A
   violation that appears on one roll is a marginal cone to fix structurally, not a reason to
   re-run until it passes. See [docs/gotchas.md](../../../docs/gotchas.md).
