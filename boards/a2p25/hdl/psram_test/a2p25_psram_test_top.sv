@@ -1,5 +1,5 @@
 ///////////////////////////////////////////////////////////////////////////////
-// a2p25_psram_test_top.sv — a2-p25 (displayport1 rev) standalone HyperRAM
+// a2p25_psram_test_top.sv — a2-p25 (displayport2 rev) standalone HyperRAM
 // bring-up / error-rate bitstream
 //
 // hyperram_ctrl + hyperram_bist on the S27KL0642, driven from the ESP32
@@ -7,12 +7,12 @@
 // link. Nothing Apple-bus or DP related runs; the Apple bus transceivers
 // are held disabled.
 //
-// Built in three HyperBus clock variants (one .gprj each, selected by the
-// defines file): CK 108 / 81 / 54 MHz, logic clock = CK / 2.
+// HyperBus clock rate is selected by the defines file (CK 108 / 81 / 54 MHz,
+// logic clock = CK / 2); a2p25_psram_test.gprj builds CK 108.
 //
-// Pins (bring-up repurposing of the OPI lines, this bitstream only):
-//   uart_tx -> C2  ESP32_OPI_D0 -> ESP32 IO11 (firmware dp_test-mode RX)
-//   uart_rx <- F2  ESP32_OPI_D1 <- ESP32 IO12 (firmware dp_test-mode TX)
+// Pins (the displayport2 board's dedicated UART to the ESP32's UART0):
+//   uart_tx -> G1  ESP32 RXD0
+//   uart_rx <- G2  ESP32 TXD0
 // The firmware's serial forwarding mode makes this UART the USB console.
 //
 // Autostart: once calibration finishes, the BIST is started in continuous
@@ -76,8 +76,8 @@ module a2p25_psram_test_top #(
     inout  wire  hr_rwds,           // E3
     inout  wire  [7:0] hr_dq,       // L4 L3 J1 J2 G4 H4 H1 H2
 
-    input  logic uart_rx,           // F2 (ESP32_OPI_D1, repurposed)
-    output logic uart_tx,           // C2 (ESP32_OPI_D0, repurposed)
+    input  logic uart_rx,           // G2 (ESP32 TXD0)
+    output logic uart_tx,           // G1 (ESP32 RXD0)
     output logic led,               // B10
     output logic a2_bus_oe_n        // H5: hold the Apple bus transceivers off
 );

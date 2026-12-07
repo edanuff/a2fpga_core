@@ -1,6 +1,6 @@
 //
-// Top module for the A2P25 Apple II card (Tang Primer 25K SOM, displayport1
-// board revision). Derived from the a2mega 1.0a3 top: same ESP32 OSPI
+// Top module for the A2P25 Apple II card (Tang Primer 25K SOM, displayport2
+// board revision). Derived from the a2mega top: same ESP32 OSPI
 // architecture and feature set, with HyperRAM instead of DDR3
 // (hyperram_ports), the GW5A-25 hardened D-PHY as the DisplayPort PHY
 // (4 lanes RBR, 1080p60) and this board's pinout. Port plan and the
@@ -76,11 +76,23 @@ module top #(
     // 50 MHz SOM oscillator
     input clk,
 
-    // Apple II bus (through the carrier's level shifters; see
-    // PINOUT_DISPLAYPORT1.md section 2). The INT/DMA daisy chain is
-    // strapped on the card and /RES is driven by the ESP32: none of those
-    // reach the FPGA on this revision.
+    // Apple II bus (through the carrier's level shifters). The INT/DMA
+    // daisy chain is strapped on the card and /RES is driven by the ESP32:
+    // none of those reach the FPGA on this revision.
+    // a2_bus_oe reaches the transceivers through a FET gated by the slot's
+    // 5 V rail (BUS_PWR_ACTIVE), so the drivers stay off with the Apple off
+    // whatever the FPGA drives.
     output a2_bus_oe,
+
+    // Slot 5 V rail present (supervisor + divider, ball L6; no FPGA pull):
+    // high while the Apple II is powered. Same circuit as the a2mega 1.0a5.
+    input  bus_pwr_active,
+
+    // Dedicated UART to the ESP32's UART0 (G1 = to the ESP32, G2 = from it):
+    // the Super Serial Card's serial lines when that card is enabled in the
+    // profile (it is off: the GW5A-25 has no room for it), idle otherwise.
+    output uart_tx,
+    input  uart_rx,
 
     input  a2_rw_n,
     input  a2_inh_n,
@@ -220,6 +232,27 @@ module top #(
     a2bus_control_if a2bus_control_if();
 
     wire sleep_w;
+
+    // BUS_PWR_ACTIVE: two-flop synchroniser into clk_logic, then a level
+    // filter (~1.2 ms at 54 MHz, 2^16 clocks of one level) so a supervisor
+    // edge or a power-rail bounce cannot flicker the "machine powered" view
+    // (as the a2mega 1.0a5 top). bus_pwr_w = the filtered level the core acts
+    // on; bus_pwr_raw_w = the synchronised pin, for telemetry.
+    reg  [1:0]  bus_pwr_sync_r = 2'b00;
+    reg  [15:0] bus_pwr_cnt_r  = 16'd0;
+    reg         bus_pwr_r      = 1'b0;
+    wire        bus_pwr_raw_w  = bus_pwr_sync_r[1];
+    wire        bus_pwr_w      = bus_pwr_r;
+    always @(posedge clk_logic_w) begin
+        bus_pwr_sync_r <= {bus_pwr_sync_r[0], bus_pwr_active};
+        if (bus_pwr_raw_w == bus_pwr_r)
+            bus_pwr_cnt_r <= 16'd0;
+        else if (&bus_pwr_cnt_r) begin
+            bus_pwr_r     <= bus_pwr_raw_w;
+            bus_pwr_cnt_r <= 16'd0;
+        end else
+            bus_pwr_cnt_r <= bus_pwr_cnt_r + 16'd1;
+    end
 
     wire irq_n_w;
     assign a2_irq_n = IRQ_OUT_ENABLE && !irq_n_w ? 1'b0 : 1'bz;
@@ -815,7 +848,9 @@ module top #(
 
     wire ssc_uart_rx;
     wire ssc_uart_tx;
-    assign ssc_uart_rx = 1'b1;   // no UART pins on this revision
+    assign ssc_uart_rx = uart_rx;
+    // The line idles high (mark) while the card is off in the profile.
+    assign uart_tx = SUPERSERIAL_ENABLE ? ssc_uart_tx : 1'b1;
 
     SuperSerial #(
         .CLOCK_SPEED_HZ(CLOCK_SPEED_HZ),
@@ -1064,6 +1099,7 @@ module top #(
         .RESYNC_THRESHOLD(2)     // VBL polarity auto-detected via a2bus_if.sw_gs
     ) scan_timer (
         .a2bus_if(a2bus_if),
+        .reset_n_i(a2bus_if.system_reset_n),
         .scanline_o(scanline_w),
         .hsync_o(hsync_w),
         .vsync_o(vsync_w),
@@ -2038,7 +2074,10 @@ module top #(
         .gs_trig_addr_o(),
         .gs_trace_i(48'd0),
         .gs_tele_i(160'd0),
-        .a2_alive_i(~sleep_w),       // slot PHI1 running (same as the a2mega)
+        .kbd_push_o(), .kbd_data_o(), .kbd_flush_o(), .kbd_stat_i(8'd0),   // no CPU socket, no keyboard queue
+        .a2_alive_i(~sleep_w & bus_pwr_w),   // slot PHI1 running and the slot rail present
+        .bus_pwr_i(bus_pwr_w),
+        .bus_pwr_raw_i(bus_pwr_raw_w),
         .gs_res_n_i(1'b1),           // no CPU socket on the a2p25
         .ddr3_reinit_tgl_o(ddr3_reinit_tgl_w),
 

@@ -25,20 +25,22 @@ Detect what's installed and guide the user through installing what's missing. Re
 
 Detect:
 ```bash
-command -v gw_sh || ls /Applications/GowinIDE.app/Contents/Resources/Gowin_EDA/IDE/bin/gw_sh 2>/dev/null
+command -v gw_sh || ls /Applications/GowinIDE.app/Contents/Resources/Gowin_EDA/IDE/bin/gw_sh /opt/gowin/IDE/bin/gw_sh 2>/dev/null
 ```
 - **Missing:** offer to download/install the Gowin **Education** edition (no license; builds every
   board here). Links are in [tools/README.md](../../../tools/README.md#getting-the-software)
   (current as of the date noted there). Confirm before downloading/installing.
 - **macOS:** the CLI binaries need a one-time patch — run `tools/gowin_cli_fix_macos.sh` (no sudo).
   See [docs/setup-gowin-cli.md](../../../docs/setup-gowin-cli.md#2-macos-one-time-fix-required).
+- **Linux:** unpack to `/opt/gowin`, then move the bundled `IDE/lib/libfreetype.so.6` aside —
+  see [docs/setup-gowin-cli.md](../../../docs/setup-gowin-cli.md#2b-linux-ubuntu-2404-notes).
 - **Verify** it actually builds: `tools/build.sh a2n20v2 syn` (synthesis-only smoke test). A clean
   run confirms the toolchain works.
 
 ## Step 3 — openFPGALoader (required to flash hardware)
 
 Detect: `openFPGALoader --version` (or `openfpgaloader`).
-- **Missing:** macOS → offer `brew install openfpgaloader`.
+- **Missing:** macOS → offer `brew install openfpgaloader`; Ubuntu/Debian → `sudo apt install openfpgaloader`.
 - **Present but old:** newer A2FPGA boards need recent board support (e.g. `-c esp32s3`); if the
   version looks old, offer `brew upgrade openfpgaloader`. Report the version and let the user decide.
 
@@ -81,7 +83,7 @@ arduino-cli version 2>/dev/null && arduino-cli core list 2>/dev/null | grep -i e
 - **Missing:** offer `brew install arduino-cli`, then install the ESP32 core
   (`arduino-cli core install esp32:esp32`) — confirm first. Arduino IDE works too.
 - For board/sketch specifics, point to the shared firmware `boards/a2mega/src/a2fpga_esp32/`
-  (`make BOARD_REV=103 compile` for the a2mega, `225` for the a2p25) and
+  (`make BOARD_REV=105 compile` for the a2mega 1.0a5, `BOARD_REV=226 DP_TEST=0` for the a2p25 displayport2) and
   [boards/a2p25/docs/ESP32_FW_A2P25.md](../../../boards/a2p25/docs/ESP32_FW_A2P25.md).
 
 ## Step 6 — Summarize

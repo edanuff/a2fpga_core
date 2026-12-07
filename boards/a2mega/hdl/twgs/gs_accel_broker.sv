@@ -249,6 +249,11 @@ module gs_accel_broker #(
     parameter int          FAR_CLKS  = 1,            // NEAR: clks from the far memories' read ports to alt_q (1 or 2).  With 2
                                                      // a far read waits a clk longer and the data is not looked at in the
                                                      // clk after its launch: a two-clk path, the blocks can be anywhere
+    parameter bit          FAR_DDR   = 1'b0,         // NEAR, EXP_WAIT: the far memories themselves (banks 00/01 and the ROM image)
+                                                     // are in that memory too - every far read is launched as an expansion
+                                                     // read, at its physical address, and waits (gs_accel FAR_DDR)
+    parameter bit          ROM_BRAM  = 1'b0,         // FAR_DDR: ... except the ROM image, read from its block memories as
+                                                     // without FAR_DDR (gs_accel ROM_BRAM)
     parameter bit          EXP_WAIT  = 1'b0,         // NEAR: the expansion banks are in a memory that makes a far read wait
                                                      // (lm_rwait_i).  A fast step waits in place; a native step's socket
                                                      // cycle is not taken as complete until the byte is there (the cycle,
@@ -298,6 +303,12 @@ module gs_accel_broker #(
 
     // socket pads, sampled here in every clk
     input  logic [7:0]  gs_d_i,
+    // keyboard injection (gs_accel): while kbd_sel_i is high the pads' data byte is replaced
+    // by kbd_d_i at the second sample flop - the cycle on the socket runs as before, only
+    // the byte the core (and the trace) takes is the injected one.  Held for a whole
+    // cycle by the caller, from after the issue to after the fall.
+    input  logic        kbd_sel_i,
+    input  logic [7:0]  kbd_d_i,
     input  logic        gs_rdy_i,
     input  logic        gs_irq_n_i,
     input  logic        gs_nmi_n_i,
@@ -382,6 +393,11 @@ module gs_accel_broker #(
     output logic        sock_evt_o,      // a non-idle socket cycle completed
     output logic        sock_idle_o,     // the cycle the PHY issued last is an idle cycle
     output logic        pw_busy_o,       // a posted write is waiting or on the bus
+    output logic [1:0]  cyc_kind_o,      // the cycle the PHY issued last: 0 idle (park read), 1 sync, 2 posted write
+    output logic        issue_pw_o,      // what the PHY takes at its issue clk is the posted write (slot-capture check)
+    output logic        pw_done_o,       // one clk: the posted write's cycle ended on the bus (its PHI2 fall);
+    output logic [23:0] pw_addr_o,       //   pw_addr_o / pw_data_o are that write's (slot-capture check, 2026-11-29)
+    output logic [7:0]  pw_data_o,
     output logic        verify_miss_o,   // native, card memory of record: local byte != socket byte
     output logic [23:0] verify_addr_o,   // address of the last mismatch
     output logic [15:0] verify_count_o,
@@ -440,7 +456,7 @@ module gs_accel_broker #(
             d_p0 <= 8'h00; d_p1 <= 8'h00; d_p2 <= 8'h00; d_c <= 8'h00;
             rdy_p <= 3'b111; irq_p <= 3'b111; nmi_p <= 3'b111; abort_p <= 3'b111;
         end else begin
-            d_p0    <= gs_d_i; d_p1 <= d_p0; d_p2 <= d_p1;
+            d_p0    <= gs_d_i; d_p1 <= kbd_sel_i ? kbd_d_i : d_p0; d_p2 <= d_p1;   // (kbd_sel_i: the injected key, gs_accel)
             rdy_p   <= {rdy_p[1:0],   gs_rdy_i};
             irq_p   <= {irq_p[1:0],   gs_irq_n_i};
             nmi_p   <= {nmi_p[1:0],   gs_nmi_n_i};
@@ -1124,7 +1140,9 @@ module gs_accel_broker #(
     wire                w_calias = (eff_addr[15:12] == 4'hC) & ~|d_phys[23:17];
     wire [NEAR_AW-1:0]  w_idx    = {eff_addr[NEAR_AW-1:13], eff_addr[12] | w_calias, eff_addr[11:0]};
     wire [NTW-1:0]      w_tag    = nm_sfar_only(w_phys) ? NM_EMPTY : nm_stag(1'b0, w_phys, 4'd0, w_idx[12]);
-    assign nm_ren_o   = NEAR & cpu_ce_o;
+    // (with 8 copies the last is the near memory's read enable alone: cpu_ce_o is the _q
+    // registers, which also feed the sequencer - fb_q -> near-memory CEB -0.8 ns, 138B 12-05)
+    assign nm_ren_o   = NEAR & ((CE_COPIES >= 8) ? cpu_ce_c_o[(CE_COPIES >= 8) ? CE_COPIES - 1 : 0] : cpu_ce_o);
     assign nm_ra_o    = cpu_na_i[NEAR_AW-1:0];
     // (held, nm_flush_i: the entry is made empty)
     wire   nm_flush   = nm_flush_i & held_r;
@@ -1134,6 +1152,9 @@ module gs_accel_broker #(
     assign nm_wdata_o = nfill_r ? alt_q    : wd_r;
     assign nm_dwen_o  = NEAR & NEAR_LINE & lm_wen & whit_r;
     assign nm_lfill_o = NEAR & NEAR_LINE & nfill_r;
+    // the far read of this step is a read of the memory at the expansion port: an
+    // expansion bank's; with FAR_DDR every far read, except (ROM_BRAM) the ROM image's
+    wire far_x = FAR_DDR ? ~(ROM_BRAM & ml_isrom) : (~ml_isrom & (|ml_phys[23:17]));
     assign lm_risrom_o = ml_isrom;
     // (the cheap view's tag against the tag read at the launch: a write of the cheap view
     // is decided in its first clk like a read)
@@ -1344,7 +1365,7 @@ module gs_accel_broker #(
             wen_c    <= WEN_ONE ? '0 : {RA_COPIES{WREG & wen_set}};
             ren_r    <= DATA_LATE & ren_next;
             ren_c    <= {RA_COPIES{DATA_LATE & ren_next}};
-            rexp_r   <= NEAR & ren_next & ~ml_isrom & (|ml_phys[23:17]) & ~(mode_native & mode_bypass);
+            rexp_r   <= NEAR & ren_next & far_x & ~(mode_native & mode_bypass);
             fa_q     <= fa0;  fa_c <= {CE_COPIES{fa0}};
             fb_q     <= fb0;  fb_c <= {CE_COPIES{fb0}};
             fh_q     <= fhd0; fh_c <= {CE_COPIES{fhd0}};
@@ -1413,7 +1434,7 @@ module gs_accel_broker #(
             // RAM is launched like any far read; its socket cycle may not complete until
             // the byte has been in alt_q for a clk (rwait low, then two clks)
             // (set in the clk the launch is registered, from the same registers)
-            if (EXP_WAIT & mode_native & NEAR & ren_next & ~ml_isrom & (|ml_phys[23:17]) & ~mode_bypass) xw_r <= 1'b1;
+            if (EXP_WAIT & mode_native & NEAR & ren_next & far_x & ~mode_bypass) xw_r <= 1'b1;
             if (rexp_r) xl_r <= 1'b1;
             xq1 <= xl_r & ~lm_rwait_i;
             xq2 <= xq1;
@@ -1667,6 +1688,8 @@ module gs_accel_broker #(
 `endif
 
     initial if (FAR_CLKS != 1 && !(NEAR && FAR_CLKS == 2)) $fatal(1, "gs_accel_broker: FAR_CLKS is 1, or 2 with NEAR");
+    initial if (FAR_DDR && !(NEAR && EXP_WAIT)) $fatal(1, "gs_accel_broker: FAR_DDR needs NEAR and EXP_WAIT");
+    initial if (ROM_BRAM && !FAR_DDR) $fatal(1, "gs_accel_broker: ROM_BRAM is a variant of FAR_DDR");
 
     assign lm_rexp_o   = rexp_r;
     assign nm_ren_hi_o = NEAR & NEAR_SPLIT & ~dec_ok;         // the first clk of a step
@@ -1745,5 +1768,10 @@ module gs_accel_broker #(
     assign sock_evt_o  = cyc_stb;
     assign sock_idle_o = fl_busy & (fl_kind == K_IDLE);
     assign pw_busy_o   = pw_valid;
+    assign pw_done_o   = pw_done;
+    assign cyc_kind_o  = (fl_kind == K_PW) ? 2'd2 : (fl_kind == K_SYNC) ? 2'd1 : 2'd0;
+    assign issue_pw_o  = sel_pw_r;
+    assign pw_addr_o   = pw_addr;
+    assign pw_data_o   = pw_data;
 
 endmodule

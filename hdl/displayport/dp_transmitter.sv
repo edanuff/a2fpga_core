@@ -124,6 +124,7 @@ module dp_transmitter #(
     parameter bit    LATE_REPLY_DRAIN = 0,
     parameter bit    POLITE_ATTACH = 0,
     parameter [5:0]  EDID_DEFER_CAP = 6'd40,
+    parameter        EDID_NACK_GIVEUP = 0,   // NACK in the EDID states skips EDID (aux_channel.v)
     parameter [28:0] RETRY_WATCHDOG_CLKS = 29'd49999999,
     parameter [5:0]  EQ_WAIT_MULT = 6'd1,
     parameter        TRAIN_ERRCNT = 0,
@@ -193,6 +194,8 @@ module dp_transmitter #(
     output logic [6:0]  debug_defer,    // {edid_giveup, defer_cnt}
     output logic        wedge_suspect,  // advisory quiet-frozen detector
     output logic        debug_drp_clk,  // cm_life/DRP clock (freq-meter diag tap)
+    output logic        refclk_out,     // SERDES reference clock exported to the fabric
+                                        // (Gowin GTR12 FABRIC_CMU_CK_REF_O; constant 0 on other PHYs)
     output logic [15:0] debug_errcnt0,  // SYMBOL_ERROR_COUNT lane0 (raw, bit15=valid)
     output logic [15:0] debug_errcnt1,  // SYMBOL_ERROR_COUNT lane1
     output logic [27:0] debug_err_detail, // first teardown {reason, state, expected, rx_cnt}
@@ -739,6 +742,7 @@ module dp_transmitter #(
                          .LATE_REPLY_DRAIN(LATE_REPLY_DRAIN),
                          .POLITE_ATTACH(POLITE_ATTACH),
                          .EDID_DEFER_CAP(EDID_DEFER_CAP),
+                         .EDID_NACK_GIVEUP(EDID_NACK_GIVEUP),
                          .RETRY_WATCHDOG_CLKS(RETRY_WATCHDOG_CLKS),
                          .EQ_WAIT_MULT(EQ_WAIT_MULT),
                          .TRAIN_ERRCNT(TRAIN_ERRCNT),
@@ -933,6 +937,7 @@ module dp_transmitter #(
     );
     assign tx_running[3:2] = 2'b00;
     assign serdes_status = 8'h3F;
+    assign refclk_out = 1'b0;
     assign drp_dbg_data = 32'd0;
     assign drp_dbg_addr = 24'd0;
     assign drp_dbg_done = 1'b0;
@@ -974,7 +979,8 @@ module dp_transmitter #(
         .afe_drp_wrdata  (afe_drp_wrdata),
         .afe_drp_wren    (afe_drp_wren),
         .afe_drp_ready   (afe_drp_ready),
-        .dbg_wrusewd     (debug_wrusewd)
+        .dbg_wrusewd     (debug_wrusewd),
+        .refclk_o        (refclk_out)
     );
     assign tx_running[3:2] = 2'b00;
 `elsif DP_VENDOR_DPHY
@@ -987,6 +993,7 @@ module dp_transmitter #(
     assign dp_tx_lane_p  = '0;
     assign dp_tx_lane_n  = '1;
     assign serdes_status = {4'b0000, ext_tx_running};
+    assign refclk_out = 1'b0;
     assign wdog_replay_ack = wdog_replay_req;  // no DRP on this PHY
     assign debug_wrusewd = 10'd0;
     assign afe_drp_clk = clk100; assign afe_drp_gnt = afe_drp_req; assign afe_drp_ready = 1'b1;
@@ -998,6 +1005,7 @@ module dp_transmitter #(
     // recovered symbol clock, lanes are tied off, all channels report running
     // once powered.
     assign tx_symbol_clk = refclk0;
+    assign refclk_out = 1'b0;
     assign tx_running    = tx_powerup_channel;
     assign dp_tx_lane_p  = '0;
     assign dp_tx_lane_n  = '1;

@@ -1,6 +1,8 @@
 # A2Mega TODO
 
-> Status (2026-10-25): board 1.0a3, unreleased and under development, Tang Mega 60K or 138K
+> Status (2026-11-27): board 1.0a3 on the bench, 1.0a5 boards (PSRAM, AUX network, interlock,
+> relocated GS nets) arriving; their bring-up plan and the PSRAM test bitstreams are
+> [docs/BRINGUP_1_0A5_PLAN.md](docs/BRINGUP_1_0A5_PLAN.md). Tang Mega 60K or 138K
 > SOM. The live state lives in the board plans: the 1.0a4 rev gate
 > [docs/board_1_0a4_requirements.md](docs/board_1_0a4_requirements.md) with
 > [docs/a2p25_carryover_2026-10-11.md](docs/a2p25_carryover_2026-10-11.md), the timing policy
@@ -18,6 +20,32 @@ FTP). The board has not been attached since 2026-10-11; the 2026-10-22 merge and
 
 ## Open
 
+- [ ] 1.0a5 bring-up ([docs/BRINGUP_1_0A5_PLAN.md](docs/BRINGUP_1_0A5_PLAN.md)): board #1 with a
+      60K SOM on the bench 2026-11-27: firmware rev 105 on, **PSRAM controller PASSED on the
+      APS6408L** (00019B0D, 932 M words / 0 errors at CK 108, eye clean taps 80–248; plan §6),
+      psram_test in flash via `OFL_GW5A_SRAM_FIRST=1`, boots from flash. Owed in `hyperram_ctrl`:
+      re-read the device ID after calibration (the boot probe reads it at the first detect tap,
+      which on this board is in the error band: MR2 9B/9F for 93; plan §6). DP on the 60K: Sceptre
+      colorbars + audio closed-loop after the `SCHED_HEX` bench fix; Fangor AUX decodes with
+      PULL_MODE=NONE but with a stuck header bit (offset-marginal, no picture; EDID give-up on
+      NACK/timeout added and verified). 138K SOM: PSRAM PASSED at CK 90 (tap D8, eye narrower),
+      colorbars through the Anker hub; flash it the plain way (`OFL_GW5A_SRAM_FIRST=1` wedges
+      this die; `flash_rescue_138b.gprj` erases it from inside when stuck). The
+      `a2mega_138B_1_0a5.gprj` (since replaced by `a2mega_138B.gprj`) full core is in the 138K SOM's flash and boots on USB (OSPI link,
+      DDR3 calibrated). **Runs the IIgs (TWGS machine, Total Replay from the stick via the hub).** Next: the socket
+      machine in listen mode (the socket module auto-arms on slot reset even without a cable;
+      the 1.0a5 socket balls are untested), the direct USB-C→DP Sceptre cable retest, the
+      Apple-off isolation measurement of the Q2 interlock (its enabling half and USB-first
+      ordering are PROVEN by the Total Replay run, plan §6.1),
+      `hyperram_ctrl` post-cal ID re-read. The 60K `a2mega.gprj` waits on the item below
+- [ ] **60K full core does not close on current main** (found 2026-11-27 building the 1.0a5
+      variant; the 1.0a3 `a2mega.gprj` misses on the same source): `osd_text_overlay` computes the
+      character-ROM address straight off the OSD VRAM block-RAM output in one clk_pix (−1.1 ns), and
+      the `framebuffer_1080p` issue compare is at 14 levels in clk_logic (−0.4). Structural fixes
+      under the `docs/timing_round2.md` bar; the last clean 60K bitstream on record is `c34f7765`
+      (2026-11-15), before the audio CDC mailbox and the S7 merges. The overlay cone is gone on the
+      PSRAM-spine cores since 2026-11-30 (video-bank OSD, `docs/ESP32_ENHANCED_PORT.md`); the 60K
+      projects are DDR3 cores and still build the overlay
 - [ ] Flash and re-verify the merged core on the IIgs: SHR, 2-lane DP audio, disk boot, the
       ESP32 menu (the SHR scanout fix and the 4-lane audio fix came from the a2p25 and have not
       been seen on this board)

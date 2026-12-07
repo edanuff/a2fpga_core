@@ -154,6 +154,14 @@ module aux_channel #(
     // (~330 us extra dwell per wait state). Default 0 = legacy.
     parameter POLITE_ATTACH = 0,
     parameter [5:0] EDID_DEFER_CAP = 6'd40,
+    // 1 = a NACK / I2C-NACK reply, a malformed reply or a reply timeout in
+    // the EDID states abandons EDID (same exit as the DEFER budget) instead
+    // of tearing the attach down. The
+    // Fangor USB-C monitor I2C-NACKs the EDID address write on the a2mega
+    // 1.0a5; with 0 the ladder loops presence -> D0 -> edid_addr -> error
+    // forever (2026-11-27). We output a fixed 1080p anyway. Default 0 keeps
+    // every other project's netlist unchanged.
+    parameter EDID_NACK_GIVEUP = 0,
     // Free-running retry watchdog: resets an unfinished attach ceremony.
     // 0.5 s was fine for monitors (~0.4 s to established); a DP->HDMI
     // converter that brings up its HDMI side first takes longer (a2p25
@@ -1508,6 +1516,15 @@ always @(posedge clk) begin
                     end else begin
                         ns_b = clock_training; ns_b_ls = laneset_f(clock_training); ns_b_v = 1'b1;
                     end
+                end else if (EDID_NACK_GIVEUP != 0 &&
+                             (state == edid_addr ||
+                              (state >= edid_block0 && state <= edid_block7))) begin
+                    // EDID over AUX-I2C refused (an I2C NACK reply carries a
+                    // byte count, so it lands here as a length mismatch, not
+                    // in the header check below): abandon EDID like the DEFER
+                    // budget does. 1.0a5 bench, Fangor monitor, 2026-11-27.
+                    edid_giveup <= 1'b1;
+                    ns_b = read_sink_count; ns_b_ls = laneset_f(read_sink_count); ns_b_v = 1'b1;
                 end else if (obs_mode) begin
                     ns_b = link_established; ns_b_ls = laneset_f(link_established); ns_b_v = 1'b1;   // observe: count only
                     err_evt <= 1'b1; err_reason <= 4'd1;
@@ -1554,6 +1571,13 @@ always @(posedge clk) begin
                         if (aux_rx_data != 8'h20) begin   // DEFER counted below
                             err_evt <= 1'b1; err_reason <= 4'd2;
                         end
+                    end else if (EDID_NACK_GIVEUP != 0 && aux_rx_data != 8'h20 &&
+                                 (state == edid_addr ||
+                                  (state >= edid_block0 && state <= edid_block7))) begin
+                        // sink refuses EDID over AUX-I2C (NACK / I2C NACK):
+                        // skip it, as the DEFER budget exhaustion does
+                        edid_giveup <= 1'b1;
+                        ns_b = read_sink_count; ns_b_ls = laneset_f(read_sink_count); ns_b_v = 1'b1;
                     end else begin
                         ns_b = error; ns_b_ls = laneset_f(error); ns_b_v = 1'b1;
                         if (in_established_set) begin
@@ -1720,6 +1744,17 @@ always @(posedge clk) begin
         end else begin
             ns_c = clock_training; ns_c_ls = laneset_f(clock_training); ns_c_v = 1'b1;
         end
+        `SET_STATE(error)   // force the transition machinery
+    end else
+    if (BLIND_SINK == 0 && channel_timeout == 1'b1 && EDID_NACK_GIVEUP != 0 &&
+        (state == edid_addr || (state >= edid_block0 && state <= edid_block7))) begin
+        // no reply inside the 400 us window to an EDID (I2C-over-AUX)
+        // request: the Fangor monitor answers its EDID writes with an
+        // I2C NACK that lands AFTER the timeout (the late bytes are then
+        // drained), so without this exit the ladder reset and retried
+        // forever (1.0a5 bench, 2026-11-27). Skip EDID, as on a NACK.
+        edid_giveup <= 1'b1;
+        ns_c = read_sink_count; ns_c_ls = laneset_f(read_sink_count); ns_c_v = 1'b1;
         `SET_STATE(error)   // force the transition machinery
     end else
     // (the exclusion list was reset + the nine established-set states,

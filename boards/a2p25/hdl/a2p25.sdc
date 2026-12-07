@@ -1,4 +1,4 @@
-// a2p25 displayport1 full core — clocks. Logic/HyperRAM from the i_hr_pll
+// a2p25 displayport2 full core — clocks. Logic/HyperRAM from the i_hr_pll
 // cascade (clk_hr = clk_logic), DP from i_mgmt_pll / the D-PHY PLL / the pixel PLL.
 // Apple II bus clocks are sampled (cdc) and left unconstrained, as on the a2mega.
 // a2p25 DP bring-up timing constraints — 4-lane RBR 1080p60 variant

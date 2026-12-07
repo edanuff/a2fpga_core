@@ -1,16 +1,20 @@
 # A2P25 Card
 
-> Status (2026-10-25): rewritten for the displayport1 board revision. The IIgs boots on the
-> new core over DisplayPort 1080p with SHR and DOC audio (2026-10-11); the board is in
-> active bring-up and not a release.
+> Status (2026-12-06): describes board revision **displayport2**, the release candidate
+> (unreleased, boards on order). The gateware and firmware pin maps for it come from the ordered
+> netlist and have **not run on hardware yet**. The design was proven on the previous
+> revision, displayport1 (IIgs over DisplayPort 1080p with SHR and DOC audio, 2026-10-11),
+> which this folder no longer supports: its last core is in the git history.
 
 The A2P25 is the A2FPGA Apple II card built around the
 [Tang Primer 25K](https://wiki.sipeed.com/hardware/en/tang/tang-primer-25k/primer-25k.html)
-SOM (Gowin GW5A-LV25MG121). The current board revision, **displayport1**, adds a 64 Mbit
+SOM (Gowin GW5A-LV25MG121). The current board revision, **displayport2**, has a 64 Mbit
 HyperBus PSRAM (Infineon S27KL0642), an ESP32-S3 coprocessor on an 8-bit OSPI link, and a
 USB-C DisplayPort Alt Mode output driven from the GW5A's hardened MIPI D-PHY used as a raw
-serializer (4 lanes, RBR, 1080p) through an SN75DP130 retimer. It is unreleased and under
-development; the earlier revision is not maintained.
+serializer (4 lanes, RBR, 1080p) through an SN75DP130 retimer. Against displayport1 it adds a slot-power sense
+with a hardware interlock on the bus drivers' output enable (the drivers cannot turn on with
+the Apple off), a dedicated UART between the FPGA and the ESP32, and a full-speed USB PHY
+(TUSB1106) for the ESP32 on the DisplayPort receptacle. It is unreleased and under development.
 
 What the core carries on this board (decided in `hdl/a2p25_profile.vh`; the GW5A-25 is
 logic-bound at ~97% CLS and 52/56 BSRAM):
@@ -24,8 +28,8 @@ logic-bound at ~97% CLS and 52/56 BSRAM):
 - Mockingboard (slot 4) and Uthernet II (slot 3, ESP32 WiFi bridge, or a CDC-ECM/NCM
   USB-Ethernet adapter on USB1) since the 2026-11-15
   BSRAM pass (`docs/RESOURCE_AUDIT.md` §8)
-- Off: SuperSprite (16 BSRAM + ~5k logic, does not fit), Super Serial Card (no UART pins on
-  this revision)
+- Off: SuperSprite (16 BSRAM + ~5k logic, does not fit), Super Serial Card (no room in the
+  device; the board has the UART pins for it)
 
 ## Building and flashing
 
@@ -34,18 +38,16 @@ tools/build.sh a2p25                    # a2p25.gprj (the only full-core project
 tools/flash.sh a2p25                    # through the on-board ESP32-S3 (openFPGALoader -c esp32s3)
 ```
 
-The board has several bench projects beside the core: `a2p25_dp_test*.gprj` (DisplayPort
-colorbars, 2 and 4 lanes, probes, blind-sink and AUX-observation variants),
-`a2p25_psram_test_ck54/81/108.gprj` (the HyperRAM eye-scan test at three clock rates),
-`a2p25_psram_test_ck108_xc.gprj` (the same at 108 with device detection, for the Xccela second source) and
-`legacy_a2p25_rev0.gprj` (the previous revision's core under `hdl/legacy/`, not maintained). Pass
+The board has two bench projects beside the core: `a2p25_dp_test.gprj` (DisplayPort
+colorbars) and `a2p25_psram_test.gprj` (the HyperRAM eye-scan test at CK 108 MHz with device
+detection, for the Xccela second source). Pass
 `GPRJ=<file>` to `tools/build.sh` and `tools/flash.sh` for those; both refuse to guess.
 Build with `bit_security 0` as every GW5A project here does (see `docs/gotchas.md`).
 
 ## ESP32-S3 coprocessor
 
 The board runs the **shared a2mega ESP32-S3 firmware** (`boards/a2mega/src/a2fpga_esp32/`)
-built as board revision 225: USB-C PD and DP Alt Mode entry (FUSB302B, mux control, HPD
+built as board revision 226 (`make BOARD_REV=226 DP_TEST=0 compile`; 225 is displayport1): USB-C PD and DP Alt Mode entry (FUSB302B, mux control, HPD
 reconstruction from PD VDMs), the Enhanced feature set over the OSPI link (on-screen menu and
 console, Disk II and HDD image serving, slot configuration, reset hold), WiFi with a telnet
 console and FTP, and network bitstream streaming. Build and flash instructions:
@@ -57,7 +59,10 @@ the ESP32's LittleFS plus USB mass storage on the ESP32's own USB port; there is
 
 - [Project documentation wiki](../../docs/README.md) — Gowin CLI setup, architecture, conventions, gotchas
 - [Agent & contributor guide](../../AGENTS.md)
+<!-- fork-only -->
 - [This board's tasks & status (TODO.md)](TODO.md)
+<!-- /fork-only -->
+<!-- fork-only -->
 - Board design docs (`docs/`):
   - [MODERNIZATION_PLAN.md](docs/MODERNIZATION_PLAN.md) — the displayport1 plan: priorities, clocking, the HyperRAM controller and memory map, the bench ladder and every bench result (DP first light, PSRAM, 4-lane 1080p, framebuffer, the IIgs boot, SHR and DOC root causes, the USB-C-to-HDMI adapter investigation), known risks, build provenance
   - [DP_ALTMODE_DPHY_DESIGN.md](docs/DP_ALTMODE_DPHY_DESIGN.md) — why DisplayPort over the D-PHY, the analog chain, the alternatives rejected, the link policy inherited from the a2mega census
@@ -69,4 +74,5 @@ the ESP32's LittleFS plus USB mass storage on the ESP32's own USB port; there is
   - [ESP32_FW_A2P25.md](docs/ESP32_FW_A2P25.md) · [ESP32_FEATURE_PORT.md](docs/ESP32_FEATURE_PORT.md) — the firmware on this board and the Enhanced feature port; its consoles (serial CLI, key-driven telnet, FTP, port 2323) are in [../a2mega/docs/ESP32_CONSOLE.md](../a2mega/docs/ESP32_CONSOLE.md)
   - [HyperRAM bandwidth budget (§3)](../../docs/memory_bandwidth_analysis.md#3-a2p25--hyperram-bandwidth-budget) — the original budget, revised by the modernization plan's section 4
   - [docs/archive/](docs/archive/README.md) — the previous revision's material: the LCAM capture-link notes (the link is proven lossless transfer work and may be reused; its ES5503 use is abandoned), the 3-wire SPI protocol
+<!-- /fork-only -->
 - [src/README.md](src/README.md) — points at the shared ESP32 firmware in `boards/a2mega/src/` (the previous revision's firmware was deleted 2026-10-25)

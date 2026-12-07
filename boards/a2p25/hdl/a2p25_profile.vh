@@ -19,7 +19,7 @@
 // turning anything else on) ----
 `define A2_FEATURE_SUPERSPRITE    0   // deferred on the GW5A-25 (resource budget); slot ID stays reserved
 `define A2_FEATURE_MOCKINGBOARD   1   // back in after the 2026-11-15 BSRAM/logic pass (RESOURCE_AUDIT §8); was off for the first fit (97% CLS, placement failed)
-`define A2_FEATURE_SUPERSERIAL    0   // no UART pins on this revision
+`define A2_FEATURE_SUPERSERIAL    0   // off for logic (the device is ~97% full); displayport2 has the UART pins (G1/G2)
 `define A2_FEATURE_DISK_II        1
 `define A2_FEATURE_UTHERNET2      1   // W5100 buffers = 9 BSRAM; back in after the 2026-11-15 BSRAM pass (RESOURCE_AUDIT §8)
 `define A2_FEATURE_HDD            1

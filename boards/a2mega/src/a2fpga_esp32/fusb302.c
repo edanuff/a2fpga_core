@@ -330,6 +330,49 @@ int fusb302_configure_source(fusb302_t *device,
     return fusb302_set_pd_receiver(device, enable_pd_receiver);
 }
 
+/* Source-side CC classification (2026-11-27). The DRP toggle settles to
+ * "SRC on CCx" on ANY pull-down below vOpen — a cable's Ra (VCONN side)
+ * included — and does not say whether that pin holds a sink's Rd. With Rp
+ * on both pins, BC_LVL on the measured pin tells: 00 = Ra, 01/10 = Rd,
+ * 11 = open (default-Rp thresholds: vRa <= 0.15 V, Rd ~0.41 V). The caller
+ * owns SWITCHES0 afterwards (configure_source rewrites it). The toggle
+ * engine must be OFF first: while CONTROL2.TOGGLE is set it owns the CC
+ * switches and STATUS0 reads 0x00 whatever SWITCHES0 says (bench
+ * 2026-11-27: both pins "Ra" with the toggle on; Ra/Rd with it off). */
+int fusb302_measure_source_cc(fusb302_t *device, fusb302_polarity_t cc,
+                              fusb302_cc_status_t *status, uint8_t *bc_lvl)
+{
+    int rc;
+    uint8_t status0;
+
+    if (device == NULL || status == NULL)
+        return -1;
+    if ((rc = write_reg(device, REG_CONTROL2, CONTROL2_MODE_DRP)) != 0)
+        return rc;
+    if ((rc = write_reg(device, REG_SWITCHES0,
+                        SW0_CC1_PU | SW0_CC2_PU | active_measure(cc))) != 0)
+        return rc;
+    device->io.delay_us(device->io.context, 300u);
+    if ((rc = read_reg(device, REG_STATUS0, &status0)) != 0)
+        return rc;
+    status0 &= 0x03u;
+    if (bc_lvl != NULL)
+        *bc_lvl = status0;
+    *status = status0 == 0u ? FUSB302_CC_RA
+            : status0 == 3u ? FUSB302_CC_OPEN
+                            : FUSB302_CC_RD;
+    return 0;
+}
+
+const char *fusb302_cc_status_name(fusb302_cc_status_t status)
+{
+    switch (status) {
+    case FUSB302_CC_RA:   return "Ra";
+    case FUSB302_CC_RD:   return "Rd";
+    default:              return "open";
+    }
+}
+
 int fusb302_configure_sink(fusb302_t *device,
                            fusb302_polarity_t polarity)
 {

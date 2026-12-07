@@ -6,15 +6,20 @@
 // `usb_c.kicad_sch` on the matching branch, and
 // boards/a2mega/docs/BRINGUP_1_0A3_PLAN.md.
 //
-// Select with -DA2MEGA_BOARD_REV=102 (1.0a2/1.0a2a boards), 103 (1.0a3) or
-// 225 (a2-p25 "displayport1" rev: Tang Primer 25K + USB-C DP alt mode; see
-// boards/a2p25/docs/ESP32_FW_A2P25.md). This branch defaults to 103. The
+// Select with -DA2MEGA_BOARD_REV=102 (1.0a2/1.0a2a boards), 103 (1.0a3),
+// 105 (1.0a5: PSRAM + AUX network + RECONFIG to the ESP32, see
+// boards/a2mega/docs/BRINGUP_1_0A5_PLAN.md section 5) or 225 (a2-p25
+// "displayport1" rev: Tang Primer 25K + USB-C DP alt mode) or 226 (a2-p25
+// "displayport2", its successor). The default is 105. The
 // Makefile forwards BOARD_REV=... (and A2P25 DP_TEST=...) if set.
+//
+// NEVER run a rev-103 image on a 1.0a5 board: there IO38 is the FPGA's
+// RECONFIG_N, and rev 103 drives the USB-JTAG bridge's TRST onto it.
 #ifndef A2MEGA_BOARD_PINS_H
 #define A2MEGA_BOARD_PINS_H
 
 #ifndef A2MEGA_BOARD_REV
-#define A2MEGA_BOARD_REV 103
+#define A2MEGA_BOARD_REV 105
 #endif
 
 // ---------------------------------------------------------------------------
@@ -22,7 +27,7 @@
 // ---------------------------------------------------------------------------
 #define PIN_FPGA_DONE  48   // FPGA configuration DONE
 
-#if A2MEGA_BOARD_REV == 102 || A2MEGA_BOARD_REV == 103
+#if A2MEGA_BOARD_REV == 102 || A2MEGA_BOARD_REV == 103 || A2MEGA_BOARD_REV == 105
 // a2mega (all spins): debug UART + JTAG on the same pads
 #define A2_BOARD_NAME  "a2mega"
 #define PIN_RXD        44   // UART0 from FPGA (ESP32_RX)
@@ -32,18 +37,32 @@
 #define PIN_TDI        42
 #endif
 
-#if A2MEGA_BOARD_REV == 103
+#if A2MEGA_BOARD_REV == 103 || A2MEGA_BOARD_REV == 105
 // ---------------------------------------------------------------------------
-// 1.0a3 — USB-C DP Alt Mode board (no SD, no USB-A, no HDMI)
+// 1.0a3 / 1.0a5 — USB-C DP Alt Mode board (no SD, no USB-A, no HDMI)
 // Module: ESP32-S3-MINI-1-N4R2 (4 MB flash + 2 MB quad PSRAM, as on the
 // a2p25). The footprint is pin-compatible with the 1.0a2x N8, so either
-// variant can be fitted; the as-shipped 1.0a3 build is FlashSize=4M,
-// PSRAM=enabled, PartitionScheme=no_ota (see Makefile).
+// variant can be fitted; the as-shipped build is FlashSize=4M,
+// PSRAM=enabled, PartitionScheme=min_spiffs (see Makefile).
+//
+// 1.0a5 (rev 105) keeps every ESP32 pin of 1.0a3 except IO38, which the
+// board now wires to the FPGA's RECONFIG_N (J1.61, 10 k pull-up). Verified
+// from the 1.0a5 kicad_pcb U6 pads 2026-11-27; the PSRAM, the WS2812B and
+// BUS_PWR_ACTIVE are FPGA-side only and the DIP switch is not fitted.
 // ---------------------------------------------------------------------------
 #define A2MEGA_HAS_SD       0
 #define A2MEGA_HAS_USBC_PD  1
 
 #define PIN_TDO        39   // moved off IO45 (VDD_SPI strap) on 1.0a3
+#if A2MEGA_BOARD_REV == 105
+// FPGA_~RECONFIG (J1.61 = ball N12, R 10 k to +3V3). Input at rest; the
+// `reconfig` CLI command pulses it low open-drain style to reload the
+// bitstream from flash (e.g. after an FPGA self-update). Never drive high.
+#define PIN_FPGA_RECONFIG_N 38
+// S2 = BOOT button (IO0 to GND, strapping pin — read only, never drive);
+// S1 = EN. Same role as on the a2p25: held after boot = USB device mode.
+#define PIN_BOOT_BTN    0
+#endif
 
 // Shared I2C bus: FUSB302B PD PHY (0x22) + TUSB1046A DP mux (0x12)
 #define PIN_I2C_SCL     1
@@ -79,8 +98,10 @@
 #define PIN_ESP_GPIO1  34
 #define PIN_ESP_GPIO2  35
 #define PIN_ESP_GPIO3  36
-#define PIN_ESP_GPIO4  37
-#define PIN_ESP_GPIO5  38   // spare (was the JTAG bridge's TRST dummy)
+#define PIN_ESP_GPIO4  37   // spare (was the JTAG bridge's TRST dummy on 1.0a5)
+#if A2MEGA_BOARD_REV == 103
+#define PIN_ESP_GPIO5  38   // spare (was the JTAG bridge's TRST dummy on 1.0a3)
+#endif                      // 1.0a5: IO38 is PIN_FPGA_RECONFIG_N, not a GPIO
 
 // DP hot-plug to the FPGA: HPD is not a wire on 1.0a3 (TUSB1046A HPD pins
 // are NC) — firmware reconstructs level + 0.5-1.0 ms IRQ pulses from PD
@@ -119,7 +140,7 @@
 #define PIN_OPI_CS     21   // net exists; protocol uses sync framing, unused
 #define PIN_OPI_CLK    47
 
-#elif A2MEGA_BOARD_REV == 225
+#elif A2MEGA_BOARD_REV == 225 || A2MEGA_BOARD_REV == 226
 // ---------------------------------------------------------------------------
 // a2-p25, branch "displayport1" — Tang Primer 25K SOM, 64 Mb HyperRAM,
 // USB-C DP alt mode: FPGA MIPI D-PHY -> SN75DP130 redriver -> TUSB546A mux
@@ -132,6 +153,14 @@
 // boards/a2p25/docs/ESP32_FW_A2P25.md.
 // ---------------------------------------------------------------------------
 #define A2_BOARD_NAME       "a2p25"
+// 226 = branch "displayport2" (PCBWay order W567440ASS59): the same board
+// with the ESP32 pins below moved to make room for a TUSB1106 full-speed
+// USB PHY on the DP receptacle's D+/D- (IO1-IO5, IO34, IO35), a WS2812
+// (IO37) and a dedicated UART0 link to the FPGA (TXD0 -> ball G2, RXD0 <-
+// ball G1). The OPI bus, INT_N, RECONFIG_N, JTAG and the /RES drive are
+// unchanged. NOT YET RUN ON HARDWARE (pin map from the ordered netlist).
+// The external PHY is not driven by this firmware yet: its pins are only
+// named here and left as inputs (USB_PHY_OE_N has a 10k pull-up).
 #define A2MEGA_HAS_SD       0
 #define A2MEGA_HAS_USBC_PD  1
 #define A2MEGA_HAS_DP130    1   // SN75DP130 redriver on the shared I2C bus
@@ -161,6 +190,21 @@
 // Shared I2C bus "DP_I2C": FUSB302BMPX (0x22) + TUSB546A-DCI (I2C_EN = 1k
 // to 3V3 -> I2C mode; A0/A1 float -> 0x12 as on the a2mega's TUSB1046A,
 // auto-detected at boot) + SN75DP130 (ADDR_EQ = GND -> 0x2C). 10k pull-ups.
+#if A2MEGA_BOARD_REV == 226
+#define PIN_I2C_SCL     7
+#define PIN_I2C_SDA     6
+#define PIN_FUSB_INT    8   // FUSB302B INT_N, open-drain, 10k pull-up
+#define PIN_VBUS_SRC_EN 9   // TPS2553 EN
+// TUSB1106 full-speed USB PHY on the DP receptacle (not driven yet)
+#define PIN_USB_PHY_OE_N   1
+#define PIN_USB_PHY_VP     2
+#define PIN_USB_PHY_VM     3
+#define PIN_USB_PHY_VPO    4
+#define PIN_USB_PHY_VMO    5
+#define PIN_USB_PHY_SPEED 34
+#define PIN_USB_PHY_RCV   35
+#define PIN_WS2812        37   // D6, powered from +5V
+#else
 #define PIN_I2C_SCL     4
 #define PIN_I2C_SDA     3   // IO3 = JTAG-source strap, only read if the
                             // STRAP_JTAG_SEL eFuse is burned (it is not);
@@ -170,6 +214,7 @@
 // VBUS source switch (TPS2553 EN, R46 1k pull-down). Not a strapping pin
 // on this board (the a2mega 1.0a3 used IO46).
 #define PIN_VBUS_SRC_EN 6
+#endif
 
 #define PIN_FPGA_INT_N 10   // ESP32_INT_N <-> FPGA ball B2
 
@@ -194,14 +239,29 @@
 
 // Status LEDs (active high, 549R to GND) and the BOOT button (S2, IO0,
 // strapping pin — read only, never drive). S1 = EN (CHIP_PU).
+#if A2MEGA_BOARD_REV == 226
+#define PIN_LED0       46   // D5: ESP32 heartbeat (strapping pin: driven only after boot)
+#define PIN_LED1       45   // D7: HPD level sent to the FPGA (strapping pin, as above)
+#else
 #define PIN_LED0        1   // D6: ESP32 heartbeat
 #define PIN_LED1        2   // D7: HPD level sent to the FPGA
+#endif
 #define PIN_BOOT_BTN    0
 
 // Not connected on this board: IO7, IO8, IO9, IO26,
 // IO34-IO37, IO45, IO46, TXD0 (IO43), RXD0 (IO44). No SD, no PPO bus.
 
-#if A2P25_DP_TEST
+#if A2MEGA_BOARD_REV == 226
+// displayport2: the FPGA UART is the dedicated UART0 link in every mode, so
+// the test bitstreams no longer borrow the OPI lines and the OSPI core can
+// have a serial line beside the link (the Super Serial Card's, in a2p25.gprj).
+// The ESP32 ROM prints its boot log on TXD0: the FPGA sees that text on G2.
+#define PIN_DP_HPD_OUT       PIN_FPGA_INT_N
+#define A2MEGA_HAS_FPGA_UART 1
+#define PIN_RXD              44              // RXD0 <- FPGA ball G1
+#define PIN_TXD              43              // TXD0 -> FPGA ball G2
+#define A2MEGA_HAS_OSPI_LINK (!A2P25_DP_TEST)
+#elif A2P25_DP_TEST
 #define PIN_DP_HPD_OUT       PIN_FPGA_INT_N  // dp_test: B2 = HPD input
 #define A2MEGA_HAS_FPGA_UART 1
 #define PIN_RXD              PIN_OPI_D0      // dp_test telemetry (ball C2)
@@ -219,12 +279,15 @@
 #endif
 
 #else
-#error "Unknown A2MEGA_BOARD_REV (expected 102, 103 or 225)"
+#error "Unknown A2MEGA_BOARD_REV (expected 102, 103, 105, 225 or 226)"
 #endif
 
 // ---------------------------------------------------------------------------
 // Feature defaults (a2mega revisions keep their historical behavior)
 // ---------------------------------------------------------------------------
+// Either a2p25 board revision (225 displayport1, 226 displayport2)
+#define A2_IS_A2P25 (A2MEGA_BOARD_REV == 225 || A2MEGA_BOARD_REV == 226)
+
 #ifndef A2MEGA_HAS_FPGA_UART
 #define A2MEGA_HAS_FPGA_UART 1    // FPGA debug UART on PIN_RXD/PIN_TXD
 #endif

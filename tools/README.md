@@ -2,9 +2,9 @@
 
 ## Documentation
 
-- Gowin Software EDA IDE User Guide: https://cdn.gowinsemi.com.cn/SUG100E.pdf
-- Gowin Software Tcl Commands User Guide: https://cdn.gowinsemi.com.cn/SUG1220E.pdf
-- Gowin Software Quick Start Guide: https://cdn.gowinsemi.com.cn/SUG918E.pdf
+- Gowin Software EDA IDE User Guide: https://eda.gowinsemi.cn/SUG100E.pdf
+- Gowin Software Tcl Commands User Guide: https://eda.gowinsemi.cn/SUG1220E.pdf
+- Gowin Software Quick Start Guide: https://eda.gowinsemi.cn/SUG918E.pdf
 
 ## Getting The Software
 
@@ -96,7 +96,7 @@ record there by hand (the `.fs` and `_resources.json` are tracked).
 
 **How many at once.** Three is the default (`-j 3`), and cores are not the reason.
 Measured 2026-11-28 on the M1 Ultra (20 cores, 64 GB) with 138B full-core rolls
-(`a2mega_138B_1_0a5_psram_accel.gprj`, 25 min wall / 21 min CPU alone): nine at once
+(the `a2mega_138B.gprj` PSRAM-spine accelerator core, 25 min wall / 21 min CPU alone): nine at once
 put each router at about a third of a core's progress (the one that finished: 11m43
 CPU against 39m40 wall; load average 11–12, RAM 18 GB of 64), and eight of nine were
 killed by a 3300 s wall cap in routing phase 1. The single-threaded routers contend

@@ -42,6 +42,24 @@
 // cycle's ck_en at the same edge either way; ck_en is presented in the
 // SAME cycle as the data byte pair it clocks.
 //
+// CK_MODE = 1 (single-clock CK): the CK ODDR is clocked by clk_mem, the
+// same net as the DQ / RWDS / CS# ODDRs, with D0 = ck_en, D1 = 0 (CK high
+// over the first byte, edge-aligned with the data), and a static output
+// IODELAY of CK_DLY taps moves it by T/4 to the centre of each byte. The
+// ODDR latency is the one the data sees, so ck_en is still presented in
+// the SAME cycle as its byte pair, and clk_mem_90 is not used. Why: in
+// CK_MODE 0, CK and data come from two clock trees. clk_mem also clocks
+// the controller's fabric logic, and when placement spreads that logic
+// over two quadrants (PBR0 + PBR1 on the GW5AST-138B), clk_mem's tree
+// delay to this bank grows by 1.5 ns while clk_mem_90's (whose only loads
+// are here) does not: every data and mask pin then launches 1.5 ns late
+// against CK and byte-masked writes corrupt (2026-11-29). With one tree
+// that delay is common to CK and data and cancels; the CK-to-data offset
+// is the IODELAY plus same-bank skew, independent of placement.
+// The tap step is "about 12.5 ps" (UG304); the timing report gives the
+// IODELAY's delay at each corner, and tools/hr_pin_check.py checks the
+// resulting CK-to-data offset against the device's tDS / tDH.
+//
 // Input path: pad -> IODELAY (dynamic, 12.5 ps/tap in the Gowin model,
 // 256 taps = 3.2 ns, less than the 4.63 ns bit time at 108 MHz) -> IDDR
 // on clk_cap. Q0 is the rising-edge sample (earlier byte) taken at edge E,
@@ -62,10 +80,16 @@
 //
 
 module hyperram_phy_gw5a #(
-    parameter DQ_WIDTH = 8
+    parameter DQ_WIDTH = 8,
+    // 0: CK ODDR on clk_mem_90 (two clock trees). 1: CK ODDR on clk_mem
+    // plus a static output delay of CK_DLY taps (one tree, see the header).
+    parameter CK_MODE  = 0,
+    // CK_MODE 1 only: IODELAY taps for the T/4 CK shift. Default = T/4 at
+    // 108 MHz (2.315 ns) in the simulation model (12.5 ps x (taps + 1)).
+    parameter CK_DLY   = 184
 ) (
     input  wire                 clk_mem,      // HyperBus CK rate (e.g. 108 MHz)
-    input  wire                 clk_mem_90,   // clk_mem + 90 deg
+    input  wire                 clk_mem_90,   // clk_mem + 90 deg (CK_MODE 0 only)
     input  wire                 clk_cap,      // read capture clock (normally clk_mem)
 
     // Controller side (clk_mem domain unless noted)
@@ -96,17 +120,52 @@ module hyperram_phy_gw5a #(
     // ---------------------------------------------------------------------
     // CK
     // ---------------------------------------------------------------------
-    reg ck_en_n90;
-    always @(negedge clk_mem_90) ck_en_n90 <= ck_en;
+    generate
+        if (CK_MODE == 0) begin : g_ck90
+            reg ck_en_n90;
+            always @(negedge clk_mem_90) ck_en_n90 <= ck_en;
 
-    ODDR u_ck (
-        .CLK (clk_mem_90),
-        .D0  (ck_en_n90),
-        .D1  (1'b0),
-        .TX  (1'b0),
-        .Q0  (hr_ck),
-        .Q1  ()
-    );
+            ODDR u_ck (
+                .CLK (clk_mem_90),
+                .D0  (ck_en_n90),
+                .D1  (1'b0),
+                .TX  (1'b0),
+                .Q0  (hr_ck),
+                .Q1  ()
+            );
+        end else begin : g_ck1
+            wire ck_pre;
+            ODDR u_ck (
+                .CLK (clk_mem),
+                .D0  (ck_en),
+                .D1  (1'b0),
+                .TX  (1'b0),
+                .Q0  (ck_pre),
+                .Q1  ()
+            );
+            // Static delay: loaded at configuration on the device. The
+            // simulation model only loads its code on a VALUE / SDTAP
+            // event, so simulation gets one load pulse at time 1.
+`ifdef __ICARUS__
+            reg ck_dly_ld = 1'b0;
+            initial #1 ck_dly_ld = 1'b1;
+`else
+            wire ck_dly_ld = 1'b0;
+`endif
+            IODELAY #(
+                .C_STATIC_DLY (CK_DLY),
+                .DYN_DLY_EN   ("FALSE"),
+                .ADAPT_EN     ("FALSE")
+            ) u_ck_dly (
+                .DI      (ck_pre),
+                .DO      (hr_ck),
+                .DF      (),
+                .DLYSTEP (8'd0),
+                .SDTAP   (1'b0),
+                .VALUE   (ck_dly_ld)
+            );
+        end
+    endgenerate
 
     // ---------------------------------------------------------------------
     // CS#

@@ -1,6 +1,8 @@
-// a2p25 displayport1 board revision — pin constraints
-// Ball map: docs/PINOUT_DISPLAYPORT1.md section 2. Apple bus unchanged from
-// rev 0 except D7 (B3). HyperRAM, DP AUX/HPD, ESP32 OPI and the LED are new;
+// a2p25 displayport2 board revision — pin constraints
+// (PCBWay order W567440ASS59). Against displayport1 three balls are new:
+// L6 slot-power sense, G2/G1 the dedicated ESP32 UART; nothing moved. This
+// file does NOT suit a displayport1 board (L6 has no net there and takes no
+// pull here). Apple bus unchanged from rev 0 except D7 (B3). HyperRAM, DP AUX/HPD, ESP32 OPI and the LED are new;
 // the HDMI, QSPI/LCAM, I2S and UART balls of rev 0 are reused by them.
 // The D-PHY M0 quad and JTAG/RECONFIG/DONE are dedicated pads (no entries).
 
@@ -8,6 +10,16 @@ IO_LOC  "clk" E2;
 IO_PORT "clk" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
 IO_LOC  "a2_bus_oe" H5;
 IO_PORT "a2_bus_oe" IO_TYPE=LVCMOS33 PULL_MODE=UP;
+// Slot 5 V rail present: a 22k/33k divider shared with an open-drain
+// supervisor (about 3.0 V with the Apple on). NO pull: a weak pull would load
+// the divider. Same circuit as the a2mega 1.0a5 ball V19.
+IO_LOC  "bus_pwr_active" L6;
+IO_PORT "bus_pwr_active" IO_TYPE=LVCMOS33 PULL_MODE=NONE;
+// Dedicated UART to the ESP32's UART0, named from the FPGA's side.
+IO_LOC  "uart_rx" G2;      // ESP32_TX: ESP32 TXD0 -> FPGA
+IO_PORT "uart_rx" IO_TYPE=LVCMOS33 PULL_MODE=UP;
+IO_LOC  "uart_tx" G1;      // ESP32_RX: FPGA -> ESP32 RXD0
+IO_PORT "uart_tx" IO_TYPE=LVCMOS33 PULL_MODE=UP;
 IO_LOC  "a2_a_dir" J5;
 IO_PORT "a2_a_dir" IO_TYPE=LVCMOS33 PULL_MODE=UP;
 IO_LOC  "a2_d_dir" E11;

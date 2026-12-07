@@ -3,14 +3,14 @@
 > Status (2026-10-25): this directory holds no firmware. The a2p25 runs the ESP32-S3 firmware
 > shared with the a2mega.
 
-**Use the firmware in [`boards/a2mega/src/`](../../a2mega/src/).** The a2p25 displayport1 board
+**Use the firmware in [`boards/a2mega/src/`](../../a2mega/src/).** The a2p25 board
 and the a2mega 1.0a3 carry the same ESP32-S3-MINI-1-N4R2 module and the same 8-bit OSPI link
 to the FPGA, so one firmware tree serves both, selected by `BOARD_REV`:
 
 ```sh
 cd boards/a2mega/src/a2fpga_esp32
-make BOARD_REV=225 compile                      # a2p25 (103 = a2mega 1.0a3)
-make BOARD_REV=225 PORT=/dev/cu.usbmodemXXXX upload
+make BOARD_REV=226 DP_TEST=0 compile            # a2p25 displayport2 (105 = a2mega 1.0a5, the default)
+make BOARD_REV=226 DP_TEST=0 PORT=/dev/cu.usbmodemXXXX upload
 ```
 
 The USB JTAG bridge that `openFPGALoader -c esp32s3` talks to is part of that same firmware;

@@ -46,6 +46,9 @@
 //    this crossing is safe by construction as long as they have settled
 //    before the sample: OUT_DELAY = 2 gives >= 37 ns after the pad fall
 //    against a ~20 ns settle - a designed margin, stated in the SDC.
+//    (Since 2026-12-04 the instances take OUT_DELAY = 1 and the sweep
+//    register out_extra_i powers up at 1: the same issue point, and 0 =
+//    one clk earlier, an instrument for the FPI's real tADS tolerance.)
 //  * At the rise (two-flop sync, ~10-20 ns) the bank byte is held
 //    RISE_HOLD more clocks (tBH >= 20 ns), then a write cycle switches the
 //    byte to write data (tMDS <= 70 ns) and a read cycle releases the bus:

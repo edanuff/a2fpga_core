@@ -28,9 +28,8 @@
 module a2mega_dp_test_top #(
     // BLIND=1 builds the open-loop (BLIND_SINK) variant for sinks whose AUX
     // replies the 1.0a3 receiver cannot decode (Fangor, generic dongles,
-    // VMM7100 header-only). Kept as a SEPARATE project
-    // (a2mega_dp_test_blind.gprj -> a2mega_dp_test_blind_top) per ed
-    // 2026-09-02 so the closed-loop test bin stays the default.
+    // VMM7100 header-only). Off by default so the closed-loop test bin
+    // stays the default; no project in the tree sets it.
     parameter int BLIND = 0
 ) (
     input  logic clk50_in,          // 50 MHz SOM oscillator (V22)
@@ -196,6 +195,13 @@ module a2mega_dp_test_top #(
         // gate was building a packer path the core never uses
         // (timing campaign round 2)
         .SCHED_ROM      (1),
+        // ...and the 1080p schedule to go with it. From 2026-09-03 to
+        // 2026-11-27 this was missing, so the ROM carried the module's
+        // default 720p walk under a 1080p stream: the link trained with
+        // zero symbol errors and the sink reported "no valid stream"
+        // (DPCD 0x205 = 02) on the 1.0a5 bench; the pre-09-03 legacy-walk
+        // image lit the same monitor. The gprj must list the .hex.
+        .SCHED_HEX      ("video_sched_1080p_2l.hex"),
         // 1.0a3: AUX receive is electrically dead (AC caps, no FPGA-side
         // bias, LVCMOS thresholds unreachable by a <=1.38 Vpp reply; board
         // not field-modifiable). TX works — run the link policy open-loop.
@@ -208,7 +214,19 @@ module a2mega_dp_test_top #(
         // Very plausibly the actual hybrid-regression mechanism (row 51).
         // Costs the 'r' key until the reset is redesigned (train-phase
         // masked / rate-limited); 'v' still provides re-rolls.
-        .HPD_DISCONNECT_RESETS(0),
+        // 1.0a5 (2026-11-27): the a2p25's settings, the board with working
+        // closed-loop AUX on the same bias network, replace the 1.0a3
+        // isolation choices below: HPD-disconnect reset ON, late-reply
+        // drain ON, sink-adjust echo, 200 ms link check, 4 s attach
+        // watchdog, error counts inside the EQ loop, and EDID abandoned on
+        // a NACK (the Fangor monitor I2C-NACKs the EDID address write).
+        .HPD_DISCONNECT_RESETS(1),
+        .ECHO_SINK_ADJUST (1),
+        .LINK_CHECK       (1),
+        .LINK_CHECK_CLKS  (27'd19999999),
+        .RETRY_WATCHDOG_CLKS (29'd399999999),
+        .TRAIN_ERRCNT     (1),
+        .EDID_NACK_GIVEUP (1),
         // M5 (user-approved 08-21): honor ADJUST_REQUEST via DRP —
         // per-sink swing/pre-emphasis instead of a fixed goldilocks drive.
         // Die-specific: the enable and the DRP lane bases come from the
@@ -234,7 +252,7 @@ module a2mega_dp_test_top #(
         // grace/drain/kick OFF (acquisition_matrix_results.md).
         .GATE_GRACE(0),
         .GATE_KICK(0),
-        .LATE_REPLY_DRAIN(0),
+        .LATE_REPLY_DRAIN(1),   // a2p25: converter DEFER replies carry trailing bytes
         // POLITE-ATTACH BUILD (08-26, from the Mac<->Anker answer key):
         // legacy ladder policy + Mac-parity attach behavior. IRQ_SERVICE=2
         // = ESI servicing (the hub NEVER raises legacy 0x201 — wire-proven;

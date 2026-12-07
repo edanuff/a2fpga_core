@@ -66,7 +66,7 @@ implementation** — start there. Transport and protocol details live in the per
 | [`esp32_ospi_connector`](../boards/a2mega/hdl/esp32/esp32_ospi_connector.sv) | a2mega **and a2p25** (`a2p25.gprj` lists `../a2mega/hdl/esp32/`) | Octal SPI (8-bit parallel, sync-pattern framed) | Full: video control + OSD text VRAM, slots, Disk II / HDD volumes with BSRAM track and block buffers, Uthernet II, F18A VRAM, event log, DDR3/HyperRAM debug reader, DP readback, reset and alive handshakes | [ESP32_OSPI_DESIGN.md](../boards/a2mega/docs/ESP32_OSPI_DESIGN.md) (register map re-synced to `a2fpga_regs.h` is pending; the firmware header is authoritative), [ESP32_ENHANCED_PORT.md](../boards/a2mega/docs/ESP32_ENHANCED_PORT.md) |
 
 The previous a2p25 revision's 3-wire [`esp32_spi_connector`](../boards/a2p25/hdl/esp32/esp32_spi_connector.sv)
-(register + local-RAM space only) is built by `legacy_a2p25_rev0.gprj` alone; its protocol is
+(register + local-RAM space only) is no longer built by any project; its protocol is
 archived at [ESP32_SPI_PROTOCOL.md](../boards/a2p25/docs/archive/ESP32_SPI_PROTOCOL.md).
 
 The protocol docs are the **authoritative source for the register map, opcodes, framing, and

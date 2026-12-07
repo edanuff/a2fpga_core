@@ -51,11 +51,6 @@ follow links into the topic you need.
 |---|---|
 | [adr/](adr/README.md) | Architecture Decision Records: the *why* behind irreversible choices, and the candidates still to be written |
 
-## Hardware notes
-
-| Doc | What's in it |
-|---|---|
-
 ## Deep references
 
 | Doc | Topic |

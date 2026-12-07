@@ -70,6 +70,11 @@ module top #(
     input  a2_rw_n,
     input  a2_inh_n,
     input  a2_reset_n,
+    // 1.0a5: BUS_PWR_ACTIVE (ball V19) — U8 TLV803 on the slot's 5 V rail,
+    // high while the Apple II is powered; also the gate of Q2, which passes
+    // a2_bus_oe to the transceivers only then. On 1.0a3 the ball has no net
+    // and its .cst pulls it up, so the core behaves as before (always "on").
+    input  bus_pwr_active,
     input  a2_rdy_n,
     output a2_irq_n,
     input  a2_dma_n,
@@ -134,6 +139,16 @@ module top #(
 	inout  [1:0] ddr_dqs, //DQS_WIDTH=4
 	inout  [1:0] ddr_dqs_n, //DQS_WIDTH=4
 
+`ifdef A2MEGA_PSRAM_SPINE
+    // PSRAM U10 (1.0a5: APS6408L Xccela on the HyperRAM footprint) — the
+    // memory spine of this build. The DDR3 pins above stay in the port list
+    // (same .cst) and are tied idle with the DDR3 held in reset.
+    output        hr_ck,
+    output        hr_cs_n,
+    inout         hr_rwds,
+    inout  [7:0]  hr_dq,
+`endif
+
     // ESP32 Octal SPI interface
     input         esp_sclk,
     inout  [7:0]  esp_data
@@ -187,18 +202,88 @@ module top #(
     wire pll_lock_w;                // DDR3 PLL lock
     wire pll_stop_w;                // DDR3 IP clock-stop request
 
+    // The DP SERDES quad's reference clock, exported to the fabric by the
+    // vendor IP (GTR12 FABRIC_CMU_CK_REF_O): the board's 135 MHz DSC1103
+    // oscillator, continuous once the quad's POR is released by the DP
+    // transceiver bank (~2.6 ms after configuration, independent of the DP
+    // link). Driven by i_dp below; the PSRAM-spine build clocks the core
+    // from it.
+    wire dp_refclk_w;
+
+    // The board PLL (fractional 54 MHz on the 138B, 27 MHz tap for the DDR3
+    // PLL), the USB PLL and the DDR3 PLL. Omitted only by A2MEGA_NO_DDR3 (the
+    // first PSRAM-spine build); the accelerator build keeps them for the
+    // 65816's DDR3.
+    wire clk_logic_board_w;
+`ifndef A2MEGA_NO_DDR3
     board_plls u_board_plls (
         .clk           (clk),
         .pll_stop      (pll_stop_w),
         .clk_pixel     (clk_pixel_pll_w),
         .clk_hdmi      (clk_hdmi_w),
-        .clk_logic     (clk_logic_pll_w),
+        .clk_logic     (clk_logic_board_w),
         .clk_lock      (clk_lock_w),
         .clk_usb       (clk_usb_w),
         .usb_pll_lock  (usb_pll_lock_w),
         .memory_clk    (memory_clk_w),
         .ddr3_pll_lock (pll_lock_w)
     );
+`else
+    assign clk_pixel_pll_w = 1'b0;
+    assign clk_hdmi_w      = 1'b0;
+    assign clk_usb_w       = 1'b0;
+    assign usb_pll_lock_w  = 1'b0;
+    assign memory_clk_w    = 1'b0;
+    assign pll_stop_w      = 1'b1;
+    // DDR3 idle: held in reset, command lines inactive, DQ/DQS undriven.
+    assign ddr_addr    = '0;
+    assign ddr_bank    = '0;
+    assign ddr_cs      = 1'b1;
+    assign ddr_ras     = 1'b1;
+    assign ddr_cas     = 1'b1;
+    assign ddr_we      = 1'b1;
+    assign ddr_ck      = 1'b0;
+    assign ddr_ck_n    = 1'b1;
+    assign ddr_cke     = 1'b0;
+    assign ddr_odt     = 1'b0;
+    assign ddr_reset_n = 1'b0;
+    assign ddr_dm      = '0;
+`endif
+
+`ifdef A2MEGA_PSRAM_SPINE
+    // PSRAM spine (GW5AST-138B, 1.0a5): every core clock comes from the
+    // HyperRAM PLL, referenced by dp_refclk_w: 135 / 2 = 67.5 MHz PFD,
+    // x16 = VCO 1080 MHz, /20 = 54 MHz clk_logic (INTEGER - this die
+    // cannot make 54 or 108 from the 50 MHz crystal without a fractional
+    // divider), /10 = 108 MHz CK, + its 90-degree copy. clk_logic is the
+    // controller's clock (2:1 synchronous with CK, no CDC in the memory
+    // path, the a2p25 arrangement). Proven: a2mega_psram_test_138b_refclk,
+    // docs/BRINGUP_1_0A5_PLAN.md 4.2 / 6. The board PLL's clk_logic is
+    // left unused.
+    wire clk_mem_w, clk_mem_90_w, hr_pll_lock_w;
+    hr_clk_pll_138b #(
+        .IDIV        (2),
+        .MDIV        (16),
+        .ODIV_LOGIC  (20),
+        .ODIV_MEM    (10),
+        .PE90_COARSE (2),
+        .PE90_FINE   (4),
+        .FCLKIN      ("135")
+    ) i_hr_pll (
+        .lock       (hr_pll_lock_w),
+        .clk        (clk_logic_pll_w),
+        .clk_mem    (clk_mem_w),
+        .clk_mem_90 (clk_mem_90_w),
+        .clkin      (dp_refclk_w),
+        .init_clk   (clk)                 // 50 MHz crystal: PLL_INIT calibration
+    );
+`ifdef A2MEGA_NO_DDR3
+    assign clk_lock_w = hr_pll_lock_w;
+    assign pll_lock_w = hr_pll_lock_w;    // "memory PLL lock" telemetry
+`endif
+`else
+    assign clk_logic_pll_w = clk_logic_board_w;
+`endif
 
     /*
     CLKDIV clkdiv_inst (
@@ -249,6 +334,16 @@ module top #(
 
     wire system_reset_n_w = device_reset_n_w & a2_reset_n;
 
+    // Video reset (scan timer, generators, framebuffer writers, apple_memory's
+    // read side): stays released while the card itself holds /RESET. Made in
+    // the Video section.
+    wire video_reset_n_w;
+
+    // The GS socket has seen the IIgs's PHI2: this card is in a IIgs, known
+    // while the machine is still in reset (sticky; the GS socket section).
+    wire sock_gs_seen_w;
+    wire sock_ph2_alive_w;   // raw, clk_gs (assigned in the GS socket section)
+
     // Interface to Apple II
 
     // Buffer/level shifters are held in tri-state
@@ -270,6 +365,27 @@ module top #(
 
     wire sleep_w;
 
+    // BUS_PWR_ACTIVE: two-flop synchroniser into clk_logic, then a level
+    // filter (~1.2 ms at 54 MHz, 2^16 clocks of one level) so a supervisor
+    // edge or a power-rail bounce cannot flicker the "machine powered" view.
+    // bus_pwr_w = the filtered level the core acts on; bus_pwr_raw_w = the
+    // synchronised pin, for telemetry.
+    reg  [1:0]  bus_pwr_sync_r = 2'b00;
+    reg  [15:0] bus_pwr_cnt_r  = 16'd0;
+    reg         bus_pwr_r      = 1'b0;
+    wire        bus_pwr_raw_w  = bus_pwr_sync_r[1];
+    wire        bus_pwr_w      = bus_pwr_r;
+    always @(posedge clk_logic_w) begin
+        bus_pwr_sync_r <= {bus_pwr_sync_r[0], bus_pwr_active};
+        if (bus_pwr_raw_w == bus_pwr_r)
+            bus_pwr_cnt_r <= 16'd0;
+        else if (&bus_pwr_cnt_r) begin
+            bus_pwr_r     <= bus_pwr_raw_w;
+            bus_pwr_cnt_r <= 16'd0;
+        end else
+            bus_pwr_cnt_r <= bus_pwr_cnt_r + 16'd1;
+    end
+
     wire irq_n_w;
     assign a2_irq_n = IRQ_OUT_ENABLE && !irq_n_w ? 1'b0 : 1'bz;
 
@@ -289,6 +405,32 @@ module top #(
         .OEN(!a2_d_dir)
     );
 
+    // Slot-capture instrumentation (apple_bus + apple_memory + slot_capture_check -> OSPI window 58/59/60,
+    // layout in esp32_ospi_connector's port comment; 2026-11-29 desktop dashes). Built only with
+    // A2MEGA_SLOTCAP: the dashes were the socket's issue point (fixed by the issue-delay-0
+    // default, 2026-12-05), and the scoreboard cost the rb core its timing closure. Without the
+    // define the checker is not instantiated, the counters and cycle samples have no loads (pruned),
+    // the M2B0 sample point is the parameter's, and window 58 reads zero except the HyperRAM
+    // read-eye bytes 24-29, which every PSRAM core keeps.
+    wire        slotcap_clr_w;
+    wire [1:0]  slotcap_raw_at_data_w;
+    wire [23:0] slotcap_sel_cnt_w, slotcap_e1_cnt_w, slotcap_push_cnt_w, slotcap_nosel_cnt_w, slotcap_late_cnt_w;
+    wire [23:0] slotcap_nosel_b1_cnt_w, slotcap_noe1_hi_cnt_w, slotcap_rw_late_cnt_w, slotcap_addr_moved_cnt_w;
+    wire [7:0]  slotcap_text_ss_w;
+    wire [23:0]  chk_ok_w, chk_m2sel_missed_w, chk_m2sel_late_w, chk_m2b0_wrong_w, chk_data_wrong_w, chk_not_seen_w, chk_echo_w;
+    wire [127:0] chk_fault_rec_w;
+    wire [3:0]   chk_fault_n_w, chk_level_w;
+    wire [15:0]  chk_first_ok_w, slotcap_stamp_w;
+    wire [63:0]  chk_ok_prev_w;
+    wire [7:0]   slotcap_cfg_w;                                   // window 60: the M2B0 sample point
+    wire         cyc_evt_w, cyc_wr_w, cyc_m2sel_n_a_w, cyc_m2sel_n_d_w, cyc_m2b0_q_w, cyc_m2b0_d_w;   // apple_bus's sampled slot cycle
+    wire [15:0]  cyc_addr_w;
+    wire [7:0]   cyc_data_w;
+    wire         acc_sw_evt_w, acc_sw_pw_w;                       // gs_accel's socket writes (clk_gs)
+    wire [23:0]  acc_sw_addr_w;
+    wire [7:0]   acc_sw_data_w;
+    wire [2:0]   acc_sw_prev_w;
+
     apple_bus #(
         .GS(GS),
         .CLOCK_SPEED_HZ(CLOCK_SPEED_HZ),
@@ -302,7 +444,7 @@ module top #(
         .a2_q3_i(a2_q3),
         .a2_7M_i(a2_7M),
 
-        .sw_gs_i(!dip_switches_n[3]),
+        .sw_gs_i(!dip_switches_n[3] | sock_gs_seen_w),
 
         .a2bus_if(a2bus_if),
 
@@ -327,7 +469,23 @@ module top #(
 
         .reset_hold_i(a2bus_control_if.reset_hold),
 
-        .sleep_o(sleep_w)
+        .sleep_o(sleep_w),
+
+        .slotcap_clr_i(slotcap_clr_w),
+        `ifdef A2MEGA_SLOTCAP
+        .m2b0_mode_i(slotcap_cfg_w[7]), .m2b0_count_i(slotcap_cfg_w[5:0]),
+`else
+        .m2b0_mode_i(1'b0), .m2b0_count_i(6'd0),
+`endif
+        .cycle_stamp_o(slotcap_stamp_w),
+        .dbg_wr_nosel_cnt_o(slotcap_nosel_cnt_w),
+        .dbg_wr_late_cnt_o(slotcap_late_cnt_w),
+        .dbg_wr_nosel_b1_cnt_o(slotcap_nosel_b1_cnt_w),
+        .dbg_rw_late_cnt_o(slotcap_rw_late_cnt_w),
+        .dbg_addr_moved_cnt_o(slotcap_addr_moved_cnt_w),
+        .cyc_evt_o(cyc_evt_w), .cyc_addr_o(cyc_addr_w), .cyc_wr_o(cyc_wr_w), .cyc_m2sel_n_a_o(cyc_m2sel_n_a_w),
+        .cyc_m2sel_n_d_o(cyc_m2sel_n_d_w), .cyc_m2b0_q_o(cyc_m2b0_q_w), .cyc_m2b0_d_o(cyc_m2b0_d_w), .cyc_data_o(cyc_data_w),
+        .dbg_raw_at_data_o(slotcap_raw_at_data_w)
     );
 
     // LED indicators for phi1 and 2M clock
@@ -349,6 +507,21 @@ module top #(
 
     // Memory
 
+    // The ESP32's menu/console text. On the PSRAM-spine cores it is the
+    // a2fpga video-bank OSD: the ESP32's video_control_if drives the shared
+    // renderer (forced text mode, video bank 1) and the renderer's bank-1
+    // fetches are answered from the OSD text page RAM (Apple II text page 1
+    // layout, written so by the ESP32) by osd_text_bank_mux. The DDR3 cores,
+    // and a spine core built with A2MEGA_OSD_OVERLAY (bring-up fallback:
+    // readable without bus clocks or a released Apple II), paint the same
+    // page over the scan-out with osd_text_overlay instead. Never both. See
+    // boards/a2mega/docs/ESP32_ENHANCED_PORT.md.
+`ifdef A2MEGA_PSRAM_SPINE
+`ifndef A2MEGA_OSD_OVERLAY
+`define A2MEGA_OSD_VIDEO_BANK
+`endif
+`endif
+
     a2mem_if a2mem_if();
 
     wire [15:0] video_address_w;
@@ -356,6 +529,14 @@ module top #(
     wire video_rd_w;
     wire [31:0] video_data_w;
     wire video_ready_w;
+`ifdef A2MEGA_OSD_VIDEO_BANK
+    // apple_memory's side of osd_text_bank_mux (bank 0 only)
+    wire        shadow_video_rd_w;
+    wire [31:0] shadow_video_data_w;
+    wire        shadow_video_ready_w;
+    wire [10:0] osd_vram_addr_w;
+    wire [7:0]  osd_vram_data_w;
+`endif
 
     // Diagnostic: capture first shadow memory read response
     reg [31:0] shadow_read_capture_r;
@@ -410,10 +591,22 @@ module top #(
     // the wavetable. Its traffic is rare and short (single word) outside
     // upload bursts. A dropped write is unrecoverable; a delayed FB line
     // is not.
+`ifdef A2MEGA_PSRAM_SPINE
+    // HyperRAM order (a2p25, RESOURCE_AUDIT 7.5/7.14 and the 2026-10-15
+    // pops root cause): the DOC fetch at port 0, above the VGC shadow read.
+    // A late DOC fetch is a held sample (audible when it is not rare); the
+    // word cache has cut DOC traffic 10-16x so the VGC loses at most one
+    // single-word read per DOC miss.
+    localparam DOC_MEM_PORT      = 0;
+    localparam SHADOW_READ_PORT  = 1;
+    localparam SHADOW_WRITE_PORT = 2;
+    localparam GLU_MEM_PORT      = 3;
+`else
     localparam SHADOW_READ_PORT  = 0;
     localparam SHADOW_WRITE_PORT = 1;
     localparam DOC_MEM_PORT      = 2;
     localparam GLU_MEM_PORT      = 3;
+`endif
     localparam FB_WRITE_PORT   = 4;
     localparam FB_READ_PORT    = 5;
     localparam DBG_MEM_PORT      = 6;
@@ -436,12 +629,20 @@ module top #(
 
         .main_mem_if(ddr3_mem_ports[SHADOW_WRITE_PORT]),
         .video_mem_if(ddr3_mem_ports[SHADOW_READ_PORT]),
+        .video_reset_n_i(video_reset_n_w),
 
         .video_address_i(video_address_w),
+`ifdef A2MEGA_OSD_VIDEO_BANK
+        .video_bank_i(1'b0),
+        .video_rd_i(shadow_video_rd_w),
+        .video_data_o(shadow_video_data_w),
+        .video_ready_o(shadow_video_ready_w),
+`else
         .video_bank_i(video_bank_w),
         .video_rd_i(video_rd_w),
         .video_data_o(video_data_w),
         .video_ready_o(video_ready_w),
+`endif
 
         .vgc_active_i(vgc_active_w),
         .vgc_address_i(vgc_address_w),
@@ -450,10 +651,37 @@ module top #(
         .vgc_ready_o(vgc_ready_w),
 
         .dbg_shadow_drop_o(shadow_dbg_drop_w),
-        .dbg_rd_state_o(shadow_dbg_rd_state_w)
+        .dbg_rd_state_o(shadow_dbg_rd_state_w),
+
+        .slotcap_clr_i(slotcap_clr_w),
+        .raw_at_data_i(slotcap_raw_at_data_w),
+        .dbg_wr_sel_cnt_o(slotcap_sel_cnt_w),
+        .dbg_wr_e1_cnt_o(slotcap_e1_cnt_w),
+        .dbg_wr_push_cnt_o(slotcap_push_cnt_w),
+        .dbg_wr_noe1_hi_cnt_o(slotcap_noe1_hi_cnt_w),
+        .dbg_text_ss_o(slotcap_text_ss_w)
     );
 
     wire [7:0] shadow_dbg_rd_state_w;
+
+`ifdef A2MEGA_OSD_VIDEO_BANK
+    // Video bank 1 = the OSD text page RAM (in esp32_ospi_connector, read
+    // port on clk_logic); bank 0 = the shadow memory
+    osd_text_bank_mux u_osd_text_bank (
+        .clk         (clk_logic_w),
+        .rst_n       (device_reset_n_w),
+        .gen_addr_i  (video_address_w),
+        .gen_bank_i  (video_bank_w),
+        .gen_rd_i    (video_rd_w),
+        .gen_data_o  (video_data_w),
+        .gen_ready_o (video_ready_w),
+        .mem_rd_o    (shadow_video_rd_w),
+        .mem_data_i  (shadow_video_data_w),
+        .mem_ready_i (shadow_video_ready_w),
+        .vram_addr_o (osd_vram_addr_w),
+        .vram_data_i (osd_vram_data_w)
+    );
+`endif
 
     // Slots
 
@@ -475,7 +703,11 @@ module top #(
 
     // Video
 
+    // (A2MEGA_OSD_VIDEO_BANK: see the Memory section)
     video_control_if video_control_if();
+`ifndef A2MEGA_OSD_VIDEO_BANK
+    // Overlay build: the renderer never sees the ESP32 (it drives
+    // esp_video_control_if, whose enable only gates the overlay)
     assign video_control_if.enable = 1'b0;
     assign video_control_if.TEXT_MODE = 1'b0;
     assign video_control_if.MIXED_MODE = 1'b0;
@@ -491,6 +723,42 @@ module top #(
     assign video_control_if.MONOCHROME_MODE = 1'b0;
     assign video_control_if.MONOCHROME_DHIRES_MODE = 1'b0;
     assign video_control_if.SHRG_MODE = 1'b0;
+`endif
+
+    // Video reset. The scan timer, both generators, their framebuffer writers
+    // and apple_memory's read side run on this, not on system_reset_n: they
+    // stop for a reset of the Apple II, but keep running while the card
+    // itself holds /RESET (a2bus_control_if.reset_hold: the ESP32's storage
+    // bring-up, seconds at every power-up, and its POR probe). Otherwise the
+    // video-bank OSD, which apple_video_gen draws, cannot appear before the
+    // release, and the screen shows the framebuffer's power-up contents
+    // (bench 2026-12-06). The IIgs's clocks run in reset, so the scan timer
+    // keeps its timing.
+    // A machine reset counts once /RESET has been low, with the card not
+    // holding it and the OSD not on screen, for EXT_RST_FILTER: longer than
+    // the POR probe's 40 us release windows and the line's rise after the
+    // card lets go. With the OSD up the renderer draws only the OSD page
+    // (forced text, bank 1), so a machine reset under it needs no restart.
+    localparam integer EXT_RST_FILTER = CLOCK_SPEED_HZ / 10_000;   // 100 us
+    localparam integer EXT_RST_CW     = $clog2(EXT_RST_FILTER + 1);
+    reg [1:0]            vrst_a2_s;
+    reg [EXT_RST_CW-1:0] vrst_cnt_r;
+    reg                  video_reset_n_r;
+    always @(posedge clk_logic_w or negedge device_reset_n_w) begin
+        if (!device_reset_n_w) begin
+            vrst_a2_s       <= 2'b00;
+            vrst_cnt_r      <= '0;
+            video_reset_n_r <= 1'b0;
+        end else begin
+            vrst_a2_s <= {vrst_a2_s[0], a2_reset_n};
+            if (vrst_a2_s[1] || a2bus_control_if.reset_hold || video_control_if.enable)
+                vrst_cnt_r <= '0;
+            else if (vrst_cnt_r != EXT_RST_CW'(EXT_RST_FILTER))
+                vrst_cnt_r <= vrst_cnt_r + 1'b1;
+            video_reset_n_r <= (vrst_cnt_r != EXT_RST_CW'(EXT_RST_FILTER));
+        end
+    end
+    assign video_reset_n_w = video_reset_n_r;
 
     wire [8:0] scanline_w;
     wire hsync_w;
@@ -537,7 +805,7 @@ module top #(
         .PIXEL_START_TICK(10)
     ) apple_video_gen (
         .clk_i(clk_logic_w),
-        .reset_n_i(system_reset_n_w),
+        .reset_n_i(video_reset_n_w),
 
         .a2mem_if(a2mem_if),
         .video_control_if(video_control_if),
@@ -556,7 +824,7 @@ module top #(
         .GAP_CYCLES(4)
     ) apple_fb_writer (
         .clk_i(clk_logic_w),
-        .reset_n_i(system_reset_n_w),
+        .reset_n_i(video_reset_n_w),
 
         .pixel_stream(apple_ps),
 
@@ -584,7 +852,7 @@ module top #(
 
     vgc_gen vgc_gen (
         .clk_i(clk_logic_w),
-        .reset_n_i(system_reset_n_w),
+        .reset_n_i(video_reset_n_w),
 
         .a2mem_if(a2mem_if),
         .video_control_if(video_control_if),
@@ -605,7 +873,7 @@ module top #(
         .GAP_CYCLES(2)
     ) vgc_fb_writer (
         .clk_i(clk_logic_w),
-        .reset_n_i(system_reset_n_w),
+        .reset_n_i(video_reset_n_w),
 
         .pixel_stream(vgc_ps),
 
@@ -628,10 +896,12 @@ module top #(
     );
 
     // Framebuffer output mux — select apple or vgc based on SHRG_MODE
-    // Latched at frame boundary for clean transitions
+    // Latched at frame boundary for clean transitions. Through the
+    // video_control_if override: the ESP32's text renders into the APPLE
+    // plane, also when the machine is in SHR.
     reg use_vgc_r;
     always @(posedge clk_logic_w) begin
-        if (vsync_w) use_vgc_r <= a2mem_if.SHRG_MODE;
+        if (vsync_w) use_vgc_r <= video_control_if.shrg_mode(a2mem_if.SHRG_MODE);
     end
 
     wire fb_we_mux_w          = use_vgc_r ? vgc_fb_we_w    : fb_we_w;
@@ -680,7 +950,14 @@ module top #(
         // DDR3 build with the GLU write-starvation fix (port priority above
         // FB + 32-deep queue) and the write-drop counter finally visible.
         .USE_BSRAM(0),
+`ifdef A2MEGA_PSRAM_SPINE
+        // a2p25 configuration on the HyperRAM spine: baseline DOC through
+        // doc_fetch_cache (the pipelined variant was dropped there; its
+        // deadline model is the DDR3 CDC's, not the 2:1 controller's).
+        .USE_DDR3_PIPELINED(0),
+`else
         .USE_DDR3_PIPELINED(1),
+`endif
         // FF register banks: 0 BSRAM vs ~2k FF. The DPB/packed-record banks
         // (BANKS_IN_BSRAM=1) spend 6 blocks at low fill for state the fabric
         // holds comfortably (regs at 44%); GW5A has no distributed RAM, so
@@ -1084,6 +1361,7 @@ module top #(
         .RESYNC_THRESHOLD(2)     // VBL polarity auto-detected via a2bus_if.sw_gs
     ) scan_timer (
         .a2bus_if(a2bus_if),
+        .reset_n_i(video_reset_n_w),
         .scanline_o(scanline_w),
         .hsync_o(hsync_w),
         .vsync_o(vsync_w),
@@ -1110,7 +1388,7 @@ module top #(
     // Uses {GSP, BORDER_COLOR} as 5-bit index into 32-entry palette,
     // same as apple_video_fb.sv: entries 0-15 = Apple II, 16-31 = IIgs
     wire border_gsp_w = a2bus_if.sw_gs;
-    wire [4:0] border_idx_w = {border_gsp_w, a2mem_if.BORDER_COLOR};
+    wire [4:0] border_idx_w = {border_gsp_w, video_control_if.border_color(a2mem_if.BORDER_COLOR)};
     wire [11:0] border_palette_w [0:31];
     assign border_palette_w = '{
         12'h000, 12'h924, 12'h42a, 12'hd4e,   // Apple II  0-3
@@ -1133,8 +1411,11 @@ module top #(
                                         vdp_border_b_w, 2'b00};
     wire [17:0] border_rgb666_w = vdp_border_active_w ? vdp_border_rgb666_w : apple_border_rgb666_w;
 
-    wire init_calib_complete_w;
-    wire ddr_rst_w;
+    wire init_calib_complete_w;   // the memory spine is initialised (DDR3 IP calibrated / HyperRAM controller up)
+    wire ddr_rst_w;               // the memory spine's reset (from the DDR3 IP / the HyperRAM reset sync)
+    wire ddr3_ip_calib_w;         // the DDR3 IP's own init_calib_complete
+    wire ddr3_ip_rst_w;           // the DDR3 IP's own ddr_rst
+    wire ddr3_reinit_tgl_w;       // ESP32 "re-init memory" request (toggle, clk_logic)
     wire clk_x1_w;              // 81 MHz from DDR3 controller (324/4)
     wire [11:0] hdmi_cx_w;      // raster X (0–2199, 1080p)
     wire [10:0] hdmi_cy_w;      // raster Y (0–1124, 1080p)
@@ -1145,6 +1426,7 @@ module top #(
     wire        overlay_en_w;   // DebugOverlay enable
 
     // -----------------------------------------------------------------
+`ifndef A2MEGA_NO_DDR3
     // DDR3 PLL — 324 MHz memory clock, generated inside board_plls (see
     // clocks_60b.sv / clocks_138b.sv for the per-SOM pll_stop mechanism:
     // mDRP glue on the 60B PLLA, direct enclk2 gating on the 138B PLL).
@@ -1175,7 +1457,6 @@ module top #(
     // Forced re-init test hook: ESP32 write to reg 0x25 toggles a line in
     // clk_logic; edge here fires the watchdog path on demand so the retry
     // mechanism is testable without waiting for a marginal boot.
-    wire ddr3_reinit_tgl_w;
     reg  ddr3_reinit_sync0, ddr3_reinit_sync1, ddr3_reinit_sync2;
     always @(posedge clk) begin
         ddr3_reinit_sync0 <= ddr3_reinit_tgl_w;
@@ -1205,13 +1486,13 @@ module top #(
                 end
                 2'd2: begin  // released — watch calibration
                     if (ddr3_force_reinit_w ||
-                        (!init_calib_complete_w && ddr3_seq_timer_r >= DDR3_CALIB_CYC)) begin
+                        (!ddr3_ip_calib_w && ddr3_seq_timer_r >= DDR3_CALIB_CYC)) begin
                         ddr3_rst_n_r     <= 1'b0;
                         ddr3_seq_timer_r <= '0;
                         if (!(&ddr3_retry_cnt_r))
                             ddr3_retry_cnt_r <= ddr3_retry_cnt_r + 1'b1;
                         ddr3_seq_state_r <= 2'd3;
-                    end else if (init_calib_complete_w)
+                    end else if (ddr3_ip_calib_w)
                         ddr3_seq_timer_r <= '0;  // calibrated; park here
                     else
                         ddr3_seq_timer_r <= ddr3_seq_timer_r + 1'b1;
@@ -1266,11 +1547,11 @@ module top #(
         .ref_req         (1'b0),
         .sr_ack          (),
         .ref_ack         (),
-        .init_calib_complete(init_calib_complete_w),
+        .init_calib_complete(ddr3_ip_calib_w),
         .clk_out         (clk_x1_w),            // 81 MHz DDR3 app clock (324/4)
         .pll_lock        (pll_lock_w),
         .burst           (1'b1),
-        .ddr_rst         (ddr_rst_w),
+        .ddr_rst         (ddr3_ip_rst_w),
         .O_ddr_addr      (ddr_addr),
         .O_ddr_ba        (ddr_bank),
         .O_ddr_cs_n      (ddr_cs),
@@ -1288,9 +1569,14 @@ module top #(
         .IO_ddr_dqs_n    (ddr_dqs_n)
     );
 
+`endif  // !A2MEGA_NO_DDR3
+
+`ifndef A2MEGA_PSRAM_SPINE
     // -----------------------------------------------------------------
-    // DDR3 Multi-Port Arbiter
+    // DDR3 Multi-Port Arbiter — the DDR3 build's memory spine
     // -----------------------------------------------------------------
+    assign init_calib_complete_w = ddr3_ip_calib_w;
+    assign ddr_rst_w             = ddr3_ip_rst_w;
 
     wire [95:0] fb_wide_data_hi_w;
 
@@ -1349,6 +1635,135 @@ module top #(
     wire [7:0] ddr3_dbg_arb_state_w;
     wire [31:0] ddr3_dbg_test_result_w;
     wire ddr3_dbg_test_done_w;
+`else
+    // -----------------------------------------------------------------
+    // HyperRAM / PSRAM spine (a2p25 arrangement): hyperram_ctrl at CK 108,
+    // 2:1 synchronous with clk_logic, behind hyperram_ports_if, the
+    // mem_port_if arbiter with the same seven clients the DDR3 build has.
+    // Reset = PLL lock + device reset, synchronised into clk_logic.
+    // -----------------------------------------------------------------
+    reg [2:0] hr_rst_sync_r = 3'b000;
+    always @(posedge clk_logic_w)
+        hr_rst_sync_r <= {hr_rst_sync_r[1:0], hr_pll_lock_w & device_reset_n_w};
+    wire hr_rst_n_w = hr_rst_sync_r[2];
+    assign ddr_rst_w = !hr_rst_n_w;
+
+    // The ESP32's "re-init memory" request (DDR3 build: controller reset)
+    // re-runs the HyperRAM input-delay calibration here.
+    reg  hr_reinit_s0, hr_reinit_s1, hr_reinit_s2;
+    always @(posedge clk_logic_w) begin
+        hr_reinit_s0 <= ddr3_reinit_tgl_w;
+        hr_reinit_s1 <= hr_reinit_s0;
+        hr_reinit_s2 <= hr_reinit_s1;
+    end
+    wire hr_recal_w = hr_reinit_s1 ^ hr_reinit_s2;
+
+    wire        hr_ready_w, hr_init_done_w, hr_req_w, hr_we_w, hr_rvalid_w, hr_done_w;
+    wire        hr_rd_err_w, hr_cal_ok_w, hr_wbuf_we_w;
+    wire [7:0]  hr_cal_tap_w;       // read-eye calibration result, OSPI window 58 bytes 24-29
+    wire [31:0] hr_cal_map_w;
+    wire [4:0]  hr_rd_arrival_w;
+    wire [20:0] hr_addr_w;
+    wire [4:0]  hr_len_w;
+    wire [31:0] hr_wdata_w, hr_wbuf_data_w, hr_rdata_w, hr_rd_timeouts_w;
+    wire [3:0]  hr_wbe_w, hr_wbuf_idx_w, hr_wbuf_be_w, hr_arb_state_w;
+    wire [NUM_DDR3_PORTS-1:0] hr_pending_w;
+    wire [95:0] fb_wide_data_hi_w;
+
+    hyperram_ctrl #(
+        .CLK_HZ      (CLOCK_SPEED_HZ),
+        .ADDR_WIDTH  (21),
+        .LATENCY     (6),
+        .PROTOCOL    (2),        // APS6408L Xccela (HyperRAM auto-detected too)
+        // First detect-read capture tap: tap 0 is inside this board's error
+        // band at CK 108 (MR2 misread 9B for 93); mid-range is in the clean
+        // window (eye taps 40-184 on the quad reference). Calibration
+        // overrides it afterwards.
+        .DLY_DEFAULT (8'd128),
+        // Retimed clk_mem -> clk done handshake: the 138B fabric needs it at
+        // CK 108 (the CK 100 crystal build missed this cone without it).
+        .HS_RETIME   (1)
+`ifdef A2MEGA_HR_CK_SINGLE_CLOCK
+        // CK from clk_mem through a static T/4 output delay, so CK and the
+        // data/mask pins share one clock tree and a placement that spreads
+        // clk_mem over two quadrants cannot skew them (hyperram_phy_gw5a.sv;
+        // checked per build by tools/hr_pin_check.py). clk_mem_90 unused.
+       ,.CK_MODE     (1)
+       ,.CK_DLY      (`A2MEGA_HR_CK_DLY)
+`endif
+    ) i_hr_ctrl (
+        .clk (clk_logic_w), .clk_mem (clk_mem_w), .clk_mem_90 (clk_mem_90_w), .clk_cap (clk_mem_w),
+        .rst_n (hr_rst_n_w),
+        .ready (hr_ready_w), .init_done (hr_init_done_w),
+        .req (hr_req_w), .we (hr_we_w), .addr (hr_addr_w), .len (hr_len_w),
+        .wdata (hr_wdata_w), .wbe (hr_wbe_w),
+        .wbuf_we (hr_wbuf_we_w), .wbuf_idx (hr_wbuf_idx_w), .wbuf_data (hr_wbuf_data_w), .wbuf_be (hr_wbuf_be_w),
+        .rvalid (hr_rvalid_w), .rdata (hr_rdata_w), .done (hr_done_w),
+        .rd_err (hr_rd_err_w), .xfer_lat2x (),
+        .recal (hr_recal_w), .cfg_cr0 (16'd0), .cfg_cr0_write (1'b0), .cr0_active (),
+        .dly_force (1'b0), .dly_force_code (8'd0), .dly_code (), .cal_tap (hr_cal_tap_w), .cal_map (hr_cal_map_w),
+        .cal_ok (hr_cal_ok_w), .rd_arrival (hr_rd_arrival_w),
+        .stat_xfers (), .stat_lat2x (), .stat_rd_timeouts (hr_rd_timeouts_w), .stat_lat_mismatch (),
+        .proto_xccela (), .dev_id (), .det_fail (),
+        .hr_ck (hr_ck), .hr_cs_n (hr_cs_n), .hr_rwds (hr_rwds), .hr_dq (hr_dq)
+    );
+
+    // Packed tables, port 0 in the LOW field (see hyperram_ports.sv).
+    localparam [7*21-1:0] HR_PORT_BASES_7 =
+                           {21'd0,               // [6] debug reader (absolute addresses)
+                            FB_WORD_BASE,        // [5] FB read
+                            FB_WORD_BASE,        // [4] FB write
+                            ENSONIQ_WORD_BASE,   // [3] GLU sound-RAM write
+                            SHADOW_WORD_BASE,    // [2] shadow write
+                            SHADOW_WORD_BASE,    // [1] shadow read
+                            ENSONIQ_WORD_BASE};  // [0] DOC wavetable read
+    localparam [7*5-1:0]  HR_PORT_BURSTS_7 = {5'd4, 5'd8, 5'd4, 5'd4, 5'd4, 5'd4, 5'd4};
+
+    hyperram_ports_if #(
+        .NUM_PORTS        (NUM_DDR3_PORTS),
+        .PORT_BASE_ADDR   (HR_PORT_BASES_7),
+        .PORT_BURST_WORDS (HR_PORT_BURSTS_7),
+        .WIDE_WR_PORT     (FB_WRITE_PORT)
+    ) u_hr_ports (
+        .clk (clk_logic_w), .rst_n (hr_rst_n_w),
+        .ports (ddr3_mem_ports),
+        .wide_wr_data_hi (fb_wide_data_hi_w),
+        .hr_ready (hr_ready_w), .hr_init_done (hr_init_done_w),
+        .hr_req (hr_req_w), .hr_we (hr_we_w), .hr_addr (hr_addr_w), .hr_len (hr_len_w),
+        .hr_wdata (hr_wdata_w), .hr_wbe (hr_wbe_w),
+        .hr_wbuf_we (hr_wbuf_we_w), .hr_wbuf_idx (hr_wbuf_idx_w), .hr_wbuf_data (hr_wbuf_data_w), .hr_wbuf_be (hr_wbuf_be_w),
+        .hr_rvalid (hr_rvalid_w), .hr_rdata (hr_rdata_w), .hr_done (hr_done_w),
+        .dbg_req_pending (hr_pending_w), .dbg_state (hr_arb_state_w)
+    );
+    assign init_calib_complete_w = hr_init_done_w;
+
+    // DDR3-era status consumers (overlay, ESP32 debug registers) keep their
+    // names; the values are the HyperRAM equivalents (as on the a2p25).
+    // With the DDR3 IP also built (accelerator), its sequencer keeps the
+    // first three names and the overlay shows the DDR3's state there.
+`ifdef A2MEGA_NO_DDR3
+    wire [7:0]  ddr3_retry_cnt_r = hr_rd_timeouts_w[7:0];   // read timeouts (sticky count)
+    wire        ddr3_rst_n_r = hr_rst_n_w;
+    wire [1:0]  ddr3_seq_state_r = {hr_cal_ok_w, hr_rd_err_w};
+`elsif A2MEGA_GS_ACCEL
+    // DDR3 IP present: the accelerator's expansion memory is its client
+    // (u_acc_ports, GS_SOCKET section below).
+`else
+    // DDR3 IP present without a fabric client yet: command side idle.
+    assign ddr3_cmd_en_w      = 1'b0;
+    assign ddr3_cmd_w         = 3'd0;
+    assign ddr3_addr_w        = 29'd0;
+    assign ddr3_wr_data_en_w  = 1'b0;
+    assign ddr3_wr_data_end_w = 1'b0;
+    assign ddr3_wr_data_w     = 128'd0;
+    assign ddr3_wr_data_mask_w = 16'd0;
+`endif
+    wire [7:0]  ddr3_dbg_arb_state_w = {3'd0, hr_ready_w, hr_arb_state_w};
+    wire [NUM_DDR3_PORTS-1:0] ddr3_dbg_req_pending_w = hr_pending_w;
+    wire [NUM_DDR3_PORTS-1:0] ddr3_dbg_resp_ovfl_w = '0;
+    wire [31:0] ddr3_dbg_test_result_w = 32'd0;
+    wire        ddr3_dbg_test_done_w = hr_init_done_w;
+`endif
 
     // -----------------------------------------------------------------
     // Shared Framebuffer (480p via mem_port_if)
@@ -1623,6 +2038,7 @@ module top #(
         .debug             (),
         .wedge_suspect     (dp_wedge_w),
         .debug_drp_clk     (dp_drp_clk_w),
+        .refclk_out        (dp_refclk_w),
         .debug_errcnt0     (dp_errcnt0_w),
         .debug_errcnt1     (dp_errcnt1_w),
         .debug_sink_caps   (dp_sink_caps_w),
@@ -1697,13 +2113,50 @@ module top #(
     // =========================================================================
     // OSD text overlay — ESP32 menu/console text page (clk_pixel domain)
     // =========================================================================
-    // Painted over the framebuffer output (opaque when enabled), upstream of
-    // the DebugOverlay. The text page BSRAM lives in the ESP32 OSPI connector
-    // (XFER SPACE 1); its port B is clocked here in clk_pixel.
+    // Overlay builds only (see the Video section): painted over the
+    // framebuffer output (opaque when enabled), upstream of the DebugOverlay.
+    // The text page BSRAM lives in the ESP32 OSPI connector (XFER SPACE 1);
+    // its port B is clocked here in clk_pixel.
 
+    wire [23:0] osd_rgb_w;
+
+`ifdef A2MEGA_OSD_VIDEO_BANK
+    // Video-bank OSD: nothing is painted here. The two register stages the
+    // overlay had in the pixel path stay, so the picture keeps its place
+    // against the scanline stage, the DebugOverlay and the sync signals.
+    // The first one also blanks the picture (black) until the framebuffer
+    // holds a frame the generators wrote since the video reset: before that
+    // it holds the memory's power-up contents (FPGA configuration to the
+    // first frame, and after a machine reset). VIDEO_BLANK_VSYNCS frame
+    // starts: one to start a written frame, one to finish it, one of margin
+    // for the 1080p read side, which is not locked to the Apple II frame.
+    localparam [1:0] VIDEO_BLANK_VSYNCS = 2'd3;
+    reg       vblank_vs_q_r;
+    reg [1:0] vblank_vs_cnt_r;
+    reg       video_blank_r;
+    always @(posedge clk_logic_w or negedge video_reset_n_w) begin
+        if (!video_reset_n_w) begin
+            vblank_vs_q_r   <= 1'b0;
+            vblank_vs_cnt_r <= 2'd0;
+            video_blank_r   <= 1'b1;
+        end else begin
+            vblank_vs_q_r <= vsync_w;
+            if (vsync_w && !vblank_vs_q_r && vblank_vs_cnt_r != VIDEO_BLANK_VSYNCS)
+                vblank_vs_cnt_r <= vblank_vs_cnt_r + 2'd1;
+            video_blank_r <= (vblank_vs_cnt_r != VIDEO_BLANK_VSYNCS);
+        end
+    end
+    reg [1:0]  video_blank_px_s = 2'b11;     // clk_logic -> clk_pixel
+    reg [23:0] fb_rgb_osd_r, fb_rgb_osd2_r;
+    always @(posedge clk_pixel_w) begin
+        video_blank_px_s <= {video_blank_px_s[0], video_blank_r};
+        fb_rgb_osd_r  <= video_blank_px_s[1] ? 24'h000000 : fb_rgb_w;
+        fb_rgb_osd2_r <= fb_rgb_osd_r;
+    end
+    assign osd_rgb_w = fb_rgb_osd2_r;
+`else
     wire [10:0] osd_vram_addr_w;
     wire [7:0]  osd_vram_data_w;
-    wire [23:0] osd_rgb_w;
 
     // ESP32-controlled video interface (declared here because the OSD enable
     // is consumed in this section; driven by esp32_ospi_connector below)
@@ -1747,6 +2200,7 @@ module top #(
         .g_o        (osd_rgb_w[15:8]),
         .b_o        (osd_rgb_w[7:0])
     );
+`endif
 
     // =========================================================================
     // Scanline effect — ONE place, on the video+OSD composite, scale-aware
@@ -1992,8 +2446,9 @@ module top #(
     // (live-debugged failure). Matched 2FF-vs-2FF paths sample mid-window.
 
     // ESP32 control interfaces. The F18A GPU interface is a placeholder (the
-    // SuperSprite has its own tied-off instance); esp_video_control_if.enable
-    // gates the OSD text overlay.
+    // SuperSprite has its own tied-off instance). The video control interface
+    // is the renderer's own on the video-bank cores; on overlay builds it is
+    // esp_video_control_if, whose enable only gates the OSD text overlay.
     f18a_gpu_if esp_f18a_gpu_if();
 
     // =========================================================================
@@ -2034,6 +2489,36 @@ module top #(
     wire [5:0]   gs_trace_idx_w;   // bus-trace read index
     wire [23:0]  gs_trig_addr_w;   // trace trigger address
     wire [47:0]  gs_trace_w;       // {frozen, 0, wptr, entry}
+    wire         kbd_push_w, kbd_flush_w;   // keyboard injection for the accelerator (window 56/57)
+    wire [7:0]   kbd_data_w, kbd_stat_w;
+
+    // ... plus the HyperRAM read-eye calibration (bytes 24-29: {init_done, cal_ok, 0, rd_arrival[4:0]},
+    // cal_tap, cal_map[31:0]) so every core's eye width and chosen tap are readable on first boot
+    // (a narrow map or a tap at its edge rejects a roll before any screen is looked at, 2026-11-29)
+`ifdef A2MEGA_PSRAM_SPINE
+    // quasi-static, from the HyperRAM controller's clocks: two flops into clk_logic (the first farm on
+    // this source timed arr_cyc -> the window mux at the clk_mem period: -4.8 ns)
+    reg [47:0] dbg_slotcap_cal_s0, dbg_slotcap_cal_s1;
+    always @(posedge clk_logic_w) begin
+        dbg_slotcap_cal_s0 <= {hr_cal_map_w, hr_cal_tap_w, hr_init_done_w, hr_cal_ok_w, 1'b0, hr_rd_arrival_w};
+        dbg_slotcap_cal_s1 <= dbg_slotcap_cal_s0;
+    end
+    wire [47:0] dbg_slotcap_cal_w = dbg_slotcap_cal_s1;
+`else
+    wire [47:0] dbg_slotcap_cal_w = 48'h0;     // DDR3 cores: no HyperRAM calibration to show
+`endif
+`ifdef A2MEGA_SLOTCAP
+    wire [663:0] dbg_slotcap_w = {chk_fault_rec_w, chk_ok_prev_w, 4'd0, chk_fault_n_w, chk_first_ok_w,
+                                  4'd0, chk_level_w, chk_echo_w, chk_not_seen_w, chk_data_wrong_w, chk_m2b0_wrong_w, chk_m2sel_late_w,
+                                  chk_m2sel_missed_w, chk_ok_w, slotcap_addr_moved_cnt_w, slotcap_rw_late_cnt_w, dbg_slotcap_cal_w,
+                                  slotcap_text_ss_w, slotcap_noe1_hi_cnt_w, slotcap_nosel_b1_cnt_w, slotcap_late_cnt_w,
+                                  slotcap_nosel_cnt_w, slotcap_push_cnt_w, slotcap_e1_cnt_w, slotcap_sel_cnt_w};
+`else
+    // no slot-capture instrument in this core: only the text switches (byte 21, for the
+    // console's `screen`) and the PSRAM calibration bytes (22-27) are live in window 58;
+    // the counters and records read as zero and their logic is not built
+    wire [663:0] dbg_slotcap_w = {440'h0, dbg_slotcap_cal_w, slotcap_text_ss_w, 168'h0};
+`endif
 
     // Octal SPI connector instance
     esp32_ospi_connector #(
@@ -2053,7 +2538,11 @@ module top #(
 
         .slotmaker_config_if(slotmaker_config_if),
         .f18a_gpu_if(esp_f18a_gpu_if),
+`ifdef A2MEGA_OSD_VIDEO_BANK
+        .video_control_if(video_control_if),
+`else
         .video_control_if(esp_video_control_if),
+`endif
         .volumes(volumes),
         .hdd_volumes(hdd_volumes),
         .a2bus_control_if(a2bus_control_if),
@@ -2063,7 +2552,12 @@ module top #(
 
         .ddr3_ready_i(init_calib_complete_w),
         .a2_reset_n_i(a2_reset_n),
-        .a2_alive_i(~sleep_w),
+        // "machine powered and clocking": the PHI1 activity detector AND the
+        // 1.0a5 power rail. With the transceivers disabled by Q2 the PHI1
+        // input floats, so activity alone is not proof of a live machine.
+        .a2_alive_i(~sleep_w & bus_pwr_w),
+        .bus_pwr_i(bus_pwr_w),
+        .bus_pwr_raw_i(bus_pwr_raw_w),
         .gs_res_n_i(gs_res_n),
         .storage_settled_o(storage_settled_w),
 
@@ -2112,6 +2606,8 @@ module top #(
         .gs_trace_idx_o(gs_trace_idx_w),
         .gs_trig_addr_o(gs_trig_addr_w),
         .gs_trace_i(gs_trace_w),
+        .kbd_push_o(kbd_push_w), .kbd_data_o(kbd_data_w), .kbd_flush_o(kbd_flush_w), .kbd_stat_i(kbd_stat_w),
+        .dbg_slotcap_i(dbg_slotcap_w), .slotcap_clr_o(slotcap_clr_w), .slotcap_cfg_o(slotcap_cfg_w),
 
         .dbg_mem_addr_o(dbg_mem_addr_w),
         .dbg_mem_go_o(dbg_mem_go_w),
@@ -2128,7 +2624,11 @@ module top #(
         .scratch_o(),
         .mcu_ready_o(),
 
+`ifdef A2MEGA_OSD_VIDEO_BANK
+        .osd_clk_i(clk_logic_w),
+`else
         .osd_clk_i(clk_pixel_w),
+`endif
         .osd_addr_i(osd_vram_addr_w),
         .osd_data_o(osd_vram_data_w)
     );
@@ -2144,6 +2644,200 @@ module top #(
     // lands on a long-wire net; that is acceptable at 2.86 MHz - the routing
     // thrash first blamed on it was the core's inferred latch (see
     // hdl/twgs/65C816/README.md).  The core itself runs on PHI2.
+`ifdef A2MEGA_GS_ACCEL
+    // =================================================================
+    // S7: the in-socket 65C816 accelerator (hdl/twgs/gs_accel.sv), as the
+    // accelerator-only build (hdl/accel_only/accel_only_top.sv) wires it,
+    // with the DDR3 as ITS memory: the expansion banks 02-7F and the copy
+    // of the Mega II's RAM behind the near memory, through a two-port
+    // ddr3_ports of its own on the DDR3 IP (port 1 idle). The slot-side
+    // spine (framebuffer, shadow, DOC) is on the PSRAM. Clock 105 MHz
+    // (gowin_acc_pll): 110 did not hold with the DDR3 (scoping 10.7).
+    // =================================================================
+    wire clk_gs_w, gs_pll_lock_w;
+`ifdef A2MEGA_GS_ACCEL_100
+    gowin_acc_pll #(.MDIV(20)) i_gs_pll (.lock(gs_pll_lock_w), .clkout(clk_gs_w), .clkin(clk));   // 100 MHz (50 MHz steps)
+`else
+    gowin_acc_pll i_gs_pll (.lock(gs_pll_lock_w), .clkout(clk_gs_w), .clkin(clk));   // 105 MHz
+`endif
+
+    // control: connector (clk_logic) -> accelerator domain, quasi-static, two flops
+    reg [7:0]  gs_ctrl_s0, gs_ctrl_s1;
+    reg [3:0]  gs_oe_s0, gs_oe_s1;
+    reg [23:0] gs_rq_s0, gs_rq_s1;
+    reg [5:0]  gs_ti_s0, gs_ti_s1;
+    reg [4:0]  gs_ht_s0, gs_ht_s1;
+    always @(posedge clk_gs_w) begin
+        gs_ht_s0   <= gs_hold_tap_w;  gs_ht_s1   <= gs_ht_s0;
+        gs_ctrl_s0 <= gs_ctrl_w;      gs_ctrl_s1 <= gs_ctrl_s0;
+        gs_oe_s0   <= gs_out_extra_w; gs_oe_s1   <= gs_oe_s0;
+        gs_rq_s0   <= gs_trig_addr_w; gs_rq_s1   <= gs_rq_s0;
+        gs_ti_s0   <= gs_trace_idx_w; gs_ti_s1   <= gs_ti_s0;
+    end
+    // (a request counts only under the key: `gs trig` writes FF FF FF there)
+    wire rq_key_w = (gs_rq_s1[23:16] == 8'hA5);
+    // ... and the six mode bits it grants, registered once more: the key compare and the
+    // grant reached the PHY's issue-delay load in one clk (gs_rq_s1 -> u_phy/wait_cnt,
+    // -0.07..-1.03 ns on 138B rolls). Quasi-static (the firmware writes them, then reads);
+    // one clk more of a two-flop crossing.
+    reg [5:0] gs_cfg_r;
+    always @(posedge clk_gs_w) gs_cfg_r <= {6{rq_key_w}} & gs_rq_s1[5:0];
+
+    // the DDR3, alone on its arbiter: the full build's controller and clock
+    // crossing (ddr3_port_cdc), two ports with port 1 unused
+    mem_port_if #(.PORT_ADDR_WIDTH(22), .DATA_WIDTH(32), .DQM_WIDTH(4), .PORT_OUTPUT_WIDTH(32)) acc_mem_ports[0:1]();   // 16 MB: the IIgs physical map
+    ddr3_ports #(.NUM_PORTS(2), .PORT_ADDR_WIDTH(22), .DDR_ADDR_WIDTH(29), .PORT_BASE_ADDR('{22'h000000, 22'h000000})) u_acc_ports (
+        .clk_client(clk_gs_w), .clk_ddr(clk_x1_w), .rst(ddr3_ip_rst_w), .init_complete(ddr3_ip_calib_w),
+        .ports(acc_mem_ports), .wide_wr_data_hi(96'd0),
+        .cmd_ready(ddr3_cmd_ready_w), .cmd(ddr3_cmd_w), .cmd_en(ddr3_cmd_en_w), .addr(ddr3_addr_w),
+        .wr_data_rdy(ddr3_wr_data_rdy_w), .wr_data(ddr3_wr_data_w), .wr_data_en(ddr3_wr_data_en_w),
+        .wr_data_end(ddr3_wr_data_end_w), .wr_data_mask(ddr3_wr_data_mask_w),
+        .rd_data_valid(ddr3_rd_data_valid_w), .rd_data(ddr3_rd_data_w), .rd_data_end(ddr3_rd_data_end_w),
+        .dbg_req_pending(), .dbg_arb_state(), .dbg_resp_overflow(), .dbg_test_result(), .dbg_test_done()
+    );
+    assign acc_mem_ports[1].rd = 1'b0; assign acc_mem_ports[1].wr = 1'b0; assign acc_mem_ports[1].addr = '0;
+    assign acc_mem_ports[1].data = '0; assign acc_mem_ports[1].byte_en = '0; assign acc_mem_ports[1].burst = 1'b0;
+
+    wire [7:0]  gs_d_o_w;
+    wire        gs_d_oe_w;
+    assign gs_d = gs_d_oe_w ? gs_d_o_w : 8'bz;
+    wire [7:0]  acc_status_w, acc_mode_w;
+    assign sock_ph2_alive_w = acc_status_w[7];   // {ph2_alive, ...}
+    wire [31:0] acc_cycle_w, acc_word_w;
+    wire [15:0] acc_stall_w, acc_be_w, acc_per_w, acc_high_w, acc_verify_w;
+    wire [23:0] acc_last_w;
+    wire [4:0]  acc_flags_w;
+    wire [1:0]  acc_tstat_w;
+
+    // gs_accel's port on the arbiter's 32-bit words (accel_only_top.sv): a
+    // write is one byte of a word; a read is of the address's 16-byte line,
+    // the arbiter's burst read, handed over with its fourth word.
+    localparam bit ACC_LINE = 1'b1;
+`ifdef A2MEGA_GS_ACCEL_FAR_BRAM
+    localparam bit ACC_FAR_DDR  = 1'b0;   // both far memories in block RAM (128 blocks): the ROM image and banks 00/01,
+    localparam bit ACC_ROM_BRAM = 1'b0;   // as the accelerator-only card; only the expansion banks and E0/E1 on the DDR3
+`elsif A2MEGA_GS_ACCEL_ROM_BRAM
+    localparam bit ACC_FAR_DDR  = 1'b1;
+    localparam bit ACC_ROM_BRAM = 1'b1;   // the ROM image in block RAM (64 blocks); banks 00/01 on the DDR3
+`else
+    localparam bit ACC_FAR_DDR  = 1'b1;
+    localparam bit ACC_ROM_BRAM = 1'b0;   // the ROM image on the DDR3 too (FAR_DDR whole)
+`endif
+    wire        xm_req_w, xm_we_w;
+    wire [23:0] xm_addr_w;
+    wire [7:0]  xm_wdata_w;
+    wire        xm_take_w = xm_req_w & acc_mem_ports[0].available;
+    wire        xm_line_w = ACC_LINE & ~xm_we_w;
+    assign acc_mem_ports[0].rd      = xm_take_w & ~xm_we_w;
+    assign acc_mem_ports[0].wr      = xm_take_w &  xm_we_w;
+    assign acc_mem_ports[0].addr    = xm_line_w ? {xm_addr_w[23:4], 2'b00} : xm_addr_w[23:2];
+    assign acc_mem_ports[0].data    = {4{xm_wdata_w}};
+    assign acc_mem_ports[0].byte_en = 4'b0001 << xm_addr_w[1:0];
+    assign acc_mem_ports[0].burst   = xm_line_w;
+    reg [1:0]   xm_beat_r = '0;
+    reg [95:0]  xm_acc_r;
+    reg [127:0] xm_line_r;
+    reg         xm_rv_r = 1'b0;
+    always @(posedge clk_gs_w) begin
+        xm_rv_r <= 1'b0;
+        if (acc_mem_ports[0].ready) begin
+            xm_beat_r <= xm_beat_r + 1'b1;
+            if (xm_beat_r == 2'd3) begin xm_line_r <= {acc_mem_ports[0].q, xm_acc_r}; xm_rv_r <= 1'b1; end
+            else                   xm_acc_r[32 * xm_beat_r +: 32] <= acc_mem_ports[0].q;
+        end
+    end
+    // (the memory is ready: two flops into the accelerator's clock, quasi-static)
+    reg calib_g0 = 1'b0, calib_g1 = 1'b0;
+    always @(posedge clk_gs_w) begin calib_g0 <= ddr3_ip_calib_w; calib_g1 <= calib_g0; end
+
+    // keyboard injection: keys the ESP32 pushes through the connector's window (56/57,
+    // clk_logic), offered to the accelerator one at a time (gs_kbd_inject crosses
+    // the clocks); the accelerator returns them on reads of $C000 and takes them
+    // at $C010 (`gs type` on the telnet console)
+    wire        kbd_v_w, kbd_ack_w;
+    wire [7:0]  kbd_d_w;
+    wire [4:0]  kbd_cnt_w;
+    wire        kbd_full_w;
+    gs_kbd_inject #(.AW(4)) u_kbd (
+        .clk(clk_logic_w), .rst_n(device_reset_n_w),
+        .push_i(kbd_push_w), .push_d_i(kbd_data_w), .flush_i(kbd_flush_w),
+        .count_o(kbd_cnt_w), .full_o(kbd_full_w),
+        .head_v_o(kbd_v_w), .head_d_o(kbd_d_w), .ack_tgl_i(kbd_ack_w)
+    );
+    assign kbd_stat_w = {kbd_full_w, kbd_v_w, 1'b0, kbd_cnt_w};
+
+    // FAR_DDR: banks 00/01 and the ROM image are on the DDR3 too (no block-RAM far
+    // memories): the accelerator's 157 blocks become ~30 and it can be placed as one
+    // cluster beside its memory (docs/a2mega_psram_accel_placement.md, proposal 1).
+    gs_accel #(.EXP_DDR(1'b1), .EXP_BANKS(126), .NEAR_KW(9), .NEAR_LINE(ACC_LINE), .SLOW_COPY(ACC_LINE), .FAR_DDR(ACC_FAR_DDR), .ROM_BRAM(ACC_ROM_BRAM), .TRACE(1'b0)) u_acc (
+        .exp_ready_i(calib_g1), .m_req_o(xm_req_w), .m_ready_i(acc_mem_ports[0].available), .m_we_o(xm_we_w),
+        .m_addr_o(xm_addr_w), .m_wdata_o(xm_wdata_w), .m_rvalid_i(xm_rv_r), .m_rdata_i(xm_line_r),
+        .clk(clk_gs_w), .rst_n(device_reset_n_w & gs_pll_lock_w),
+        .arm_i(gs_ctrl_s1[0]), .listen_i(gs_ctrl_s1[2]), .out_extra_i(gs_oe_s1),
+        .cfg_fast_i(gs_cfg_r[0]), .cfg_cardmem_i(gs_cfg_r[1]),
+        .cfg_cxrom_i(gs_cfg_r[2]), .cfg_copy_i(gs_cfg_r[3]),
+        .cfg_slow_i(gs_cfg_r[4]), .cfg_rules_i(gs_cfg_r[5]),
+        .clear_i(gs_ctrl_s1[7]), .trace_freeze_i(gs_ctrl_s1[3]), .trace_rq_i(gs_rq_s1), .sweep_tap_i(gs_ht_s1),
+        .kbd_v_i(kbd_v_w), .kbd_d_i(kbd_d_w), .kbd_ack_o(kbd_ack_w),
+        .gs_ph2_i(gs_ph2), .gs_rdy_i(gs_rdy), .gs_irq_n_i(gs_irq_n), .gs_nmi_n_i(gs_nmi_n),
+        .gs_res_n_i(gs_res_n), .gs_abort_n_i(gs_abort_n), .gs_be_i(gs_be),
+        .gs_d_i(gs_d), .gs_d_o(gs_d_o_w), .gs_d_oe_o(gs_d_oe_w),
+        .gs_a_o(gs_a), .gs_rw_o(gs_rw), .gs_vp_o(gs_vp), .gs_rdy_out_o(gs_rdy_out),
+        .gs_d_dir_o(gs_d_dir), .gs_data_oe_n_o(gs_data_oe_n), .gs_addr_oe_n_o(gs_addr_oe_n),
+        .gs_ctl_oe_n_o(gs_oe_n),
+        .status_o(acc_status_w), .mode_o(acc_mode_w),
+        .cycle_count_o(acc_cycle_w), .stall_count_o(acc_stall_w), .be_count_o(acc_be_w),
+        .ph2_period_o(acc_per_w), .ph2_high_o(acc_high_w), .last_addr_o(acc_last_w),
+        .verify_count_o(acc_verify_w),
+        .tele_idx_i(gs_ti_s1), .tele_flags_o(acc_flags_w), .trace_stat_o(acc_tstat_w), .tele_word_o(acc_word_w),
+        .sock_wr_evt_o(acc_sw_evt_w), .sock_wr_pw_o(acc_sw_pw_w), .sock_wr_addr_o(acc_sw_addr_w), .sock_wr_data_o(acc_sw_data_w),
+        .sock_wr_prev_o(acc_sw_prev_w)
+    );
+
+    // the accelerator's socket writes against the slot capture (window 58 bytes 118-149, 2026-11-29).
+    // A2MEGA_SLOTCAP (the rb instrument core) builds the checker; without it the
+    // checker, apple_bus's and apple_memory's slot-cycle counters and gs_accel's
+    // socket-write queue have no load and leave the netlist (~2,600 LUT / 1,600
+    // REG with the window mux, 2026-12-05: the benchmax FAR_BRAM core lost the
+    // accelerator's near-memory cone to them, 93-123 violations on three seeds).
+`ifdef A2MEGA_SLOTCAP
+    slot_capture_check u_slotcap_check (
+        .clk_gs(clk_gs_w), .rst_gs_n(device_reset_n_w & gs_pll_lock_w),
+        .sock_wr_evt_i(acc_sw_evt_w), .sock_wr_pw_i(acc_sw_pw_w), .sock_wr_addr_i(acc_sw_addr_w), .sock_wr_data_i(acc_sw_data_w),
+        .sock_wr_prev_i(acc_sw_prev_w),
+        .clk(clk_logic_w), .rst_n(device_reset_n_w), .clr_i(slotcap_clr_w), .rec_all_i(slotcap_cfg_w[6]), .rec_ns_i(slotcap_cfg_w[5]),
+        .cyc_evt_i(cyc_evt_w), .cyc_addr_i(cyc_addr_w), .cyc_wr_i(cyc_wr_w), .cyc_m2sel_n_a_i(cyc_m2sel_n_a_w),
+        .cyc_m2sel_n_d_i(cyc_m2sel_n_d_w), .cyc_m2b0_q_i(cyc_m2b0_q_w), .cyc_m2b0_d_i(cyc_m2b0_d_w), .cyc_data_i(cyc_data_w),
+        .stamp_i(slotcap_stamp_w),
+        .ok_cnt_o(chk_ok_w), .m2sel_missed_cnt_o(chk_m2sel_missed_w), .m2sel_early_cnt_o(chk_m2sel_late_w),
+        .m2b0_wrong_cnt_o(chk_m2b0_wrong_w), .data_wrong_cnt_o(chk_data_wrong_w), .not_seen_cnt_o(chk_not_seen_w), .echo_cnt_o(chk_echo_w),
+        .fault_rec_o(chk_fault_rec_w), .fault_n_o(chk_fault_n_w), .first_ok_stamp_o(chk_first_ok_w), .ok_prev_o(chk_ok_prev_w),
+        .tl_trig_o(), .fifo_level_o(chk_level_w)
+    );
+`else
+    assign {chk_ok_w, chk_m2sel_missed_w, chk_m2sel_late_w, chk_m2b0_wrong_w, chk_data_wrong_w, chk_not_seen_w, chk_echo_w} = '0;
+    assign {chk_fault_rec_w, chk_fault_n_w, chk_first_ok_w, chk_ok_prev_w} = '0;
+    assign chk_level_w = 4'd0;   // (no checker in this core: window 58 shows the PSRAM calibration bytes only)
+`endif
+
+    // telemetry: accelerator domain -> connector domain (two flops per bit; a
+    // wide counter may tear between bytes, as the other debug counters do)
+    reg [159:0] gs_tele_s0, gs_tele_s1;
+    reg [31:0]  gs_word_s0, gs_word_s1;
+    reg [4:0]   gs_flags_s0, gs_flags_s1;
+    reg [1:0]   gs_tstat_s0, gs_tstat_s1;
+    always @(posedge clk_logic_w) begin
+        // STATUS bits 1:0 carry the SLOT-side /DMA and /RDY levels, as the S6 block
+        gs_tele_s0 <= {acc_last_w, acc_high_w, acc_per_w, {acc_mode_w, 8'h5A}, acc_verify_w, acc_be_w, acc_stall_w,
+                       acc_cycle_w, acc_status_w[7:2], a2_dma_n, a2_rdy_n};
+        gs_tele_s1 <= gs_tele_s0;
+        gs_word_s0 <= acc_word_w;     gs_word_s1 <= gs_word_s0;
+        gs_flags_s0 <= acc_flags_w;   gs_flags_s1 <= gs_flags_s0;
+        gs_tstat_s0 <= acc_tstat_w;   gs_tstat_s1 <= gs_tstat_s0;
+    end
+    assign gs_tele_w  = gs_tele_s1;
+    assign gs_trace_w = {gs_tstat_s1, 6'd0, 3'b000, gs_flags_s1, gs_word_s1};
+`else
     wire clk_gs_w, gs_pll_lock_w;
     gowin_gs_pll i_gs_pll (.lock(gs_pll_lock_w), .clkout(clk_gs_w), .clkin(clk));
 
@@ -2164,6 +2858,7 @@ module top #(
     assign gs_d = gs_d_oe_w ? gs_d_o_w : 8'bz;
 
     wire [7:0]  gs_status_w;
+    assign sock_ph2_alive_w = gs_status_w[7];    // {ph2_alive, ...}
     wire [31:0] gs_cycle_w;
     wire [15:0] gs_stall_w, gs_be_w, gs_hmis_w, gs_hsmp_w, gs_per_w, gs_high_w;
     wire [23:0] gs_last_w;
@@ -2218,10 +2913,42 @@ module top #(
         gs_twp_s1 <= gs_twp_s0;
     end
     assign gs_trace_w = {gs_twp_s1, gs_trace_data_w};
+    assign kbd_stat_w = 8'h00;
+    assign {chk_ok_w, chk_m2sel_missed_w, chk_m2sel_late_w, chk_m2b0_wrong_w, chk_data_wrong_w, chk_not_seen_w, chk_echo_w} = '0;
+    assign {chk_fault_rec_w, chk_fault_n_w, chk_first_ok_w, chk_ok_prev_w} = '0;
+    assign chk_level_w = 4'd0;   // (no accelerator: no socket writes to check)
+     // (no accelerator: no keyboard queue)
+`endif  // A2MEGA_GS_ACCEL
 `else
     assign gs_tele_w = 160'd0;
     assign gs_trace_w = 48'd0;
+    assign kbd_stat_w = 8'h00;
+    assign {chk_ok_w, chk_m2sel_missed_w, chk_m2sel_late_w, chk_m2b0_wrong_w, chk_data_wrong_w, chk_not_seen_w, chk_echo_w} = '0;
+    assign {chk_fault_rec_w, chk_fault_n_w, chk_first_ok_w, chk_ok_prev_w} = '0;
+    assign chk_level_w = 4'd0;   // (no accelerator: no socket writes to check)
+    assign sock_ph2_alive_w = 1'b0;   // (no socket)
+
 `endif
+
+    // The socket's PHI2 detector (gs_socket_phy ph2_alive, clk_gs) says this
+    // card is in a IIgs as soon as the machine's clock runs, also while it is
+    // held in reset - long before gs_autodetect can tell from the running
+    // machine. Latched until FPGA reset and fed to apple_bus's sw_gs, so the
+    // IIgs palette (OSD, border) and the IIgs bus behaviour hold from the first
+    // frame. Without the ribbon it stays low and the autodetect decides.
+    reg [1:0] sock_ph2_s;
+    reg       sock_gs_seen_r;
+    always @(posedge clk_logic_w or negedge device_reset_n_w) begin
+        if (!device_reset_n_w) begin
+            sock_ph2_s     <= 2'b00;
+            sock_gs_seen_r <= 1'b0;
+        end else begin
+            sock_ph2_s <= {sock_ph2_s[0], sock_ph2_alive_w};
+            if (sock_ph2_s[1])
+                sock_gs_seen_r <= 1'b1;
+        end
+    end
+    assign sock_gs_seen_w = sock_gs_seen_r;
 
     /*
     // Data bus IOBUF instantiation

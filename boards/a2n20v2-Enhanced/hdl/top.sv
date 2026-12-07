@@ -964,6 +964,7 @@ module top #(
         .RESYNC_THRESHOLD(2)
     ) scan_timer (
         .a2bus_if(a2bus_if),
+        .reset_n_i(a2bus_if.system_reset_n),
         .scanline_o(scanline_w),
         .hsync_o(hsync_w),
         .vsync_o(vsync_w),

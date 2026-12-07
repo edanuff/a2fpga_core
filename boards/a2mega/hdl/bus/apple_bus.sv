@@ -81,7 +81,55 @@ module apple_bus #(
     // pulls the Apple II RESET low; 0 releases it.
     input reset_hold_i,
 
-    output sleep_o
+    output sleep_o,
+
+    // Slot-capture instrumentation (2026-11-29, the GS/OS desktop dashes:
+    // posted-write cycles the slot capture misses). Sticky counters of write
+    // cycles in $2000-$9FFF as this module samples them, cleared by
+    // slotcap_clr_i (OSPI window 58, bit 7). apple_memory counts the cycles
+    // that pass M2SEL and E1; these are the ones that do NOT pass M2SEL:
+    //   nosel: /M2SEL read HIGH at the address sample (ADDR_COUNT) - the
+    //          cycle is dropped as "not ours" before apple_memory sees it
+    //   late:  of those, /M2SEL read LOW at the data sample (DATA_COUNT) -
+    //          M2SEL arrived after the address sample (a late-M2SEL loss)
+    // raw_at_data_o = {/M2SEL, M2B0} re-sampled at DATA_COUNT, valid in the
+    // clock data_in_strobe is high, so apple_memory can record them beside
+    // the values it decodes from.
+    input         slotcap_clr_i,
+    // M2B0 sample point, runtime (window 60, power-up 0 = exactly the parameter path):
+    //   m2b0_mode_i = 0: as the M2B0_PHASE_SAMPLE parameter says (a2mega: the raw pin at the Q3 fall in PH1)
+    //   m2b0_mode_i = 1: the 2FF-synchronised pin latched when phase_cycles_r == m2b0_count_i in PH1
+    //                    (the synchroniser's two clocks: a count N reads the pin as it was ~(N-2) clocks
+    //                    after the PH1 rise the phase counter started on)
+    input         m2b0_mode_i,
+    input  [5:0]  m2b0_count_i,
+    output [15:0] cycle_stamp_o,       // free-running count of PH1 rises (the fault records' time stamp)
+    output [23:0] dbg_wr_nosel_cnt_o,
+    output [23:0] dbg_wr_late_cnt_o,
+    // nosel cycles with M2B0 = 1 at the Q3 sample: a bank-01 write the FPI did not tag
+    // (or whose /M2SEL the card never saw) - the class the dirty launcher transition's
+    // last NOSEL record fell in (2026-11-29 evening)
+    output [23:0] dbg_wr_nosel_b1_cnt_o,
+    // the FIRST nosel cycle with M2B0 = 1 after a clear: its record {valid, m2b0_r, /M2SEL@data,
+    // M2B0@data, 4'b0, data, addr} (a count only otherwise: M2B0 is a Mega-II-cycle pulse, so the
+    // class is not selective for bank-01 writes)
+    // RW_LATE: in-range cycles with /M2SEL low at the address sample where R/W read HIGH there (latched as a
+    // read: in no counter) and LOW at the data sample; ADDR_MOVED: qualified writes whose address pins at the
+    // data sample differ from the latched address
+    output [23:0]  dbg_rw_late_cnt_o,
+    output [23:0]  dbg_addr_moved_cnt_o,
+    // every slot cycle as this module sampled it, one clk after DATA_COUNT (slot_capture_check scores
+    // the socket's writes against it): the latched address and R/W, /M2SEL at the address sample and at
+    // the data sample, M2B0 at its latch and at the data sample, the data pins at the data sample
+    output         cyc_evt_o,
+    output [15:0]  cyc_addr_o,
+    output         cyc_wr_o,
+    output         cyc_m2sel_n_a_o,
+    output         cyc_m2sel_n_d_o,
+    output         cyc_m2b0_q_o,
+    output         cyc_m2b0_d_o,
+    output [7:0]   cyc_data_o,
+    output [1:0]  dbg_raw_at_data_o
 
 );
 
@@ -177,14 +225,25 @@ module apple_bus #(
 
     reg m2b0_r;
     reg [5:0] phase_cycles_r = 0;
+    reg m2b0_latch_r = 1'b0;           // the clk m2b0_r was latched in (a row of the raw-pin timeline)
+    wire a2_m2b0_w;                    // the 2FF-synchronised pin
+    cdc_2ff cdc_2ff_m2b0 (.clk(a2bus_if.clk_logic), .i(a2_gs ? a2_mb20 : 1'b0), .o(a2_m2b0_w));
+    wire m2b0_count_hit_w = a2bus_if.phi1 && (phase_cycles_r == (m2b0_mode_i ? m2b0_count_i : 6'(M2B0_COUNT)));
     generate if (M2B0_PHASE_SAMPLE) begin : g_m2b0_phase
-        wire a2_m2b0_w;
-        cdc_2ff cdc_2ff_m2b0 (.clk(a2bus_if.clk_logic), .i(a2_gs ? a2_mb20 : 1'b0), .o(a2_m2b0_w));
-        always @(posedge a2bus_if.clk_logic)
-            if (a2bus_if.phi1 && (phase_cycles_r == M2B0_COUNT)) m2b0_r <= a2_m2b0_w;
+        always @(posedge a2bus_if.clk_logic) begin
+            m2b0_latch_r <= m2b0_count_hit_w;
+            if (m2b0_count_hit_w) m2b0_r <= a2_m2b0_w;
+        end
     end else begin : g_m2b0_q3
-        always @(posedge a2bus_if.clk_logic)
-            if (a2bus_if.phi1 && a2bus_if.clk_q3_negedge) m2b0_r <= a2_gs ? a2_mb20 : 1'b0;
+        always @(posedge a2bus_if.clk_logic) begin
+            if (m2b0_mode_i) begin
+                m2b0_latch_r <= m2b0_count_hit_w;
+                if (m2b0_count_hit_w) m2b0_r <= a2_m2b0_w;
+            end else begin
+                m2b0_latch_r <= a2bus_if.phi1 && a2bus_if.clk_q3_negedge;
+                if (a2bus_if.phi1 && a2bus_if.clk_q3_negedge) m2b0_r <= a2_gs ? a2_mb20 : 1'b0;
+            end
+        end
     end endgenerate
     assign a2bus_if.m2b0 = m2b0_r; 
 
@@ -241,6 +300,68 @@ module apple_bus #(
     end
 
     assign a2bus_if.data_in_strobe = data_in_strobe_r;
+
+    // ---- slot-capture instrumentation (see the port comment)
+    reg [1:0]  raw_at_data_r = 2'b00;          // {/M2SEL, M2B0} at DATA_COUNT
+    reg [23:0] wr_nosel_cnt_r = 24'd0, wr_late_cnt_r = 24'd0, wr_nosel_b1_cnt_r = 24'd0;
+    wire wr_2000_9fff_w = !rw_n_r && (addr_r[15:13] inside {3'b001, 3'b010, 3'b011, 3'b100});
+    always @(posedge a2bus_if.clk_logic) begin
+        if (a2_data_in_valid_w)
+            raw_at_data_r <= {a2_m2sel_n, a2_mb20};
+    end
+    always @(posedge a2bus_if.clk_logic or negedge device_reset_n_i) begin
+        if (!device_reset_n_i) begin
+            wr_nosel_cnt_r  <= 24'd0;
+            wr_late_cnt_r   <= 24'd0;
+            wr_nosel_b1_cnt_r <= 24'd0;
+        end else if (slotcap_clr_i) begin
+            wr_nosel_cnt_r  <= 24'd0;
+            wr_late_cnt_r   <= 24'd0;
+            wr_nosel_b1_cnt_r <= 24'd0;
+        end else if (a2_data_in_valid_w && a2_gs && wr_2000_9fff_w && m2sel_n_r) begin
+            wr_nosel_cnt_r <= wr_nosel_cnt_r + 24'd1;
+            if (!a2_m2sel_n) wr_late_cnt_r <= wr_late_cnt_r + 24'd1;
+            if (m2b0_r) wr_nosel_b1_cnt_r <= wr_nosel_b1_cnt_r + 24'd1;
+        end
+    end
+    // ---- RW_LATE, ADDR_MOVED, the slot-cycle stamp
+    reg [15:0]  cycle_stamp_r = 16'd0;
+    always @(posedge a2bus_if.clk_logic) if (a2bus_if.phi1_posedge) cycle_stamp_r <= cycle_stamp_r + 16'd1;
+    assign cycle_stamp_o = cycle_stamp_r;
+    reg [23:0]  rw_late_cnt_r = 24'd0, addr_moved_cnt_r = 24'd0;
+    wire in_range_w = (addr_r[15:10] inside {6'b000001, 6'b000010}) || (addr_r[15:13] inside {3'b001, 3'b010, 3'b011, 3'b100});
+    always @(posedge a2bus_if.clk_logic or negedge device_reset_n_i) begin
+        if (!device_reset_n_i) begin
+            rw_late_cnt_r <= 24'd0; addr_moved_cnt_r <= 24'd0;
+        end else if (slotcap_clr_i) begin
+            rw_late_cnt_r <= 24'd0; addr_moved_cnt_r <= 24'd0;
+        end else if (a2_data_in_valid_w && a2_gs && in_range_w && !m2sel_n_r) begin
+            if (rw_n_r && !a2_rw_n_i)         rw_late_cnt_r    <= rw_late_cnt_r + 24'd1;
+            if (!rw_n_r && (a2_a_i != addr_r)) addr_moved_cnt_r <= addr_moved_cnt_r + 24'd1;
+        end
+    end
+    assign dbg_rw_late_cnt_o = rw_late_cnt_r;
+    assign dbg_addr_moved_cnt_o = addr_moved_cnt_r;
+
+    // ---- the slot cycle as sampled (see the port comment)
+    reg        cyc_evt_r = 1'b0, cyc_wr_r = 1'b0, cyc_m2sel_n_a_r = 1'b1, cyc_m2sel_n_d_r = 1'b1, cyc_m2b0_q_r = 1'b0, cyc_m2b0_d_r = 1'b0;
+    reg [15:0] cyc_addr_r = 16'h0;
+    reg [7:0]  cyc_data_r = 8'h0;
+    always @(posedge a2bus_if.clk_logic) begin
+        cyc_evt_r <= a2_data_in_valid_w && a2_gs;
+        if (a2_data_in_valid_w) begin
+            cyc_addr_r <= addr_r; cyc_wr_r <= !rw_n_r; cyc_m2sel_n_a_r <= m2sel_n_r; cyc_m2sel_n_d_r <= a2_m2sel_n;
+            cyc_m2b0_q_r <= m2b0_r; cyc_m2b0_d_r <= a2_mb20; cyc_data_r <= a2_d_i;
+        end
+    end
+    assign cyc_evt_o = cyc_evt_r; assign cyc_addr_o = cyc_addr_r; assign cyc_wr_o = cyc_wr_r;
+    assign cyc_m2sel_n_a_o = cyc_m2sel_n_a_r; assign cyc_m2sel_n_d_o = cyc_m2sel_n_d_r;
+    assign cyc_m2b0_q_o = cyc_m2b0_q_r; assign cyc_m2b0_d_o = cyc_m2b0_d_r; assign cyc_data_o = cyc_data_r;
+
+    assign dbg_wr_nosel_cnt_o  = wr_nosel_cnt_r;
+    assign dbg_wr_late_cnt_o   = wr_late_cnt_r;
+    assign dbg_wr_nosel_b1_cnt_o = wr_nosel_b1_cnt_r;
+    assign dbg_raw_at_data_o   = raw_at_data_r;
 
     reg [6:0] cycle_timer_r = 0;
     reg extended_cycle_r = 0;

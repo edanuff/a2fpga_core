@@ -10,7 +10,7 @@
 #              "syn" (synthesis only)
 #
 # Environment:
-#   GW_SH     path to gw_sh (default: macOS GowinIDE location)
+#   GW_SH     path to gw_sh (default: macOS GowinIDE.app, or gw_sh on PATH / /opt/gowin/IDE/bin/gw_sh on Linux)
 #   GPRJ      project file name to use when a board dir has more than one
 #             .gprj (e.g. GPRJ=a2n20v2_enhanced_dualrate.gprj); default is
 #             the first one alphabetically
@@ -44,7 +44,28 @@ set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 here="$(cd "$(dirname "$0")" && pwd)"
-GW_SH="${GW_SH:-/Applications/GowinIDE.app/Contents/Resources/Gowin_EDA/IDE/bin/gw_sh}"
+if [[ -z "${GW_SH:-}" ]]; then
+    case "$(uname -s)" in
+        Darwin) GW_SH=/Applications/GowinIDE.app/Contents/Resources/Gowin_EDA/IDE/bin/gw_sh ;;
+        *)      GW_SH="$(command -v gw_sh || echo /opt/gowin/IDE/bin/gw_sh)" ;;
+    esac
+fi
+
+# Linux: gw_sh is a Qt app even headless. Without a platform it aborts ("no Qt
+# platform plugin could be initialized"), and desktop session vars pull in
+# system Qt plugins (ibus/accessibility) built against a different Qt than the
+# one Gowin bundles ("Cannot mix incompatible Qt library"). Run it offscreen
+# with those cleared. (Also: Gowin's bundled IDE/lib/libfreetype.so.6 must be
+# moved aside on Ubuntu 24.04 — see docs/setup-gowin-cli.md.)
+if [[ "$(uname -s)" == "Linux" ]]; then
+    export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}"
+    unset QT_IM_MODULE QT_ACCESSIBILITY
+    # Gowin's Linux gw_sh has a bogus compiled-in Tcl library path
+    # (./tcl8.6.5/library), so script-defined commands such as `clock` (used by
+    # prebuild.tcl) are missing. Point it at the copy Gowin bundles.
+    gw_tcl_lib="$(dirname "$GW_SH")/../lib/tcl8.6"
+    [[ -z "${TCL_LIBRARY:-}" && -f "$gw_tcl_lib/init.tcl" ]] && export TCL_LIBRARY="$gw_tcl_lib"
+fi
 
 board="${1:-}"
 stage="${2:-all}"
@@ -246,6 +267,17 @@ if [[ "$stage" == "all" ]]; then
             exit 4
         fi
         echo "   OK: 0 violations. (Confirm Fmax >= constraint for each clock in the report.)"
+        # PSRAM/HyperRAM write pins (CK against DQ/RWDS): the analyzer cannot
+        # relate output pins to each other, so an SDC that asks for the
+        # per-pin reports gets this check as part of the gate (see
+        # tools/hr_pin_check.py and the end of boards/a2mega/hdl/a2mega_138b.sdc).
+        if grep -q 'get_ports {hr_ck hr_cs_n' "$tr"; then
+            echo
+            if ! python3 "$here/hr_pin_check.py" "$tr"; then
+                echo "   !! PSRAM WRITE-PIN CHECK FAILED — build is NOT clean."
+                exit 4
+            fi
+        fi
     else
         echo "   Timing report not found at $tr — verify the PnR step completed."
         exit 4

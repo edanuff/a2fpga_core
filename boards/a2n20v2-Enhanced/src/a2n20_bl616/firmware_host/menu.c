@@ -57,7 +57,6 @@ typedef enum {
  * or mi_add() silently overwrites the last row. */
 #define MENU_MAX_ITEMS (DISK_LIST_MAX + 8)
 #define MENU_LABEL_LEN 38          /* full row when the value is empty */
-#define MENU_VALUE_COL 26          /* label clip when a value is shown */
 #define MENU_VALUE_LEN 12
 
 typedef struct menu_item {
@@ -156,11 +155,18 @@ static void paint(void)
         char val[MENU_VALUE_LEN + 2];
         selectable_hint(m, val, sizeof(val));
         char line[41];
-        if (val[0])
-            snprintf(line, sizeof(line), " %-*.*s%*.*s ",
-                     MENU_VALUE_COL, MENU_VALUE_COL, m->label,
-                     40 - 2 - MENU_VALUE_COL, MENU_VALUE_LEN, val);
-        else
+        if (val[0]) {
+            /* Value right-aligned at the edge; the label gets every column
+             * the value doesn't use (min. one space between them). A fixed
+             * 26-column label clip cut short labels like the slot screen's
+             * "SAVE (APPLIES AT NEXT BOOT)" even though its value is "*". */
+            int vlen = (int)strlen(val);
+            if (vlen > MENU_VALUE_LEN)
+                vlen = MENU_VALUE_LEN;
+            int lw = MENU_LABEL_LEN - vlen - 1;
+            snprintf(line, sizeof(line), " %-*.*s %*.*s ",
+                     lw, lw, m->label, vlen, vlen, val);
+        } else
             snprintf(line, sizeof(line), " %-38.38s ", m->label);
         put_row(ROW_ITEMS_TOP + i, line, idx == cur);
     }
@@ -445,7 +451,9 @@ static void slots_build(void)
             mark = '!';
         else if (s_slot_draft[i] != settings()->slot_cards[i])
             mark = '*';
-        snprintf(label, sizeof(label), "%cSLOT %d (NOW:%s)", mark, i,
+        /* worst case "*SLOT 7 NOW:MOCKINGBOARD" + gap + 12-char draft
+         * value = 37 of the 38 columns */
+        snprintf(label, sizeof(label), "%cSLOT %d NOW:%s", mark, i,
                  card_name(slot_live_card(i)));
         menu_item_t *m = mi_add(MI_CHOICE, label, card_name(s_slot_draft[i]));
         m->on_change = slots_change;
@@ -994,7 +1002,7 @@ static void fpga_install(int id)
     put_row(4,  "  THE SCREEN WILL GO COMPLETELY DARK    ", false);
     put_row(5,  "  FOR ONE TO TWO MINUTES WHILE THE      ", false);
     put_row(6,  "  NEW CORE IS WRITTEN. THIS IS NORMAL.  ", false);
-    put_row(9,  "  THE BOARD THEN RESTARTS BY ITSELF     ", false);
+    put_row(9,  "  THE APPLE II THEN RESTARTS BY ITSELF  ", false);
     put_row(10, "  INTO THE NEW CORE.                    ", false);
     put_row(13, "  IF NOTHING APPEARS AFTER THREE        ", false);
     put_row(14, "  MINUTES, POWER OFF AND ON. IF STILL   ", false);
@@ -1269,8 +1277,28 @@ void menu_request_menu_view(void)
     s_req_menu_view = true;
 }
 
+/* FPGA UPDATE finished and the new core is running with the MCU still up
+ * (no restart -- see fpgaupdate.c). Called from the disk thread; consumed on
+ * the next menu_input tick, which is the only place the install freeze can
+ * be lifted without racing the menu's own state. */
+static volatile bool s_req_fpga_done;
+
+void menu_fpga_reloaded(void)
+{
+    s_req_fpga_done = true;
+}
+
 void menu_input(uint16_t buttons)
 {
+    if (s_req_fpga_done) {
+        s_req_fpga_done = false;
+        s_fw_installing = false;
+        s_depth = 0;                 /* back to MAIN MENU for next time, */
+        s_cursor[0] = 0;             /* highlight on its first row       */
+        s_scroll[0] = 0;
+        enter_view(VIEW_APPLE);      /* the Apple II reboots into the new core */
+    }
+
     if (s_fw_installing)
         return;   /* install page owns the screen until the MCU stops */
 

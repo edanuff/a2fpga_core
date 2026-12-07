@@ -519,6 +519,35 @@ module framebuffer_1080p #(
         cy0_r <= hdmi_cy;
     end
 
+    // Tracker line clock, advanced into mid-blanking (12-05, the SHR
+    // "left-edge droop"). hdmi_cy steps at the cx wrap (2199 -> 0), and the
+    // tracker below settles ~4 cycles after the line it sees changes. The
+    // read address for display pixel 0 is formed H_TRIGGER_LEAD+3 cycles
+    // BEFORE that pixel — for the borderless 640-wide SHR frame that is in
+    // the previous raster line's blanking (trigger at cx 2188), so the first
+    // ~14 pixels of every raster line were read with the PREVIOUS line's
+    // bank / v_active: at each source-line boundary the left edge showed the
+    // line above for one raster line (and the first/last active lines had
+    // a 14-px stub of border / image). The Apple modes hid it in their
+    // 120-px borders. The tracker now steps on cy_trk_r, which takes the
+    // NEXT line number at cx == TRK_ADVANCE_X: after the last active read
+    // address of the line (cx ~1910 in SHR) and well before the earliest
+    // trigger (2188 SHR, 108 Apple). Every tracker relation (sequential
+    // lines, the == form of the border/lead flags, the cy==0 reset) is
+    // unchanged — the whole tracker just runs (2200 - TRK_ADVANCE_X)
+    // cycles early, and the fetch pacing CDC with it.
+    localparam integer HDMI_V_TOTAL  = 1125;
+    localparam integer TRK_ADVANCE_X = 2048;
+    reg [10:0] cy_nxt_r  = 11'd0;
+    reg        trk_adv_r = 1'b0;
+    reg [10:0] cy_trk_r  = 11'd0;
+    always @(posedge clk_pixel) begin
+        cy_nxt_r  <= (cy0_r == 11'(HDMI_V_TOTAL - 1)) ? 11'd0 : cy0_r + 11'd1;
+        trk_adv_r <= (cx0_r == 12'(TRK_ADVANCE_X - 1));
+        if (trk_adv_r)
+            cy_trk_r <= cy_nxt_r;
+    end
+
     // Pre-registered line-event flags (structural timing, 08-31): the raw
     // compares (cy == v_border / v_border-LEAD, fb_line == height-1) fed the
     // tracker CEs directly and were the persistent clk_pix violation family
@@ -544,8 +573,8 @@ module framebuffer_1080p #(
     // have put every vertical event one raster line early.)
     reg at_border_nxt_r, at_lead_nxt_r, fb_line_last_r;
     always @(posedge clk_pixel) begin
-        at_border_nxt_r <= (cy0_r == v_border_px_r);
-        at_lead_nxt_r   <= (cy0_r == v_border_px_r - 11'(PREFETCH_LEAD_LINES));
+        at_border_nxt_r <= (cy_trk_r == v_border_px_r);
+        at_lead_nxt_r   <= (cy_trk_r == v_border_px_r - 11'(PREFETCH_LEAD_LINES));
         fb_line_last_r  <= (fb_line_px_r == fb_height_px_r[8:0] - 9'd1);
     end
 
@@ -573,9 +602,9 @@ module framebuffer_1080p #(
     reg d_zero_q = 1'b0, d_border_q = 1'b0, d_lead_q = 1'b0, d_step_q = 1'b0;
     reg d_phlast_q = 1'b0, d_linelast_q = 1'b0;
     always @(posedge clk_pixel) begin
-        cy_prev_px_r    <= cy0_r;
-        cy_changed_px_r <= (cy0_r != cy_prev_px_r);
-        cy_zero_px_r    <= (cy0_r == 11'd0);
+        cy_prev_px_r    <= cy_trk_r;
+        cy_changed_px_r <= (cy_trk_r != cy_prev_px_r);
+        cy_zero_px_r    <= (cy_trk_r == 11'd0);
         // decision stage (values as the tracker used to read them)
         evt_q        <= cy_changed_px_r;
         d_zero_q     <= cy_zero_px_r;
