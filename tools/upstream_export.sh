@@ -8,22 +8,34 @@
 #   tools/upstream_export.sh --rev <commit>  # export a different commit (e.g. the squash commit)
 #   tools/upstream_export.sh --keep          # keep the export worktree and commit it on an
 #                                            # orphan branch (upstream-export) for review/push
-#   tools/upstream_export.sh --strict        # also fail on '/Users/' outside the documentation
+#   tools/upstream_export.sh --onto <ref>    # commit the filtered tree as ONE commit whose
+#                                            # parent is <ref> (e.g. upstream/main) on branch
+#                                            # 'upstream-export', so it can be opened as a PR
+#   tools/upstream_export.sh --branch <name> # branch name for --keep / --onto
+#   tools/upstream_export.sh --message-file <f>  # commit message for --onto
+#   tools/upstream_export.sh --lenient       # do not fail on '/Users/' outside the docs
 #
-# Nothing is pushed. With --keep the result is a detached worktree whose index holds
-# the filtered tree, committed on branch 'upstream-export'; push it yourself after review:
-#   git push upstream upstream-export:<target-branch>
+# Nothing is pushed. With --onto (or --keep) the filtered tree is committed on branch
+# 'upstream-export'; push it yourself after review:
+#   git push origin upstream-export:<pr-branch>
 set -euo pipefail
 
 REV=HEAD
 KEEP=0
-STRICT=0
+STRICT=1
+ONTO=
+BRANCH=upstream-export
+MSGFILE=
 while [ $# -gt 0 ]; do
   case "$1" in
     --rev) REV="$2"; shift 2 ;;
     --keep) KEEP=1; shift ;;
     --strict) STRICT=1; shift ;;
-    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+    --lenient) STRICT=0; shift ;;
+    --onto) ONTO="$2"; shift 2 ;;
+    --branch) BRANCH="$2"; shift 2 ;;
+    --message-file) MSGFILE="$2"; shift 2 ;;
+    -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -91,7 +103,7 @@ if [ -n "$OTHER_HITS" ]; then
   if [ "$STRICT" -eq 1 ]; then
     echo "  FAIL (--strict): '/Users/' outside the documentation:"; FAIL=1
   else
-    echo "  warning: '/Users/' outside the documentation (not gated; use --strict to fail):"
+    echo "  warning: '/Users/' outside the documentation (--lenient, not gated):"
   fi
   echo "$OTHER_HITS" | sed 's/^/    /'
 fi
@@ -114,10 +126,27 @@ if [ "$FAIL" -ne 0 ]; then
 fi
 echo "export gates passed."
 
-if [ "$KEEP" -eq 1 ]; then
-  git -C "$EXPORT" checkout --quiet --orphan upstream-export
+if [ -n "$ONTO" ]; then
+  # One commit carrying the filtered tree, parented on $ONTO: a PR against upstream
+  # then shows exactly the difference between upstream and the filtered fork.
+  PARENT=$(git -C "$REPO" rev-parse --verify "$ONTO^{commit}")
+  if ! git -C "$REPO" merge-base --is-ancestor "$PARENT" "$SHA"; then
+    echo "$ONTO is not an ancestor of $SHA: merge it into the fork first, or the export would revert it." >&2
+    exit 1
+  fi
+  TREE=$(git -C "$EXPORT" write-tree)
+  if [ -n "$MSGFILE" ]; then
+    COMMIT=$(git -C "$REPO" commit-tree "$TREE" -p "$PARENT" -F "$MSGFILE")
+  else
+    COMMIT=$(git -C "$REPO" commit-tree "$TREE" -p "$PARENT" -m "Upstream export of $SHA (UPSTREAM_EXCLUDE.txt applied)")
+  fi
+  git -C "$REPO" branch -f "$BRANCH" "$COMMIT"
+  echo "branch '$BRANCH' -> $(git -C "$REPO" rev-parse --short "$COMMIT") (parent $ONTO $(git -C "$REPO" rev-parse --short "$PARENT"))."
+  git -C "$REPO" diff --shortstat "$PARENT" "$COMMIT"
+elif [ "$KEEP" -eq 1 ]; then
+  git -C "$EXPORT" checkout --quiet --orphan "$BRANCH"
   git -C "$EXPORT" commit --quiet -m "Upstream export of $SHA (UPSTREAM_EXCLUDE.txt applied)"
-  echo "export worktree kept at $EXPORT on orphan branch 'upstream-export' ($(git -C "$EXPORT" rev-parse --short HEAD))."
+  echo "export worktree kept at $EXPORT on orphan branch '$BRANCH' ($(git -C "$EXPORT" rev-parse --short HEAD))."
   echo "review it, then push it yourself; remove with: git worktree remove --force $EXPORT"
 else
   echo "dry run: export worktree removed. Re-run with --keep to retain it."
