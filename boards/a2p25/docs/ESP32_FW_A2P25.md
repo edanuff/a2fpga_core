@@ -197,6 +197,52 @@ make BOARD_REV=225 PORT=/dev/cu.usbmodemXXXX upload
     shows it needs ~4,060 B); `ipc0` once around the adapter attaching, **open**
     (1 KB stack fixed by the precompiled libs, 88 B headroom).
 
+- **CC Ra/Rd fix on the a2p25 (2026-12-07, verified on the bench):** the a2mega
+  1.0a5 bench of 2026-11-27 found that `usbc_port.c` took the FUSB302 DRP
+  toggle's "source on CC1/CC2" at face value; the toggle settles on a cable's
+  Ra (VCONN side) as readily as on the sink's Rd, so in one plug orientation
+  the card transmitted PD into the Ra pin forever (`SOURCE-WAIT-REQUEST`,
+  every Source_Caps a TXFL, no picture). The a2p25 showed the same symptom
+  on the Fangor (cold = nothing, "after a Mac session" = picture; it was the
+  orientation). Fix = commit 8e6a9d80 (toggle off after a source settle,
+  measure both CC pins, use the one carrying Rd, Ra-only → quiet re-toggle;
+  host tests T13-T15; telnet line command `fusb [reg [val]]`), on fork main
+  since the 2026-12-07 merge (650b7bda).
+  - **Build of record:** `make BOARD_REV=225 DP_TEST=0 compile` from a clean
+    `build/` at 650b7bda (clean tree), arduino-cli 1.2.2 / esp32 core 3.3.5 →
+    `build/a2fpga_esp32.ino.bin`, 1,354,560 B (sketch 1,354,419 B = 68 % of
+    the min_spiffs slot), 0 warnings, sha256
+    `442564a7181a75c0068f57f9e2fea90a4dc66651765019ed8d73e95080e64d53`.
+    **Not flashed:** the card at 192.168.232.66 already ran `MCU DEC 7 2026
+    17:26:26` (sha256 `4f89f62d…`, main 650b7bda plus the shared-control-
+    channel USB host patch of the "ESP32-S3 USB channel virtualization"
+    session, flashed OTA the same afternoon), which carries the fix; the
+    telnet `fusb` command answers (`FUSB 02:E4 03:B5 06:04 08:02 0B:0F / 04:26
+    3C:0C 3D:01 40:91 41:28`). Installing the plain-main build would have
+    removed that session's work under test. Core on the card: `NOV 19 2026
+    18:23:43` (712bc5c2).
+  - **Bench (Ed at the card, telnet 192.168.232.66 watched from the Mac),
+    all four from a plug, no Mac on the port:**
+    - Fangor USB-C monitor, orientation 1: `PD: DP-ACTIVE SRC/DFP`, `CC1
+      HPD=1 SRC=1 MUX=1 EN=1`, partner VDO 00000405 pins C, 4-lane OK.
+    - Fangor flipped (18:47): `CC2 HPD=1 SRC=1 MUX=1 EN=1`, **picture**. This
+      is the orientation that sat in `SOURCE-WAIT-REQUEST` before the fix.
+    - Anker USB-C hub + HDMI monitor, both orientations: **picture both**
+      (Ed). At 18:48:46 the console logged `USBC: TOGGLE SETTLED ON RA; RD IS
+      ON CC…` — the fix firing: the toggle landed on the cable's Ra pin and
+      the firmware moved to the Rd pin; `DP-ACTIVE` on CC2 followed. Before
+      8e6a9d80 that plug was the dead one.
+    - Fangor again from cold (18:50): `DP-ACTIVE SNK/DFP`, `CC2 HPD=1 SRC=0
+      MUX=1 EN=1` (the Fangor powers the card, as on 10-11), **picture**.
+    - Detaches came through the stale-session guard (`NO RP ON EITHER CC`)
+      each time, cleanly.
+    Verdict: both sinks, both plug orientations, picture on the a2p25 with
+    the ported fix. The "state-dependent Fangor" story is retired for the
+    a2p25 as it was for the a2mega.
+  - **Owed:** the second a2p25 card (WiFi .195, the stick card) was off the
+    network all evening and still runs its Nov firmware; it needs the same
+    update (any build from main ≥ 650b7bda) when it is next powered.
+
 ## Pin map (ESP32-S3-MINI-1 U5)
 
 **Source:** a `kicad-cli sch export netlist` of
