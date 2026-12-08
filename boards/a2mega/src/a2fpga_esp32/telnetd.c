@@ -1072,6 +1072,9 @@ static void session(int fd)
                 fpga_jtag_init_pins();
                 fpga_jtag_reload();
                 fpga_jtag_release_pins();
+                /* the old fabric is gone by now; the remount itself waits
+                 * for the new one to answer (fpga_link_wait_ready) */
+                vTaskDelay(pdMS_TO_TICKS(100));
                 disk_request_remount();  /* re-register the disks in the new fabric */
                 continue;
             }

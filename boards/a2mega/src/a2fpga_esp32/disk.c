@@ -60,6 +60,7 @@ static const char *TAG = "disk";
 void __attribute__((weak)) osd_log(const char *fmt, ...) { (void)fmt; }
 void __attribute__((weak)) osd_console_show(void) {}
 void __attribute__((weak)) osd_console_hide(void) {}
+void __attribute__((weak)) fpga_screen_invalidate(void) {}
 
 /* Log to both the serial console and the on-screen OSD console. */
 /* printf, not ESP_LOGI: the Arduino core's precompiled IDF caps the log
@@ -643,6 +644,15 @@ static const char *storage_name(void) { return usbstorage_is_usb() ? "USB STICK"
 
 static void disk_remount(void)
 {
+    /* Every FPGA reload ends in a remount request (reconfig, telnet 'g',
+     * fpgastream, fpgaupdate), and the reloaded fabric's OSD page is blank:
+     * make the console's repaint below send all of it. A stick replug pays
+     * one 2 KB page write for it. The telnet 'g' path asks for the remount
+     * right after the RELOAD instruction, ~220 ms before the fabric is back:
+     * wait for it, or the page (and the volume registers) go to a chip that
+     * is still configuring. */
+    fpga_link_wait_ready(3000);
+    fpga_screen_invalidate();
     osd_console_show();
     DLOGI("DISK II: SEARCHING FOR STORAGE...");
     disk_unmount_all();
