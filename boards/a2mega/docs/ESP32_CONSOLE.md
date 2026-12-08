@@ -139,6 +139,11 @@ ble [pair|cancel|list|connect <n>|forget|radio on|off|map|raw on|off]
                              out what a new remote's keys send.
                              Works without the FPGA link (2026-11-19).
 usb [retry on|off]           every device the USB host has enumerated on USB1
+                             and, since 2026-12-07, the hardware host channel
+                             table: which device/endpoint holds each of the 8
+                             channels, and the shared-control-channel counters
+                             (idf_hcd_dwc.c: EP0 pipes take a channel only while
+                             a control transfer runs)
                              (with `retry on|off`: first set USB HUB PORT RETRY =
                              ALL PORTS (default) / PER-PORT, the SETTINGS toggle,
                              and save; also prints storage read/write failure
@@ -154,6 +159,17 @@ usb probe <lba> [read]       storage sector test at <lba>: READ(10) of one
                              (address, VID:PID, kind, speed, product string,
                              [in use] when this firmware claimed it); hubs and
                              unclaimed devices included. Device mode = nothing.
+crash                        the last firmware panic, from the core dump the IDF
+                             keeps in flash: task, PC, cause, backtrace, a0-a7
+                             and the start of the crashing image's ELF SHA-256.
+                             Decode with `xtensa-esp32s3-elf-addr2line -pfiaC -e
+                             build/a2fpga_esp32.ino.elf <addrs>` (keep the .elf of
+                             every image you flash). Cause 65 in
+                             vTaskSwitchContext = a task stack overflow, the
+                             named task's (2026-12-07).
+tasks                        every task's smallest free stack so far, in bytes.
+                             `ipc0`/`ipc1` read 80-88: their 1 KB stacks are fixed
+                             by the precompiled Arduino libs (2026-12-07).
 meminfo                      internal and PSRAM heap: free, largest block,
                              minimum ever (internal). The BLE host costs ~79 KB
                              internal; watch this after plugging things in.
