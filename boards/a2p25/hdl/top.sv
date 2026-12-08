@@ -459,6 +459,12 @@ module top #(
         .video_rd_i(video_rd_w),
         .video_data_o(video_data_w),
         .video_ready_o(video_ready_w),
+        // The read side's reset. Only the a2mega keeps its video running
+        // while the card holds /RESET (video_reset_n_w there); here it is
+        // the system reset, as before the port existed. Left unconnected
+        // it synthesizes to 0 and the read side never leaves reset: no
+        // shadow data reaches the video generators (2026-12-08).
+        .video_reset_n_i(a2bus_if.system_reset_n),
 
         .vgc_active_i(vgc_active_w),
         .vgc_address_i(vgc_address_w),
