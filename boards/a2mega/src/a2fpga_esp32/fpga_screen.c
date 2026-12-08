@@ -111,6 +111,17 @@ void fpga_screen_begin_frame(void)
     s_batch = true;
 }
 
+/* The FPGA was reloaded (RECONFIG, JTAG reload, a new bitstream): its OSD
+ * page is back at the power-up contents (zeros = inverse '@'), so s_sent no
+ * longer describes it. The next frame or clear sends the whole page. Without
+ * this the diff in end_frame() never resent the cells that had not changed
+ * since: the console's unused last column and bottom row stayed inverse '@'
+ * (2026-12-08). */
+void fpga_screen_invalidate(void)
+{
+    s_sent_valid = false;
+}
+
 void fpga_screen_end_frame(void)
 {
     s_batch = false;
