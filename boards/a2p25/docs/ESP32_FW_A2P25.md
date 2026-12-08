@@ -168,6 +168,34 @@ make BOARD_REV=225 PORT=/dev/cu.usbmodemXXXX upload
   0.5 s; 1.3 MB FTP write 69 s, read back 9 s, byte-exact; test files
   deleted; card up throughout, no timeouts counted. The PNY write problem
   was the firmware's 1.5 s wait plus the in-flight free. Closed.
+- **Build + flash (2026-12-07, shared control channels):** `make BOARD_REV=225
+  DP_TEST=0 compile`, arduino-cli / esp32 core 3.3.5 →
+  `build/a2fpga_esp32.ino.bin`, 1,358,512 B, sha256 `4f89f62d…`. **Flashed
+  over the air** onto the card at 192.168.232.66 (FTP to the stick, telnet
+  menu mirror FIRMWARE → UPDATE MCU → INSTALL; third image of the day, APP0;
+  APP1 holds the second, `e95fdf5e`, so the Nov 20 firmware is no longer on
+  the card). What it carries:
+  - `idf_hcd_dwc.c` + `idf_usb/`: the ESP-IDF v5.5 host controller driver
+    (commit 9bb7aa84, the one the Arduino libs are built from) compiled in the
+    sketch in place of the copy in `libusb.a` (checked in the link map). One
+    change: a control pipe holds a hardware host channel only while a transfer
+    executes, so every EP0 shares the channels the other pipes leave free; one
+    channel is kept out of reach of non-control pipes; a control transfer that
+    finds none free stays queued. Budget is now 7 non-EP0 endpoints whatever
+    the device count (was 8 pipes including one EP0 per device).
+  - Result on the card: hub 05E3:0610 + dongle 1915:1025 + stick 346D:5678 +
+    RTL8152 0BDA:8152 together, `usb` shows `channels: 7/8 in use (peak 8), 11
+    pipes open, 4 EP0 sharing`, uplink USB ETHERNET at 192.168.232.176. This
+    is the set that ran out of channels on 2026-11-18. Not exercised yet: the
+    queued-control path (0 queued so far), hot-plug with all four attached,
+    the remote's keys, Apple II disk I/O under this load. Interrupt endpoints
+    still own a channel each (both of the dongle's poll every 1 ms).
+  - Three panics on the way, all stack overflows (`crash` cause 65): `ftps`
+    on every FTP RETR from the stick, also on the Nov 20 firmware (stack 4096
+    → 8192, PSRAM; four 1.3 MB downloads then passed, two per uplink);
+    `telnetd` in `usb` once the channel table was added (4096 → 6144; `tasks`
+    shows it needs ~4,060 B); `ipc0` once around the adapter attaching, **open**
+    (1 KB stack fixed by the precompiled libs, 88 B headroom).
 
 ## Pin map (ESP32-S3-MINI-1 U5)
 
