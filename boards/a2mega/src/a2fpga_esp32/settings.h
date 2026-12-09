@@ -111,7 +111,18 @@ typedef struct {
      * byte, after main's three above so their saved blobs load unchanged
      * (0 = on). */
     uint8_t  gs_accel_off;
-    uint8_t  reserved[10];               /* future fields (shrink as used) */
+
+    /* Which port carries the USB host (usbhost.cpp), read once at boot:
+     * 0 = auto (default): USB1 hosts unless a computer enumerates the card
+     *     there in the first 5 s; then USB1 is the console and nothing
+     *     hosts (the behaviour before the setting existed).
+     * 1 = USB1 always (no wait; BOOT held still forces device mode).
+     * 2 = the video port always (external PHY boards only; elsewhere this
+     *     is auto). USB1 stays the console.
+     * One more reserved byte (0 = auto) so saved blobs load unchanged.
+     * SETTINGS -> USB HOST PORT, console `usb port auto|usb1|video`. */
+    uint8_t  usb_host_port;
+    uint8_t  reserved[9];               /* future fields (shrink as used) */
 
     uint32_t crc;                        /* CRC-32 of everything above */
 } a2_settings_t;

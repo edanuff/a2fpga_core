@@ -681,7 +681,14 @@ static void cmd_process(String cmd) {
             free(buf);
         }
 
-    } else if (cmd == "usb") {
+    } else if (cmd == "usb" || cmd.startsWith("usb port")) {
+        if (cmd.startsWith("usb port ")) {
+            String a = cmd.substring(9); a.trim();
+            int m = a == "auto" ? 0 : a == "usb1" ? 1 : a == "video" ? 2 : -1;
+            Serial.println(m < 0 ? "usb port auto|usb1|video" :
+                           usbhost_set_port((uint8_t)m) ? "usb: host port saved, applies at the next boot"
+                                                        : "usb: not available on this board, or NVS save FAILED");
+        }
         usbhost_console([](void *, const char *line) { Serial.println(line); }, nullptr);
 
     } else if (cmd == "ble" || cmd.startsWith("ble ")) {
