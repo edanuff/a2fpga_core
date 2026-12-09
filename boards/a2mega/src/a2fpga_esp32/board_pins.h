@@ -204,7 +204,7 @@
 #define PIN_USB_PHY_VMO    5
 #define PIN_USB_PHY_SPEED 34
 #define PIN_USB_PHY_RCV   35
-#define PIN_WS2812        37   // D6, powered from +5V
+#define PIN_WS2812        37   // D6, powered from +5V: status LED (status_led_poll in the .ino)
 #else
 #define PIN_I2C_SCL     4
 #define PIN_I2C_SDA     3   // IO3 = JTAG-source strap, only read if the
