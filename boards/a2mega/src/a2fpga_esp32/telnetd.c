@@ -47,6 +47,7 @@
 #include "ble_hid.h"
 #include "usbhost.h"
 #include "esp_heap_caps.h"
+#include "esp_system.h"
 #include "esp_core_dump.h"
 #include "board_pins.h"
 #include "disk.h"
@@ -564,7 +565,7 @@ static void tn_exec_line(int fd, char *line)
     if (nt == 0)
         return;
     if (!strcmp(tok[0], "help") || !strcmp(tok[0], "?")) {
-        tn_puts(fd, "spireg <reg> [val] | screen | slotcap [clear | m2b0 q3|<n> | rec posted|any|notseen|anyns] | gs | gs set <idx> <val> | gs arm|listen|off|auto|mode <0-3>|hold <ms>|autotrig on|off|clear|freeze|run|trig|untrig | gs trace | gs events|evclear | gs type [-p <ms>] <text> | gs kbd [flush] | ble [pair|cancel|list|connect <n>|forget|radio on|off] | usb [retry on|off | probe <lba> [read]] | meminfo | crash | tasks | fusb [reg [val]]\r\n");
+        tn_puts(fd, "spireg <reg> [val] | screen | slotcap [clear | m2b0 q3|<n> | rec posted|any|notseen|anyns] | gs | gs set <idx> <val> | gs arm|listen|off|auto|mode <0-3>|hold <ms>|autotrig on|off|clear|freeze|run|trig|untrig | gs trace | gs events|evclear | gs type [-p <ms>] <text> | gs kbd [flush] | ble [pair|cancel|list|connect <n>|forget|radio on|off] | usb [retry on|off | port auto|usb1|video | probe <lba> [read]] | restart | meminfo | crash | tasks | fusb [reg [val]]\r\n");
         return;
     }
     if (!strcmp(tok[0], "fusb")) {     /* raw FUSB302B register access (bench) */
@@ -600,8 +601,21 @@ static void tn_exec_line(int fd, char *line)
             bool all = !strcmp(tok[2], "on") || !strcmp(tok[2], "all");
             tn_console_line(&fd, usbhost_set_hub_retry(all) ? "usb: hub port retry setting saved" : "usb: setting changed, NVS save FAILED");
         }
+        if (nt >= 3 && !strcmp(tok[1], "port")) {
+            int m = !strcmp(tok[2], "auto") ? 0 : !strcmp(tok[2], "usb1") ? 1 : !strcmp(tok[2], "video") ? 2 : -1;
+            tn_console_line(&fd, m < 0 ? "usb port auto|usb1|video" :
+                            usbhost_set_port((uint8_t)m) ? "usb: host port saved, applies at the next boot"
+                                                          : "usb: not available on this board, or NVS save FAILED");
+        }
         usbhost_console(tn_console_line, &fd);
         return;
+    }
+    if (!strcmp(tok[0], "restart")) {  /* reboot the ESP32, as the USB CLI's `restart` */
+        tn_console_line(&fd, "restarting the ESP32 (this session closes; reconnect in ~10 s)");
+        vTaskDelay(pdMS_TO_TICKS(200));
+        disk_release_storage();           /* close images, detach the stick's FAT */
+        vTaskDelay(pdMS_TO_TICKS(100));
+        esp_restart();
     }
     if (!strcmp(tok[0], "meminfo")) {
         char b[112];

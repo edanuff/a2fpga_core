@@ -1153,6 +1153,17 @@ static void hub_retry_change(int id, int dir)
     screen_refresh();
 }
 
+static void usb_port_change(int id, int dir)
+{
+    (void)id;
+    int n = usbhost_has_video_port() ? 3 : 2;
+    int m = settings()->usb_host_port < n ? settings()->usb_host_port : 0;
+    m = (m + (dir < 0 ? n - 1 : 1)) % n;
+    settings()->usb_host_port = (uint8_t)m;
+    save_settings_status();
+    screen_refresh();
+}
+
 static void settings_build(void)
 {
     {
@@ -1181,6 +1192,17 @@ static void settings_build(void)
             mi_add(MI_INFO, "A HUB WITH GANGED POWER IS REFUSED;", "");
             mi_add(MI_INFO, "ALL PORTS: CYCLE IT, DONGLE REATTACHES", "");
         }
+        mi_add(MI_INFO, "", "");
+    }
+    {
+        menu_item_t *p = mi_add(MI_CHOICE, "USB HOST PORT", usbhost_port_label());
+        p->on_change = usb_port_change;
+        switch (settings()->usb_host_port) {
+        case 1:  mi_add(MI_INFO, "USB1 ALWAYS HOSTS (NO USB CONSOLE)", ""); break;
+        case 2:  mi_add(MI_INFO, "VIDEO PORT HOSTS; USB1 IS THE CONSOLE", ""); break;
+        default: mi_add(MI_INFO, "USB1 HOSTS UNLESS A COMPUTER IS ON IT", ""); break;
+        }
+        mi_add(MI_INFO, "APPLIES AT THE NEXT POWER-UP", "");
         mi_add(MI_INFO, "", "");
     }
     mi_add(MI_INFO, "STORAGE", "SD CARD");
@@ -1366,7 +1388,7 @@ static void usb_refresh(int id)
 static void usb_build(void)
 {
     menu_item_t *m;
-    mi_add(MI_INFO, "USB1 PORT", usbhost_status_str());
+    mi_add(MI_INFO, "USB PORT", usbhost_status_str());
     mi_add(MI_INFO, "", "");
     if (!usbhost_active()) {
         mi_add(MI_INFO, "PORT IS IN DEVICE MODE (A COMPUTER", "");
