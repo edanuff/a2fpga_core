@@ -187,6 +187,13 @@ module esp32_ospi_connector #(
     output wire [15:0] w5100_host_addr,
     output wire [7:0]  w5100_host_wdata,
     input  wire [7:0]  w5100_host_rdata,
+    // For a card whose buffers are in slow memory (Uthernet2 BUF_EXTERNAL):
+    // an XFER read of SPACE 3 is about to start at this address (pulse, four
+    // byte slots early), and "the read address on w5100_host_addr is a
+    // SPACE 3 one" (level). Leave open otherwise.
+    output wire        w5100_host_rd_start,
+    output wire [15:0] w5100_host_rd_start_addr,
+    output wire        w5100_host_rd_sel,
     input  wire [3:0]  w5100_cmd_pending,  // doorbell bits from the card (reg 0x7A)
     output wire [3:0]  w5100_cmd_clr,      // write-1-to-clear (reg 0x7A write)
 
@@ -1299,6 +1306,12 @@ module esp32_ospi_connector #(
     assign w5100_host_wdata = mem_wr_data;
     assign w5100_host_addr  = w5100_host_wr ? mem_wr_addr[15:0] : mem_rd_addr[15:0];
     assign w5100_cmd_clr    = w5100_cmd_clr_r;
+    wire        xfer_start_w, xfer_start_rd_w;
+    wire [2:0]  xfer_start_space_w;
+    wire [15:0] xfer_start_addr_w;
+    assign w5100_host_rd_start      = xfer_start_w && xfer_start_rd_w && (xfer_start_space_w == SPACE_W5100);
+    assign w5100_host_rd_start_addr = xfer_start_addr_w;
+    assign w5100_host_rd_sel        = (mem_rd_space == SPACE_W5100);
 
     // =========================================================================
     // Disk II track buffers (SPACE 4) — 16KB as 4 byte lanes x 4096 words.
@@ -1501,7 +1514,11 @@ module esp32_ospi_connector #(
         .mem_rd_space(mem_rd_space),
         .mem_rd_addr(mem_rd_addr),
         .mem_rd_valid(mem_rd_valid),
-        .mem_rd_data(mem_rd_data)
+        .mem_rd_data(mem_rd_data),
+        .xfer_start(xfer_start_w),
+        .xfer_start_rd(xfer_start_rd_w),
+        .xfer_start_space(xfer_start_space_w),
+        .xfer_start_addr(xfer_start_addr_w)
     );
 
 endmodule
