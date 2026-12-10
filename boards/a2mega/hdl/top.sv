@@ -1927,16 +1927,22 @@ module top #(
     // in-fabric AUX engine; carrier provides bias + AC coupling.
     wire dp_auxch_in_w, dp_auxch_out_w, dp_auxch_tri_w;
 
-    // 100 MHz management/AUX-bit-timing clock
-    wire clk100_w;
-    gowin_mgmt_pll i_mgmt_pll (.lock(), .clkout(clk100_w), .clkin(clk));
+    // DisplayPort management / AUX-bit-timing clock: the 50 MHz board
+    // oscillator itself (2026-12-10, after the a2p25). AUX is 1 Mbit/s, so
+    // 50 MHz is still 25 samples per half bit, and the ladder gets a 20 ns
+    // period in place of the 10 ns it sat on the knife edge with. Every
+    // absolute time in the domain scales by DP_MGMT_DIV_LOG2 (aux_channel,
+    // aux_interface, hotplug, watchdog, pad park timer, the bank's boot
+    // timers); gowin_mgmt_pll is no longer instantiated in this top.
+    localparam DP_MGMT_DIV_LOG2 = 1;
+    wire clk100_w = clk;
 
     // CLOSED-LOOP AUX (08-30 port from dp_test): the campaign-proven
     // TLVDS pad cell (see dp_aux_pad.sv for the round 6-10 history).
     // CST changed in lockstep: dp_aux_p = LVDS25 pair G15,G16 with
     // PULL_MODE=DOWN; the old two-pin LVCMOS33 pseudo-diff entries and
     // the "AUX receive electrically dead" era are over.
-    dp_aux_pad #(.AUX_TLVDS(1)) i_aux_pad (
+    dp_aux_pad #(.AUX_TLVDS(1), .MGMT_DIV_LOG2(DP_MGMT_DIV_LOG2)) i_aux_pad (
         .clk100    (clk100_w),
         .dp_aux_p  (dp_aux_p),
         .dp_aux_n  (dp_aux_n),
@@ -2001,6 +2007,7 @@ module top #(
         // so the echo path stays off = byte-identical legacy.
         .ECHO_SINK_ADJUST (0),
         // M5 runtime AFE: per-die verified bases from the die pkg
+        .MGMT_DIV_LOG2    (DP_MGMT_DIV_LOG2),
         .ENABLE_AFE_ADJUST(dp_test_die_pkg::ENABLE_AFE_ADJUST),
         .AFE_LANE_BASE0   (dp_test_die_pkg::AFE_LANE_BASE0),
         .AFE_LANE_BASE1   (dp_test_die_pkg::AFE_LANE_BASE1),
@@ -2345,7 +2352,8 @@ module top #(
         end
         // CONTROL CHANNEL: identical meter on the crystal-PLL-locked
         // 100.000 MHz management clock. If the instrument+readout path
-        // is sound it must read 05F5E1xx here; any other value convicts
+        // is sound it must read 02FAF0xx here (50 MHz since 2026-12-10; it
+        // was 05F5E1xx at 100 MHz); any other value convicts
         // the meter, not the measured clock.
         reg [27:0] c1h_cnt_r = '0, c1h_last_r = '0, c1h_delta_r = '0;
         reg [2:0]  c1h_tgl_sync_r = '0;

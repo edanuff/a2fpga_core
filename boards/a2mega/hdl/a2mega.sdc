@@ -21,7 +21,8 @@ create_clock -name clk1x -period 12.346 -waveform {0 6.173} [get_pins {u_ddr3/gw
 // ---------------------------------------------------------------------
 
 // 100 MHz management/AUX clock: 50 MHz osc -> gowin_mgmt_pll
-create_clock -name clk100 -period 10.000 -waveform {0 5.000} [get_pins {i_mgmt_pll/PLLA_inst/CLKOUT0}]
+// (clk100 is gone: the DisplayPort management domain runs on the 50 MHz
+// oscillator clock `clk` since 2026-12-10; i_mgmt_pll is not instantiated.)
 
 // 135 MHz TX word clock from the GTR12 quad (2.7 Gbps / 20), anchored on
 // LANE2 -- the bonding master for the a2mega lane pair
@@ -58,7 +59,7 @@ set_clock_groups -asynchronous -group [get_clocks {clk}] -group [get_clocks {clk
 set_clock_groups -asynchronous -group [get_clocks {clk_pixel}] -group [get_clocks {clk_logic}]
 
 // DP domains vs everything else (and each other)
-set_clock_groups -asynchronous -group [get_clocks {clk100}] -group [get_clocks {clk}] -group [get_clocks {clk_logic}] -group [get_clocks {clk_pix}] -group [get_clocks {clk_sym}] -group [get_clocks {cm_life}]
+set_clock_groups -asynchronous -group [get_clocks {clk}] -group [get_clocks {clk_logic}] -group [get_clocks {clk_pix}] -group [get_clocks {clk_sym}] -group [get_clocks {cm_life}]
 set_clock_groups -asynchronous -group [get_clocks {clk_pix}] -group [get_clocks {clk4x}]
 set_clock_groups -asynchronous -group [get_clocks {clk_pix}] -group [get_clocks {clk1x}]
 set_clock_groups -asynchronous -group [get_clocks {clk_pix}] -group [get_clocks {clk_pixel}]
@@ -84,7 +85,7 @@ set_clock_groups -asynchronous -group [get_clocks {cm_life}] -group [get_clocks 
 // a STRICTER requirement, not an exception; reported slack is after the
 // uncertainty. Do not remove to "fix" a violation.
 // ---------------------------------------------------------------------
-set_clock_uncertainty 0.5 -setup -from [get_clocks {clk100}]
+set_clock_uncertainty 0.5 -setup -from [get_clocks {clk}]
 set_clock_uncertainty 0.5 -setup -from [get_clocks {clk_sym}]
 set_clock_uncertainty 0.5 -setup -from [get_clocks {clk_pix}]
 set_clock_uncertainty 0.5 -setup -from [get_clocks {clk_logic}]
