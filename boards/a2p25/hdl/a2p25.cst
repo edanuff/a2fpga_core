@@ -201,3 +201,13 @@ INS_LOC "i_audio_out/IIR_filter/iir_tap_2/m_r_2h" DSP_R19[23][A];
 INS_LOC "i_audio_out/IIR_filter/iir_tap_2/m_r_2l" DSP_R19[23][B];
 INS_LOC "i_audio_out/IIR_filter/iir_tap_2/m_r_3h" DSP_R19[24][A];
 INS_LOC "i_audio_out/IIR_filter/iir_tap_2/m_r_3l" DSP_R19[24][B];
+
+// 48 kHz audio strobe relay (top.sv "Strobe relay"). Neither the generator
+// nor the consumers are anchored to a hard block: across rolls the sample
+// buffer has landed anywhere from column 46 to 87 and the generator from 15
+// to 53. Pinned at the centre of the die (92 x 37), the last hop is at most
+// half the die whatever the placer does (2.7 ns over 32 columns measured,
+// against 5.4 ns over 70 for the unpinned strobe).
+INS_LOC "u_aud_stb_r1" R18C46[0][A];
+INS_LOC "u_aud_stb_dp" R16C48[0][A];
+INS_LOC "u_aud_stb_cdc" R22C48[0][A];

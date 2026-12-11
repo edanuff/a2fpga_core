@@ -1762,17 +1762,31 @@ module top #(
     // makes the identical sign-test sequence as +48,000 / -148,500,000 in
     // 29 bits, and the 29-bit carry chain was this core's worst clk_pix
     // path (+0.33 ns, 9 logic levels, 2026-11-15) — same form as the a2mega.
-    logic clk_audio;
+    logic clk_audio_gen = 1'b0;
     logic signed [14:0] aud_acc = -15'sd12_375;
     always_ff @(posedge clk_pixel_w) begin
-        clk_audio <= 1'b0;
+        clk_audio_gen <= 1'b0;
         if (!aud_acc[14]) begin
-            aud_acc   <= aud_acc + 15'sd4 - 15'sd12_375;
-            clk_audio <= 1'b1;
+            aud_acc       <= aud_acc + 15'sd4 - 15'sd12_375;
+            clk_audio_gen <= 1'b1;
         end else begin
             aud_acc <= aud_acc + 15'sd4;
         end
     end
+    // Strobe relay (2026-12-11). The strobe is one flop next to the
+    // accumulator, but its 33 loads are two clusters on the far side of the
+    // die (the audio CDC mailbox and the DisplayPort sample buffer): one 5.2-5.5 ns net with no logic on it, the
+    // thinnest clk_pix path of both a2p25 cores (+0.02..+0.04 ns on some
+    // rolls). Two hops, the last one a flop per consumer. Relay flops alone
+    // did not help: Gowin packed them beside the source (clk_audio at column
+    // 15-24, loads at 67-87), so they are instantiated by name and pinned at
+    // the centre of the die in a2p25.cst (INS_LOC "u_aud_stb_*"; HDL-named
+    // instances, see docs/ci.md), which bounds every hop to half the die. Both consumers see the same cycle, two
+    // pixel clocks late; the strobe's phase is arbitrary.
+    wire clk_audio_r1, clk_audio_cdc, clk_audio;
+    DFF u_aud_stb_r1  (.Q(clk_audio_r1),  .D(clk_audio_gen), .CLK(clk_pixel_w)) /* synthesis syn_preserve = 1 */;
+    DFF u_aud_stb_cdc (.Q(clk_audio_cdc), .D(clk_audio_r1),  .CLK(clk_pixel_w)) /* synthesis syn_preserve = 1 */;   // -> i_audio_cdc
+    DFF u_aud_stb_dp  (.Q(clk_audio),     .D(clk_audio_r1),  .CLK(clk_pixel_w)) /* synthesis syn_preserve = 1 */;   // -> i_dp
 
     // Audio CDC: clk_logic (54 MHz) -> clk_pixel (148.5 MHz). The two clocks
     // come from different PLLs and the SDC declares them asynchronous, so the
@@ -1795,7 +1809,7 @@ module top #(
         .l_src      (flt_audio_l_w),
         .r_src      (flt_audio_r_w),
         .clk_dst    (clk_pixel_w),
-        .strobe_dst (clk_audio),
+        .strobe_dst (clk_audio_cdc),
         .sel_safe   (aud_ctl_w[0]),
         .clear      (aud_ctl_w[1]),
         .l_dst      (audio_sample_word[0]),
