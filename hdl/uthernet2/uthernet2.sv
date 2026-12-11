@@ -163,6 +163,16 @@ module Uthernet2 #(
     wire [13:0] a_buf_i = data_addr_r[13:0];
     wire        a_we   = data_access && !a2bus_if.rw_n;
 
+    // Port B (BL616 host, SPI SPACE 3) region decode -- W5100 addresses.
+    // Declared BEFORE the generate below: the buffer store's port connections
+    // reference b_buf / b_buf_i, and Gowin turns a name used in a port
+    // connection ahead of its declaration into an undriven implicit 1-bit
+    // wire local to the generate block (host buffer access dead, 2026-12-10).
+    wire        b_reg  = (w5100_host_addr[15:11] == 5'd0);
+    wire        b_buf  = (w5100_host_addr[15:14] == 2'b01);
+    wire [10:0] b_reg_i = w5100_host_addr[10:0];
+    wire [13:0] b_buf_i = w5100_host_addr[13:0];
+
     reg [7:0] a_reg_q, a_buf_q;
     reg       a_reg_sel_q, a_buf_sel_q;
     reg [7:0] b_reg_q, b_buf_q;
@@ -273,11 +283,6 @@ module Uthernet2 #(
     end endgenerate
     wire [7:0] a_q = a_reg_sel_q ? a_reg_q : a_buf_sel_q ? a_buf_q : 8'h00;
 
-    // Port B (BL616 host, SPI SPACE 3) region decode -- W5100 addresses
-    wire        b_reg  = (w5100_host_addr[15:11] == 5'd0);
-    wire        b_buf  = (w5100_host_addr[15:14] == 2'b01);
-    wire [10:0] b_reg_i = w5100_host_addr[10:0];
-    wire [13:0] b_buf_i = w5100_host_addr[13:0];
 
     assign w5100_host_rdata = b_reg_sel_q ? b_reg_q : b_buf_sel_q ? b_buf_q : 8'h00;
 
