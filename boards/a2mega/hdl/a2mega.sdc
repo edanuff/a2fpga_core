@@ -115,3 +115,14 @@ set_multicycle_path 3 -setup -from [get_pins {g_audio_flt.i_audio_out/IIR_filter
 set_multicycle_path 2 -hold  -from [get_pins {g_audio_flt.i_audio_out/IIR_filter/*/*/DOUT*}] -to [get_regs {g_audio_flt.i_audio_out/IIR_filter/*}]
 set_multicycle_path 3 -setup -from [get_pins {g_audio_flt.i_audio_out/IIR_filter/*/*/DOUT*}] -to [get_regs {g_audio_flt.i_audio_out/IIR_filter/*/*}]
 set_multicycle_path 2 -hold  -from [get_pins {g_audio_flt.i_audio_out/IIR_filter/*/*/DOUT*}] -to [get_regs {g_audio_flt.i_audio_out/IIR_filter/*/*}]
+
+// Slot configuration scan. Each card's card_enable flop loads only while
+// slot_if.config_select_n is low, which needs slotmaker's slot_config = 1;
+// with slot_config set, slot_if.slot is the scan counter (config_slot_sel),
+// not the bus-address decode. So the bus address (and the IIgs detector's
+// M2SEL qualification of it) can never reach these flops, though the
+// slot_sel mux makes it look as if it could: the 60K rolls charged it at
+// +0.41 reported and, before the port, at -0.41 (hdl/slots/slotmaker.sv,
+// the card_enable block in each card).
+set_false_path -from [get_regs {apple_bus/addr_r*}] -to [get_regs {hdd/card_enable* diskii/card_enable* uthernet2/card_enable* mockingboard/card_enable* supersprite/card_enable*}]
+set_false_path -from [get_regs {apple_bus/gen_gs_detect.gs_detector_inst/gs_detected_o*}] -to [get_regs {hdd/card_enable* diskii/card_enable* uthernet2/card_enable* mockingboard/card_enable* supersprite/card_enable*}]
