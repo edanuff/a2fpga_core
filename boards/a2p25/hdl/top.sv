@@ -1082,16 +1082,54 @@ module top #(
     generate if (SUPERSPRITE_ENABLE) begin : g_ssp
         // VDP raster X: one tick per 4 clk_logic cycles, reset on hsync,
         // clamped at VDP_HMAX (matches f18a_vga_cont_fb). Y is scanline_w.
-        localparam VDP_HMAX = 10'd856;
+        //
+        // The Apple plane is positioned by pixel COUNT (the framebuffer
+        // writer stores each pixel the generator delivers) but the VDP plane
+        // by TIME: the mix samples whatever the VDP shows at vdp_cx when an
+        // Apple pixel is written. The generator starts a line PIXEL_START_TICK
+        // ticks after hsync, or later if its first video word is not back
+        // from the HyperRAM by then (the shadow read port queues behind the
+        // Videx, Uthernet and framebuffer ports). On a line that starts d
+        // ticks late the whole VDP picture landed d pixels to the left;
+        // which lines varies frame to frame, so a static screen rippled
+        // (hardware, 2026-12-11).
+        //
+        // So the raster waits for the generator: it stops at the position it
+        // has when the first active Apple pixel is due (x 14, phase 1) until
+        // apple_ps.active is up, then goes on. A line that starts on time
+        // never stops and is cycle-identical to the free-running counter; a
+        // late one shows the same VDP columns under the same Apple pixels.
+        // vdp_t keeps the time: it forces the end of the line (the F18A
+        // takes its line tick from x reaching VDP_HMAX and a line has only
+        // ~858 ticks), and it bounds the wait on lines where the generator
+        // does not run.
+        localparam VDP_HMAX      = 10'd856;
+        localparam VDP_WAIT_X    = 10'd14;
+        localparam VDP_WAIT_MAX  = 10'd46;   // give up 32 ticks after the on-time start
         reg [9:0] vdp_cx;
         reg [1:0] vdp_div;
+        reg [9:0] vdp_t;
+        reg [1:0] vdp_tdiv;
+        reg       vdp_started;
+        wire vdp_wait_w = (vdp_cx == VDP_WAIT_X) && (vdp_div == 2'd1)
+                          && !vdp_started && !apple_ps.active
+                          && (scanline_w < 9'd192) && (vdp_t < VDP_WAIT_MAX);
         always @(posedge clk_logic_w) begin
             if (hsync_w) begin
-                vdp_cx  <= 10'd0;
-                vdp_div <= 2'd0;
+                vdp_cx      <= 10'd0;
+                vdp_div     <= 2'd0;
+                vdp_t       <= 10'd0;
+                vdp_tdiv    <= 2'd0;
+                vdp_started <= 1'b0;
             end else begin
-                vdp_div <= vdp_div + 2'd1;
-                if (vdp_div == 2'd3 && vdp_cx < VDP_HMAX) vdp_cx <= vdp_cx + 10'd1;
+                vdp_tdiv <= vdp_tdiv + 2'd1;
+                if (vdp_tdiv == 2'd3 && vdp_t < VDP_HMAX) vdp_t <= vdp_t + 10'd1;
+                if (apple_ps.active) vdp_started <= 1'b1;
+                if (!vdp_wait_w) begin
+                    vdp_div <= vdp_div + 2'd1;
+                    if (vdp_div == 2'd3 && vdp_cx < VDP_HMAX) vdp_cx <= vdp_cx + 10'd1;
+                end
+                if (vdp_tdiv == 2'd3 && vdp_t == VDP_HMAX - 10'd1) vdp_cx <= VDP_HMAX;
             end
         end
 
