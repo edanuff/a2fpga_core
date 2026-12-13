@@ -23,7 +23,13 @@
 //
 
 module apple_memory #(
-    parameter VGC_MEMORY = 0  // 1 = extend aux memory to 32KB for VGC, 0 = 16KB
+    parameter VGC_MEMORY = 0,  // 1 = extend aux memory to 32KB for VGC, 0 = 16KB
+    // Shadow-write coalescing: byte writes that fall in the same 32-bit memory
+    // word as one of the two newest queued writes are merged into it, and those
+    // entries are held for up to SHADOW_WR_HOLD clk cycles so more bytes can join.
+    // 0 = every byte write is its own memory transaction, as before.
+    parameter SHADOW_WR_COALESCE = 1,
+    parameter SHADOW_WR_HOLD = 128   // clk cycles (2.4 us at 54 MHz), 1..255
 ) (
     a2bus_if.slave a2bus_if,
     a2mem_if.master a2mem_if,
@@ -330,9 +336,48 @@ module apple_memory #(
     wire sw_empty_w = (sw_wr_ptr_r == sw_rd_ptr_r);
     wire [SW_FIFO_ADDR_BITS:0] sw_count_w = sw_wr_ptr_r - sw_rd_ptr_r;
     wire sw_full_w = sw_count_w[SW_FIFO_ADDR_BITS];
-    wire sw_push_w = write_en && !sw_full_w;
-    wire sw_pop_w  = !sw_empty_w && main_mem_if.available;
     wire [56:0] sw_head_w = sw_fifo[sw_rd_ptr_r[SW_FIFO_ADDR_BITS-1:0]];
+
+    // Coalescing (2026-12-12, the GS/OS 8-line-stale band). The socket
+    // accelerator posts screen writes on nearly every 1 MHz bus cycle; at one
+    // memory transaction per byte that load, on top of the framebuffer's own,
+    // left the scan-out line fetch (lowest port) late, and the display showed
+    // the line its line-buffer bank held before. QuickDraw writes runs of
+    // adjacent bytes and a memory word holds four of them; in linear SHR the
+    // even and odd bytes sit in two different words, so a run alternates
+    // between two words. A write to the word of one of the TWO NEWEST queued
+    // entries is therefore merged into that entry instead of queued: eight
+    // adjacent SHR bytes become two transactions.
+    // Order is kept: entries for different words do not depend on each
+    // other's order, a later write to the same byte replaces the earlier one
+    // in place, and a write that cannot merge is queued behind everything.
+    // The port outranks most others, so the queue is normally empty and there
+    // would be nothing to merge with: while no more than two entries are
+    // queued they are held until SHADOW_WR_HOLD cycles pass without a write
+    // arriving. A third entry releases the oldest at once. The read side's
+    // coherency scan (shadow_pending_matches) already covers a queued write
+    // of any age.
+    wire [SW_FIFO_ADDR_BITS-1:0] sw_head_idx_w  = sw_rd_ptr_r[SW_FIFO_ADDR_BITS-1:0];
+    wire [SW_FIFO_ADDR_BITS-1:0] sw_tail_idx_w  = sw_wr_ptr_r[SW_FIFO_ADDR_BITS-1:0] - 4'd1;
+    wire [SW_FIFO_ADDR_BITS-1:0] sw_tail1_idx_w = sw_wr_ptr_r[SW_FIFO_ADDR_BITS-1:0] - 4'd2;
+    reg  [7:0]  sw_age_r;    // cycles since the last write was queued or merged
+    wire sw_hold_w  = (SHADOW_WR_COALESCE != 0) && (sw_count_w <= 5'd2) &&
+                      (sw_age_r < 8'(SHADOW_WR_HOLD));
+    wire sw_pop_w   = !sw_empty_w && main_mem_if.available && !sw_hold_w;
+    wire sw_match0_w = (sw_count_w >= 5'd1) && (sw_fifo[sw_tail_idx_w][52:32]  == write_addr);
+    wire sw_match1_w = (sw_count_w >= 5'd2) && (sw_fifo[sw_tail1_idx_w][52:32] == write_addr);
+    wire [SW_FIFO_ADDR_BITS-1:0] sw_merge_idx_w = sw_match0_w ? sw_tail_idx_w : sw_tail1_idx_w;
+    wire [56:0] sw_tail_w = sw_fifo[sw_merge_idx_w];   // the entry merged into
+    // not into an entry that leaves the queue on this very cycle
+    wire sw_merge_w = (SHADOW_WR_COALESCE != 0) && write_en &&
+                      (sw_match0_w || sw_match1_w) &&
+                      !(sw_pop_w && (sw_merge_idx_w == sw_head_idx_w));
+    wire sw_push_w  = write_en && !sw_full_w && !sw_merge_w;
+    wire [31:0] sw_merge_data_w = {
+        write_byte_en[3] ? a2bus_if.data : sw_tail_w[31:24],
+        write_byte_en[2] ? a2bus_if.data : sw_tail_w[23:16],
+        write_byte_en[1] ? a2bus_if.data : sw_tail_w[15:8],
+        write_byte_en[0] ? a2bus_if.data : sw_tail_w[7:0]};
 
     always @(posedge a2bus_if.clk_logic or negedge a2bus_if.system_reset_n) begin
         if (!a2bus_if.system_reset_n) begin
@@ -340,7 +385,15 @@ module apple_memory #(
             sw_rd_ptr_r <= '0;
             sw_valid_r  <= '0;
             dbg_shadow_drop_r <= 8'd0;
+            sw_age_r    <= 8'd0;
         end else begin
+            if (sw_push_w || sw_merge_w)
+                sw_age_r <= 8'd0;
+            else if (sw_age_r != 8'hFF)
+                sw_age_r <= sw_age_r + 8'd1;
+            if (sw_merge_w)
+                sw_fifo[sw_merge_idx_w] <= {sw_tail_w[56:53] | write_byte_en,
+                                           write_addr, sw_merge_data_w};
             if (sw_push_w) begin
                 sw_fifo[sw_wr_ptr_r[SW_FIFO_ADDR_BITS-1:0]] <= {write_byte_en, write_addr, write_word};
                 sw_valid_r[sw_wr_ptr_r[SW_FIFO_ADDR_BITS-1:0]] <= 1'b1;
@@ -350,7 +403,7 @@ module apple_memory #(
                 sw_valid_r[sw_rd_ptr_r[SW_FIFO_ADDR_BITS-1:0]] <= 1'b0;
                 sw_rd_ptr_r <= sw_rd_ptr_r + 1'd1;
             end
-            if (write_en && sw_full_w && dbg_shadow_drop_r != 8'hFF)
+            if (write_en && sw_full_w && !sw_merge_w && dbg_shadow_drop_r != 8'hFF)
                 dbg_shadow_drop_r <= dbg_shadow_drop_r + 8'd1;
         end
     end
@@ -363,7 +416,7 @@ module apple_memory #(
     always @(posedge a2bus_if.clk_logic) begin
         sc_sel_q  <= write_strobe && bus_addr_2000_9FFF;
         sc_e1_q   <= write_strobe && bus_addr_2000_9FFF && E1;
-        sc_push_q <= write_strobe && bus_addr_2000_9FFF && E1 && sw_push_w;
+        sc_push_q <= write_strobe && bus_addr_2000_9FFF && E1 && (sw_push_w || sw_merge_w);
         sc_noe1_q <= write_strobe && bus_addr_6000_9FFF && !E1;
     end
     always @(posedge a2bus_if.clk_logic or negedge a2bus_if.device_reset_n) begin
