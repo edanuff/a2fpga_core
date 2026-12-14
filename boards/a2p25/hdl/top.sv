@@ -1312,7 +1312,8 @@ module top #(
         .data_o(hdd_d_w),
         .rd_en_o(hdd_rd),
         .ram_hdd_if(hdd_ram_if),
-        .volumes(hdd_volumes)
+        .volumes(hdd_volumes),
+        .smartport_en_i(1'b0)
     );
 
     // Uthernet II (W5100) Ethernet card. The ESP32 services the MACRAW

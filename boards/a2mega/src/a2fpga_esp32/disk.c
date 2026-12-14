@@ -214,11 +214,32 @@ static uint32_t file_size(FILE *f)
  *   .nib            35 or 40 tracks x 6656 B
  *   .dsk/.do/.po    35 or 40 tracks x 4096 B (16 x 256)
  *   HDD .hdv/.po    a whole number of 512 B blocks, 1 block .. 32 MiB
- *                   (hdd.sv addresses 16-bit block numbers; ProDOS stops at
- *                   65535, so nothing beyond 32 MiB is reachable anyway)
+ *                   (16-bit block numbers; ProDOS stops at 65535), or
+ *                   .. 2 GiB on a core whose HDD card speaks SmartPort
+ *                   (A2CAP_HDD_WIDE: 23-bit block numbers; 2 GiB is the
+ *                   largest HFS volume GS/OS takes, and keeps every file
+ *                   position inside a long)
  *   .2mg            header payload length must also fit inside the file */
 #define NIB_TRACK_BYTES  MAX_TRACK_BYTES               /* 6656 */
-#define HDD_MAX_BYTES    (32u * 1024u * 1024u)
+#define HDD_MAX_BYTES      (32u * 1024u * 1024u)
+#define HDD_MAX_BYTES_WIDE 0x7FFFFE00u                 /* 2 GiB less a block */
+
+/* Does the core's HDD bank carry block numbers past 16 bits? Read once, at
+ * the first mount; a core that does not answer is taken as 16-bit. */
+static bool g_hdd_wide;
+static bool g_hdd_wide_known;
+
+static bool hdd_wide(void)
+{
+    if (!g_hdd_wide_known) {
+        uint8_t caps = 0;
+        if (fpga_reg_read_checked(A2REG_CAPABILITIES, &caps)) {
+            g_hdd_wide = (caps & A2CAP_HDD_WIDE) != 0;
+            g_hdd_wide_known = true;
+        }
+    }
+    return g_hdd_wide;
+}
 
 static bool floppy_size_ok(disk_fmt_t fmt, uint32_t bytes)
 {
@@ -229,9 +250,17 @@ static bool floppy_size_ok(disk_fmt_t fmt, uint32_t bytes)
     return false;
 }
 
+/* A size a large volume could have, whatever this core can serve. */
+static bool hdd_size_plausible_wide(uint32_t bytes)
+{
+    return bytes >= SECTOR_BYTES && bytes <= HDD_MAX_BYTES_WIDE &&
+           (bytes % SECTOR_BYTES) == 0;
+}
+
 static bool hdd_size_ok(uint32_t bytes)
 {
-    return bytes >= SECTOR_BYTES && bytes <= HDD_MAX_BYTES &&
+    uint32_t max = hdd_wide() ? HDD_MAX_BYTES_WIDE : HDD_MAX_BYTES;
+    return bytes >= SECTOR_BYTES && bytes <= max &&
            (bytes % SECTOR_BYTES) == 0;
 }
 
@@ -506,18 +535,26 @@ static void mount_hdd(int u)
         /* .hdv / .po: raw ProDOS blocks from byte 0 */
 
         if (!hdd_size_ok(bytes)) {
-            /* Not a whole number of blocks, or past what a 16-bit block
-             * number can reach: a corrupt directory entry or a damaged file.
-             * Refuse rather than serve a size we cannot trust. */
+            /* Not a whole number of blocks, or past what the card's block
+             * number can reach: a corrupt directory entry, a damaged file,
+             * or a volume too large for this core. Refuse rather than serve
+             * a size we cannot trust. */
             osd_console_show();
-            DLOGW("HDD: UNIT %d %s SIZE %lu B IMPLAUSIBLE - NOT MOUNTED",
-                  u + 1, disp(name), (unsigned long)bytes);
+            if (!hdd_wide() && hdd_size_plausible_wide(bytes))
+                DLOGW("HDD: UNIT %d %s IS %lu MB - THIS CORE STOPS AT 32 MB",
+                      u + 1, disp(name), (unsigned long)(bytes >> 20));
+            else
+                DLOGW("HDD: UNIT %d %s SIZE %lu B IMPLAUSIBLE - NOT MOUNTED",
+                      u + 1, disp(name), (unsigned long)bytes);
             fclose(f);
             continue;
         }
+        /* hdd_size_ok bounds this: <= 65536 blocks on a 16-bit core (a
+         * 32 MiB file is one block more than ProDOS can address; it mounts
+         * as 65535), <= 0x3FFFFF on a wide one. */
         uint32_t blocks = bytes / SECTOR_BYTES;
-        if (blocks > 0xFFFFu)
-            blocks = 0xFFFFu;   /* ProDOS volumes cap at 65535 blocks (32 MB) */
+        if (!hdd_wide() && blocks > 0xFFFFu)
+            blocks = 0xFFFFu;
 
         g_hdd_img[u]      = f;
         g_hdd_writable[u] = rw;
@@ -529,6 +566,9 @@ static void mount_hdd(int u)
 
         fpga_reg_write(A2REG_HDD_SIZE_L(u), (uint8_t)blocks);
         fpga_reg_write(A2REG_HDD_SIZE_H(u), (uint8_t)(blocks >> 8));
+        if (hdd_wide())
+            fpga_reg_write(A2REG_HDD_SIZE_X(u),
+                           A2HDD_SIZE_X_LOAD | (uint8_t)((blocks >> 16) & 0x7F));
         fpga_reg_write(A2REG_HDD_CTL(u), A2HDD_CTL_READY | A2HDD_CTL_MOUNTED |
                                          (rw ? 0 : A2HDD_CTL_READONLY));
         g_hdd_mounted[u] = true;
@@ -1073,23 +1113,28 @@ static void serve_hdd(int u)
     if (!req)
         return;   /* nothing pending */
 
-    uint8_t lba_l = 0, lba_h = 0;
+    /* lba_x: block number bits 23:16, on a core that has them (hdd_wide) */
+    const bool wide = hdd_wide();
+    uint8_t lba_l = 0, lba_h = 0, lba_x = 0;
     if (!fpga_reg_read_checked(A2REG_HDD_LBA_L(u), &lba_l) ||
-        !fpga_reg_read_checked(A2REG_HDD_LBA_H(u), &lba_h)) {
+        !fpga_reg_read_checked(A2REG_HDD_LBA_H(u), &lba_h) ||
+        (wide && !fpga_reg_read_checked(A2REG_HDD_LBA_X(u), &lba_x))) {
         note_link_down("HDD");
         return;
     }
-    uint32_t lba = (uint32_t)lba_l | ((uint32_t)lba_h << 8);
+    uint32_t lba = (uint32_t)lba_l | ((uint32_t)lba_h << 8) |
+                   ((uint32_t)lba_x << 16);
     {   /* same read-twice rule as serve_drive (hdd.sv resets on /RES too) */
-        uint8_t req2 = 0, l2 = 0, h2 = 0;
+        uint8_t req2 = 0, l2 = 0, h2 = 0, x2 = 0;
         if (!fpga_reg_read_checked(A2REG_HDD_REQ(u), &req2) ||
             !fpga_reg_read_checked(A2REG_HDD_LBA_L(u), &l2) ||
-            !fpga_reg_read_checked(A2REG_HDD_LBA_H(u), &h2)) {
+            !fpga_reg_read_checked(A2REG_HDD_LBA_H(u), &h2) ||
+            (wide && !fpga_reg_read_checked(A2REG_HDD_LBA_X(u), &x2))) {
             note_link_down("HDD");
             return;
         }
         req2 &= (A2HDD_REQ_RD | A2HDD_REQ_WR);
-        if (req2 != req || l2 != lba_l || h2 != lba_h) {
+        if (req2 != req || l2 != lba_l || h2 != lba_h || x2 != lba_x) {
             DLOGW("HDD: UNIT %d REQUEST CHANGED UNDER US - RETRY", u + 1);
             return;
         }
@@ -1097,8 +1142,9 @@ static void serve_hdd(int u)
     uint32_t addr = A2HDD_WINDOW(u);
     long     fpos = (long)g_hdd_base[u] + (long)lba * (long)SECTOR_BYTES;
 
-    /* Bounds: g_hdd_blocks is the payload length at mount (<= 65535), so a
-     * block inside it is inside the file; anything else is never seeked. */
+    /* Bounds: g_hdd_blocks is the payload length at mount (under 2 GiB, so
+     * fpos fits a long), so a block inside it is inside the file; anything
+     * else is never seeked. */
     if (lba >= g_hdd_blocks[u]) {
         static uint32_t s_last_bad[NHDD] = { 0xFFFFFFFFu, 0xFFFFFFFFu };
         if (lba != s_last_bad[u]) {

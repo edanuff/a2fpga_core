@@ -33,10 +33,24 @@
 //   $C0sA (r)   unit size in blocks, high
 //   $C0sB (r)   ProDOS result code of last EXECUTE (0 = ok)
 //
+// SMARTPORT = 1 (a2mega): volumes past 65535 blocks. The card carries the
+// SmartPort firmware (hdd_sp_rom.a65, 2 KB), which does not fit the slot page:
+// $Cn00-$CnFF is the image's last page and the rest is served in the shared
+// expansion ROM space $C800-$CFFF, owned from an access to $Cnxx until an
+// access to $CFFF. Block numbers and sizes grow to 24 bits:
+//   $C0s1 (r)   STATUS adds b6 = selected unit write-protected,
+//               b5 = selected unit on line
+//   $C0sC (r/w) BLOCK number bits 23:16 (the ProDOS entry writes 0)
+//   $C0sD (r)   unit size in blocks, bits 7:0 (not saturated)
+//   $C0sE (r)   unit size in blocks, bits 15:8
+//   $C0sF (r)   unit size in blocks, bits 23:16
+// With SMARTPORT = 0 none of this exists and the card is as before.
+//
 
 module HDD #(
     parameter bit [7:0] ID = 6,
-    parameter bit ENABLE = 1'b1
+    parameter bit ENABLE = 1'b1,
+    parameter bit SMARTPORT = 1'b0
 ) (
     a2bus_if.slave a2bus_if,
     slot_if.card slot_if,
@@ -52,7 +66,12 @@ module HDD #(
     // unit then answers NO_DEVICE and the boot ROM moves on to the floppy.
     // Until then it answers NOT_READY and the boot ROM keeps polling, the
     // way a hard disk card waits for spin-up — no reset hold needed.
-    input storage_settled_i
+    input storage_settled_i,
+
+    // SMARTPORT = 1 only: 1 = $Cn07 reads $00 (SmartPort advertised); 0 = it
+    // reads $3C, which hides SmartPort and lets a ][, ][+ or unenhanced IIe
+    // autoboot from the card. Tie to 1'b0 when SMARTPORT = 0.
+    input smartport_en_i
 );
 
     // ProDOS result codes
@@ -102,6 +121,8 @@ module HDD #(
     reg [7:0] unitnum_r;
     reg [7:0] mem_l_r, mem_h_r;
     reg [7:0] block_l_r, block_h_r;
+    reg [7:0] block_x_r;             // block number bits 23:16 (SMARTPORT)
+    wire [7:0] block_x_w = SMARTPORT ? block_x_r : 8'h00;
 
     reg       busy_r;
     reg       err_r;
@@ -128,8 +149,8 @@ module HDD #(
     reg vol_rd_r, vol_wr_r;          // request to the selected unit
     reg req_unit_r;                  // unit latched at EXECUTE time
 
-    assign volumes[0].lba     = {16'b0, block_h_r, block_l_r};
-    assign volumes[1].lba     = {16'b0, block_h_r, block_l_r};
+    assign volumes[0].lba     = {8'b0, block_x_w, block_h_r, block_l_r};
+    assign volumes[1].lba     = {8'b0, block_x_w, block_h_r, block_l_r};
     assign volumes[0].blk_cnt = 6'd0;   // always one 512-byte block
     assign volumes[1].blk_cnt = 6'd0;
     assign volumes[0].rd      = vol_rd_r & ~req_unit_r;
@@ -185,6 +206,7 @@ module HDD #(
             mem_h_r   <= 8'h00;
             block_l_r <= 8'h00;
             block_h_r <= 8'h00;
+            block_x_r <= 8'h00;
             sec_addr_r <= 9'd0;
             inc_sec_addr_r <= 1'b0;
             exec_req_r <= 1'b0;
@@ -207,6 +229,7 @@ module HDD #(
                         4'h6: block_l_r <= a2bus_if.data;
                         4'h7: block_h_r <= a2bus_if.data;
                         4'h8: inc_sec_addr_r <= 1'b1;   // data written above
+                        4'hC: block_x_r <= a2bus_if.data;
                         default: ;
                     endcase
                 end else begin
@@ -245,7 +268,10 @@ module HDD #(
     always_comb begin
         case (a2bus_if.addr[3:0])
             4'h0: dev_dout_w = 8'h00;
-            4'h1: dev_dout_w = {busy_r, 6'b0, err_r};
+            4'h1: dev_dout_w = {busy_r,
+                                SMARTPORT & vol_readonly_w,
+                                SMARTPORT & vol_mounted_w & vol_ready_w,
+                                4'b0, err_r};
             4'h2: dev_dout_w = command_r;
             4'h3: dev_dout_w = unitnum_r;
             4'h4: dev_dout_w = mem_l_r;
@@ -256,12 +282,34 @@ module HDD #(
             4'h9: dev_dout_w = size16_w[7:0];
             4'hA: dev_dout_w = size16_w[15:8];
             4'hB: dev_dout_w = result_r;
+            4'hC: dev_dout_w = SMARTPORT ? block_x_r        : 8'hFF;
+            4'hD: dev_dout_w = SMARTPORT ? vol_size_w[7:0]   : 8'hFF;
+            4'hE: dev_dout_w = SMARTPORT ? vol_size_w[15:8]  : 8'hFF;
+            4'hF: dev_dout_w = SMARTPORT ? vol_size_w[23:16] : 8'hFF;
             default: dev_dout_w = 8'hFF;
         endcase
     end
 
-    assign data_o  = card_io_sel ? rom_dout_w : dev_dout_w;
-    assign rd_en_o = (card_io_sel | card_dev_sel) & a2bus_if.rw_n;
+    // Expansion ROM ownership (SMARTPORT): taken by any access to the card's
+    // $Cnxx page, given up on an access to $CFFF, as every card sharing
+    // $C800-$CFFF does. io_strobe_n already folds in INTCXROM / INTC8ROM.
+    reg c8_own_r;
+    wire cfff_w = (a2bus_if.addr == 16'hCFFF) && !a2bus_if.m2sel_n && a2bus_if.phi0;
+
+    always @(posedge a2bus_if.clk_logic or negedge a2bus_if.system_reset_n) begin : c8_owner
+        if (!a2bus_if.system_reset_n)
+            c8_own_r <= 1'b0;
+        else if (cfff_w)
+            c8_own_r <= 1'b0;
+        else if (card_io_sel)
+            c8_own_r <= 1'b1;
+    end
+
+    wire card_c8_sel = SMARTPORT && card_enable && c8_own_r &&
+                       !slot_if.io_strobe_n && a2bus_if.phi0;
+
+    assign data_o  = (card_io_sel | card_c8_sel) ? rom_dout_w : dev_dout_w;
+    assign rd_en_o = (card_io_sel | card_dev_sel | card_c8_sel) & a2bus_if.rw_n;
 
     // -------------------------------------------------------------------
     // Block service FSM (clk_logic)
@@ -510,11 +558,35 @@ module HDD #(
     // -------------------------------------------------------------------
     // Driver/boot ROM at $Cn00 (assembled from hdd_rom.a65)
     // -------------------------------------------------------------------
-    rom #(8, 8, "hdd_rom.hex") hddrom (
-        .clock(a2bus_if.clk_logic),
-        .ce(1'b1),
-        .a(a2bus_if.addr[7:0]),
-        .data_out(rom_dout_w)
-    );
+    generate
+        if (SMARTPORT) begin : g_sp_rom
+            // 2 KB image (hdd_sp_rom.a65): $000-$6FF = $C800-$CEFF, and its
+            // last page is the slot page. addr[11] tells the two apart
+            // ($Cnxx, n = 1..7, has it clear).
+            wire [10:0] rom_a_w = a2bus_if.addr[11] ? a2bus_if.addr[10:0]
+                                                    : {3'b111, a2bus_if.addr[7:0]};
+            wire [7:0] rom_q_w;
+            reg        sig_sel_r;        // $Cn07, aligned with the ROM output
+
+            always @(posedge a2bus_if.clk_logic)
+                sig_sel_r <= !a2bus_if.addr[11] && (a2bus_if.addr[7:0] == 8'h07);
+
+            rom #(8, 11, "hdd_sp_rom.hex") hddrom (
+                .clock(a2bus_if.clk_logic),
+                .ce(1'b1),
+                .a(rom_a_w),
+                .data_out(rom_q_w)
+            );
+
+            assign rom_dout_w = (sig_sel_r && !smartport_en_i) ? 8'h3C : rom_q_w;
+        end else begin : g_rom
+            rom #(8, 8, "hdd_rom.hex") hddrom (
+                .clock(a2bus_if.clk_logic),
+                .ce(1'b1),
+                .a(a2bus_if.addr[7:0]),
+                .data_out(rom_dout_w)
+            );
+        end
+    endgenerate
 
 endmodule

@@ -84,6 +84,34 @@ drain stored every word of a block one word late (word 0 stale), which corrupted
 directory blocks on every board that let the card write; root cause, fix and bench
 (`sim/disk/run.sh`): [HDD_BLOCK_WRITE_SHIFT.md](../boards/a2p25/docs/HDD_BLOCK_WRITE_SHIFT.md).
 
+**Volumes past 32 MB (a2mega only; hardware-checked 2026-12-13 on board #2: GS/OS 6.0.4 mounts a 169 MB HFS volume; deep reads and writes not yet exercised).** A ProDOS
+block call carries a 16-bit block number, so the card above stops at 65535 blocks. Built with
+`SMARTPORT = 1` the card carries a second firmware,
+[`hdd_sp_rom.a65`](../hdl/disk/hdd_sp_rom.a65) (`hdd_sp_rom.hex`, 2 KB), which adds a SmartPort
+interface next to the same ProDOS driver and boot code: SmartPort READBLOCK/WRITEBLOCK carry a
+3-byte block number, which is how GS/OS reaches a large HFS volume. What changes:
+
+- **ROM.** The firmware does not fit the 256-byte slot page. `$Cn00-$CnFF` is the image's last
+  page (signature, three entry stubs, trailer) and the driver runs in the shared expansion ROM
+  space `$C800-$CEFF`, which the card owns from an access to its `$Cnxx` page until an access
+  to `$CFFF`. `$Cn07` is `$00` (SmartPort); `smartport_en_i = 0` makes the card serve `$3C`
+  there instead, which hides SmartPort and keeps autoboot on a ][, ][+ or unenhanced IIe (the
+  connector has the bit, HDD0 CTL write bit 7; the firmware has no setting for it yet).
+- **Registers.** `$C0sC` block number bits 23:16 (the ProDOS entry writes 0), `$C0sD-$C0sF` the
+  unit size in blocks, not saturated, and STATUS gains b6 write-protected / b5 on line for the
+  selected unit. `$C0s9/$C0sA` still saturate at `$FFFF` for ProDOS 8.
+- **Coprocessor side.** `esp32_ospi_connector` `HDD_WIDE = 1` (CAP0 bit 2): the plain register
+  space is full, so the third byte rides on the ACK register (read = block number bits 23:16;
+  a write with bit 7 set loads size bits 22:16 and does not acknowledge). The firmware reads
+  the capability bit and then mounts images up to 2 GiB; on a core without it the 32 MiB limit
+  stands. Two units, as before.
+- **SmartPort calls.** STATUS (codes 0 and 3), READBLOCK, WRITEBLOCK, FORMAT (no-op) and INIT.
+  CONTROL answers `$21`; the character-device and extended (`$40+`) commands answer `$01`. The
+  device reports as a non-removable hard disk: swap an image from the menu, then restart GS/OS.
+
+Benches (`sim/disk/run.sh`): the firmware on an emulated 6502 (`test_hdd_sp_rom.py`) and the
+card's expansion ROM and 24-bit registers (`tb_hdd_smartport.sv`).
+
 ## Uthernet II — [`uthernet2.sv`](../hdl/uthernet2/uthernet2.sv)
 
 Emulates the register/memory front end of an a2RetroSystems Uthernet II: the WIZnet **W5100** in

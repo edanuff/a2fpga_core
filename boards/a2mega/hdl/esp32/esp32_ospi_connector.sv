@@ -49,7 +49,14 @@ module esp32_ospi_connector #(
     // cycles after the address. For a consumer that sits far from this RAM
     // at a fast clock and has the cycles to spare (osd_text_overlay at
     // 148.5 MHz).
-    parameter OSD_RD_PIPE = 0
+    parameter OSD_RD_PIPE = 0,
+    // ProDOS HDD volumes past 65535 blocks (hdd.sv SMARTPORT = 1): the block
+    // number and the volume size grow from 16 to 23 bits (4 GB). The plain
+    // register space is full, so the extra byte rides on the ACK register:
+    // read = block number bits 23:16; a write with bit 7 set loads size bits
+    // 22:16 from bits 6:0 and does not acknowledge. Advertised in CAP0 bit 2.
+    // 0 = 16-bit bank as on the a2n20v2-Enhanced (every ACK write acks).
+    parameter HDD_WIDE = 0
 )(
     input  wire        clk,
     input  wire        rst_n,
@@ -80,6 +87,7 @@ module esp32_ospi_connector #(
     input  wire        bus_pwr_i,          // 1.0a5 BUS_PWR_ACTIVE, filtered level (1.0a3: constant 1)
     input  wire        bus_pwr_raw_i,      // the same pin, synchronised only (telemetry)
     input  wire        gs_res_n_i,         // GS CPU-socket /RES pad, raw (synchronised here; bring-up event log only)
+    output wire        hdd_smartport_en_o, // HDD card advertises SmartPort at $Cn07 (HDD0 CTL write bit 7 clears it)
     output wire        storage_settled_o,  // MCU finished its mount pass (0x2E release write), or no MCU came: HDD answers NO_DEVICE instead of NOT_READY
 
     // USB HID readback (already synchronized into clk domain)
@@ -215,7 +223,7 @@ module esp32_ospi_connector #(
     localparam [7:0] DEVICE_ID2 = "F";
     localparam [7:0] DEVICE_ID3 = "P";
     localparam [7:0] PROTO_VER  = 8'h01;
-    wire [7:0] CAP0 = {6'b0, USE_CRC[0], 1'b1};
+    wire [7:0] CAP0 = {5'b0, HDD_WIDE[0], USE_CRC[0], 1'b1};
 
     // =========================================================================
     // Register Address Map
@@ -256,10 +264,10 @@ module esp32_ospi_connector #(
 
     // ProDOS HDD compact bank (0x26-0x2D) + reset release (0x2E) — same
     // addresses as the a2n20v2-Enhanced BL616 map
-    localparam REG_HDD0_REQ_CTL = 7'h26;   // R: {wr,rd}  W: {readonly,mounted,ready}
+    localparam REG_HDD0_REQ_CTL = 7'h26;   // R: {wr,rd}  W: {readonly,mounted,ready}; HDD0 only, W bit 7: hide SmartPort ($Cn07 = $3C)
     localparam REG_HDD0_LBA_L   = 7'h27;   // R: lba[7:0]   W: size[7:0]
     localparam REG_HDD0_LBA_H   = 7'h28;   // R: lba[15:8]  W: size[15:8]
-    localparam REG_HDD0_ACK     = 7'h29;   // W: ack strobe (write-any)
+    localparam REG_HDD0_ACK     = 7'h29;   // W: ack strobe (write-any). HDD_WIDE: R: lba[23:16]; W bit 7 = 1: size[22:16], no ack
     localparam REG_HDD1_REQ_CTL = 7'h2A;
     localparam REG_HDD1_LBA_L   = 7'h2B;
     localparam REG_HDD1_LBA_H   = 7'h2C;
@@ -599,8 +607,10 @@ module esp32_ospi_connector #(
     reg        hdd_ready_r[2];
     reg        hdd_mounted_r[2];
     reg        hdd_readonly_r[2];
-    reg [15:0] hdd_size_r[2];
+    reg [23:0] hdd_size_r[2];     // bits 23:16 written only with HDD_WIDE
     reg        hdd_ack_r[2];      // one-shot strobe
+    reg        hdd_sp_off_r;      // HDD0 CTL bit 7: card hides SmartPort
+    assign hdd_smartport_en_o = !hdd_sp_off_r;
 
     // Apple II reset release
     reg        a2_rst_release_r;
@@ -867,13 +877,13 @@ module esp32_ospi_connector #(
     assign hdd_volumes[0].ready = hdd_ready_r[0];
     assign hdd_volumes[0].mounted = hdd_mounted_r[0];
     assign hdd_volumes[0].readonly = hdd_readonly_r[0];
-    assign hdd_volumes[0].size = {16'b0, hdd_size_r[0]};
+    assign hdd_volumes[0].size = {8'b0, hdd_size_r[0]};
     assign hdd_volumes[0].ack = hdd_ack_r[0];
 
     assign hdd_volumes[1].ready = hdd_ready_r[1];
     assign hdd_volumes[1].mounted = hdd_mounted_r[1];
     assign hdd_volumes[1].readonly = hdd_readonly_r[1];
-    assign hdd_volumes[1].size = {16'b0, hdd_size_r[1]};
+    assign hdd_volumes[1].size = {8'b0, hdd_size_r[1]};
     assign hdd_volumes[1].ack = hdd_ack_r[1];
 
     // =========================================================================
@@ -1013,9 +1023,11 @@ module esp32_ospi_connector #(
             REG_HDD0_REQ_CTL: reg_rdata = {6'b0, hdd_volumes[0].wr, hdd_volumes[0].rd};
             REG_HDD0_LBA_L:   reg_rdata = hdd_volumes[0].lba[7:0];
             REG_HDD0_LBA_H:   reg_rdata = hdd_volumes[0].lba[15:8];
+            REG_HDD0_ACK:     reg_rdata = HDD_WIDE ? hdd_volumes[0].lba[23:16] : 8'h00;
             REG_HDD1_REQ_CTL: reg_rdata = {6'b0, hdd_volumes[1].wr, hdd_volumes[1].rd};
             REG_HDD1_LBA_L:   reg_rdata = hdd_volumes[1].lba[7:0];
             REG_HDD1_LBA_H:   reg_rdata = hdd_volumes[1].lba[15:8];
+            REG_HDD1_ACK:     reg_rdata = HDD_WIDE ? hdd_volumes[1].lba[23:16] : 8'h00;
 
             REG_DBG_POWER:      reg_rdata = {1'b1, 3'b000, a2_reset_n_i, a2_alive_f_r, bus_pwr_raw_i, bus_pwr_i};
             REG_A2_RST_RELEASE: reg_rdata = {1'b0, a2_rst_arm_early_r, a2_por_done_r, a2bus_control_if.reset_hold, a2_rst_autoarm_r, a2_rst_probe_r, a2_rst_assert_r, a2_rst_release_r};
@@ -1131,8 +1143,9 @@ module esp32_ospi_connector #(
             hdd_mounted_r[1] <= 1'b0;
             hdd_readonly_r[0] <= 1'b0;
             hdd_readonly_r[1] <= 1'b0;
-            hdd_size_r[0] <= 16'h0;
-            hdd_size_r[1] <= 16'h0;
+            hdd_size_r[0] <= 24'h0;
+            hdd_size_r[1] <= 24'h0;
+            hdd_sp_off_r  <= 1'b0;
             hdd_ack_r[0] <= 1'b0;
             hdd_ack_r[1] <= 1'b0;
             a2_rst_release_r <= 1'b0;
@@ -1212,10 +1225,16 @@ module esp32_ospi_connector #(
                         hdd_ready_r[0]    <= reg_wdata[0];
                         hdd_mounted_r[0]  <= reg_wdata[1];
                         hdd_readonly_r[0] <= reg_wdata[2];
+                        hdd_sp_off_r      <= reg_wdata[7];
                     end
                     REG_HDD0_LBA_L:   hdd_size_r[0][7:0]  <= reg_wdata;
                     REG_HDD0_LBA_H:   hdd_size_r[0][15:8] <= reg_wdata;
-                    REG_HDD0_ACK:     hdd_ack_r[0] <= 1'b1;
+                    REG_HDD0_ACK: begin
+                        if (HDD_WIDE && reg_wdata[7])
+                            hdd_size_r[0][22:16] <= reg_wdata[6:0];
+                        else
+                            hdd_ack_r[0] <= 1'b1;
+                    end
                     REG_HDD1_REQ_CTL: begin
                         hdd_ready_r[1]    <= reg_wdata[0];
                         hdd_mounted_r[1]  <= reg_wdata[1];
@@ -1223,7 +1242,12 @@ module esp32_ospi_connector #(
                     end
                     REG_HDD1_LBA_L:   hdd_size_r[1][7:0]  <= reg_wdata;
                     REG_HDD1_LBA_H:   hdd_size_r[1][15:8] <= reg_wdata;
-                    REG_HDD1_ACK:     hdd_ack_r[1] <= 1'b1;
+                    REG_HDD1_ACK: begin
+                        if (HDD_WIDE && reg_wdata[7])
+                            hdd_size_r[1][22:16] <= reg_wdata[6:0];
+                        else
+                            hdd_ack_r[1] <= 1'b1;
+                    end
 
                     REG_A2_RST_RELEASE: begin
                         a2_rst_release_r <= reg_wdata[0];

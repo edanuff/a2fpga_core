@@ -13,6 +13,7 @@
 #define A2REG_DEVICE_ID3    0x03  // 'P'
 #define A2REG_PROTO_VER     0x04
 #define A2REG_CAPABILITIES  0x05
+#define A2CAP_HDD_WIDE      0x04  // HDD bank carries 23-bit block numbers/sizes (SmartPort card)
 #define A2REG_SCRATCH0      0x06
 #define A2REG_STATUS        0x07  // first read also latches "MCU alive" in the FPGA
 #define A2REG_SYSTIME0      0x08  // 32-bit LE free-running cycle counter
@@ -76,6 +77,11 @@
 // Reads:  REQ = {wr,rd}, LBA_L/H = requested ProDOS block
 // Writes: CTL = {readonly,mounted,ready}, SIZE_L/H = volume size in blocks,
 //         ACK = write-any strobe
+// With A2CAP_HDD_WIDE (a2mega SmartPort card, volumes past 32 MB) the third
+// byte rides on the ACK register, the plain register space being full:
+// Reads:  LBA_X = block number bits 23:16
+// Writes: SIZE_X = A2HDD_SIZE_X_LOAD | size bits 22:16 (no acknowledge);
+//         an ACK write must keep bit 7 clear
 // ---------------------------------------------------------------------------
 #define A2REG_HDD_REQ(u)    ((u) ? 0x2A : 0x26)
 #define A2REG_HDD_CTL(u)    ((u) ? 0x2A : 0x26)
@@ -84,6 +90,9 @@
 #define A2REG_HDD_SIZE_L(u) ((u) ? 0x2B : 0x27)
 #define A2REG_HDD_SIZE_H(u) ((u) ? 0x2C : 0x28)
 #define A2REG_HDD_ACK(u)    ((u) ? 0x2D : 0x29)
+#define A2REG_HDD_LBA_X(u)  A2REG_HDD_ACK(u)
+#define A2REG_HDD_SIZE_X(u) A2REG_HDD_ACK(u)
+#define A2HDD_SIZE_X_LOAD   0x80
 
 #define A2HDD_CTL_READY     0x01
 #define A2HDD_CTL_MOUNTED   0x02
