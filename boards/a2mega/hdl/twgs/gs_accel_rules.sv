@@ -43,7 +43,7 @@
 //     (14.7 ms), and in the SYNC of every reset the micro initialises the
 //     Desktop Bus for about that long before it takes the next byte: the ROM
 //     stopped with "Fatal system error -> 0911" (docs/gs_socket_s7_accel_only_build.md,
-//     section 3z).  Every poll restarts the time, so a wait runs at the
+//     section 3o).  Every poll restarts the time, so a wait runs at the
 //     machine's pace from its second poll to its end.
 //
 // Slot 6's latch by itself is no rule: $C0E9 is whatever register 9 of a card

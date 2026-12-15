@@ -279,8 +279,12 @@ client for the expansion backing store.
 6. **Timing-sensitive software** beyond disks: the standard accelerator
    slowdown set (§2.5) has covered the TWGS/Zip installed base for 35 years;
    we ship the same knobs.
-7. **ADB micro/SYNC timing**: the ROM's first ADB exchange happens at native
-   speed on the bus regardless; no change.
+7. **ADB micro/SYNC timing**: the ROM's waits for the keyboard micro are
+   counts of `$C027` polls, and fast mode shortens the code between the polls
+   to a third: the SYNC of a warm reset can run out (`Fatal system error ->
+   0911`). Accesses to `$C026`/`$C027` pace the card
+   (`gs_socket_s7_accel_only_build.md` section 3o). A cold start is at native
+   speed and not affected.
 
 ## 6. Verification plan
 

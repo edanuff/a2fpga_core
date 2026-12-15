@@ -3604,6 +3604,82 @@ with GS/OS brought up first and the card switched after, and the
 power-ups that went fast by themselves booted a Disk II. So this may
 be the first time this stretch runs in fast mode at all.
 
+## 3o. A warm reset that ends in "Fatal system error -> 0911": the ROM's wait for the keyboard micro (2026-12-14; cause shown in simulation and in MAME; rule added; not run on hardware)
+
+Reported on board #2 (ROM 01, 138K, the accelerator fast): Control-Reset
+and Control-Apple-Reset often end on the ROM's text screen `Fatal system
+error -> 0911`. **No failure rate has been measured on the card yet, and
+the fix has not run on it.** What follows is from the ROM, the broker
+bench and MAME.
+
+### The ROM's side
+
+Every reset, cold or warm, sends the keyboard micro a SYNC twice
+(`FF/B6B4`, `FF/B6B7`, to `FF/84FC`): the command `07`, then its
+parameters, each byte after a wait for the command register to be empty
+(`$C027` bit 0). The wait is a count and not a time:
+
+    FF/83E4: LDX #$1D4C / DEX / BEQ fail / LDA $C027 / ROR / BCS
+
+7500 polls. If the count runs out the ROM takes the micro for dead and
+stops with error `0911` (`FF/8659`). The wait for an answer (`FF/8446`)
+has the same count; two more loops read `$C027` twice a turn (`FF/8501`,
+6000 turns; `FF/8515`, 7500).
+
+### The micro's side
+
+On a SYNC the micro (341s0345) takes two parameters and then initialises
+the Desktop Bus before it takes the next byte. In MAME 0.277, which runs
+the micro's own firmware, that byte waits **15.3 to 15.4 ms** on a warm
+reset (160 SYNCs in 80 resets; 10.87 ms in one run with Open-Apple held).
+
+### The two together
+
+| the loop at `FF/83E4` | a poll | 7500 polls |
+|---|---|---|
+| the machine's pace (native, paced) | 5.88 us | 44.1 ms |
+| fast mode | 1.96 us | **14.7 ms** |
+
+(From the broker bench, the ROM's instructions. `$C027` is a socket cycle
+in every mode; the other four instructions are what fast mode shortens.)
+The micro needs 15.35 ms and fast mode gives it 14.7.
+
+The same two budgets in MAME, the loop's count changed to make them:
+with 14.7 ms the reset goes through `FF/8659` and stops on the screen of
+the report; with 44.1 ms it boots.
+
+The margin is 4 % and MAME's bus timing is not a measurement of this
+machine's keyboard and mouse, so this says that fast mode leaves the wait
+no margin, not how often it fails. A cold start has the same SYNCs and
+escapes because the firmware turns fast mode on about two seconds after
+the reset; after that every warm reset runs them fast. The ROM's `WAIT`
+(`$FCA8`) clears the speed register's bit 7 and was paced already.
+
+### The rule
+
+A fourth row for the table of section 3m: **`$C026` or `$C027` accessed
+in the last 2048 clks** (19.5 us at 105 MHz; `ADB_CLKS` of
+`gs_accel_rules`) paces. Each poll starts the time again, so a wait runs
+at the machine's pace from its second poll to its end, with the machine
+held at 1 MHz too (13 us a poll); one read of `$C027`, which every
+interrupt makes, costs 20 us. It is under the same enable as the other
+rules (register 29 bit 5), which the firmware sets with fast mode: no
+change of firmware. `gs accel rules off` takes it away, so the same
+bitstream can be tested both ways.
+
+In the bench the ROM's loop takes 44.1 ms with the rule and 14.7 without.
+The test program's T27 has a wait on `$C027`; every run with `+rules`
+checks that the rule paced it and that its polls are the machine's time
+apart.
+
+### To do on the card
+
+1. No flash needed: the build that is on it, 20 resets with `gs accel
+   slow` and 20 with `gs accel fast`, the Control Panel's speed at Fast
+   in both. If this is the cause, slow never stops on 0911.
+2. The build with the rule: 20 resets fast with the rules on, and 20
+   with `gs accel rules off`.
+
 ## 4. What is verified, and what is not
 
 Verified in simulation (the broker suite, `hdl/twgs/sim/broker`):
