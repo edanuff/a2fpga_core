@@ -3672,6 +3672,26 @@ The test program's T27 has a wait on `$C027`; every run with `+rules`
 checks that the rule paced it and that its polls are the machine's time
 apart.
 
+### Builds: not a closed build (2026-12-15)
+
+`a2mega_138B.gprj`, three placements of the rule (`35e06a32`) and three of
+main without it (`5be76deb`), no placement repeated. Tool: V1.9.11.03
+Education, because the licensed V1.9.12.03 refused to start ("License
+hostid not match").
+
+| | setup violations | worst on `clk_gs` | hold |
+|---|---|---|---|
+| with the rule | 36, 14, 26 | -1.21, -1.79, -0.69 ns | 0 |
+| main | 68, 12, 11 | -2.24, -1.29, -1.08 ns | 0 |
+
+So this tool does not close this core with or without the rule, and the
+table says nothing against the rule. No failing path starts or ends in
+`gs_accel_rules`. **A build to flash needs the licensed tool:** main's build
+of record (V1.9.12.01, one placement) has `clk_gs` at 105.04 of 105.00.
+None of these six is to be flashed.
+
+The broker bench: the full program suite passes.
+
 ### To do on the card
 
 1. No flash needed: the build that is on it, 20 resets with `gs accel
