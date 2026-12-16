@@ -55,8 +55,8 @@ and the a2mega port of the a2n20v2-Enhanced feature set over the 8-bit OSPI link
   overlay renderer on the DDR3 cores)
 - Disk II (.nib/.dsk/.do/.po/.2mg) and ProDOS hard disk (.hdv/.po/.2mg) image serving, with a
   file picker; images live on the ESP32's flash filesystem and arrive by FTP (the board has no SD card)
-- hard disk volumes past 32 MB (up to 2 GiB) for GS/OS: the hard disk card speaks SmartPort
-  (written and simulated 2026-12-12, not yet run on hardware; see
+- four hard disk units, and volumes past 32 MB (up to 2 GiB), for GS/OS: the hard disk card speaks SmartPort
+  (checked on hardware under GS/OS: large volumes 2026-12-13, unit 3 2026-12-16; unit 4 simulated only; see
   [peripheral-cards.md](../../docs/peripheral-cards.md#prodos-hard-disk--hddsv))
 - Uthernet II (W5100) networking: the FPGA emulates the W5100 in MACRAW mode and the ESP32
   bridges frames to WiFi with MAC NAT (`wifi.txt` on the filesystem: SSID, password, optional

@@ -1,6 +1,7 @@
 # Disk card benches
 
-> Status (2026-12-12): `tb_hdd_smartport.sv` and `test_hdd_sp_rom.py` added with the SmartPort
+> Status (2026-12-13): both now also cover the four-unit card (`UNITS = 4`: SmartPort units 3
+> and 4, the second unit-select bit, a unit 3 request on unit 1's window). 2026-12-12: `tb_hdd_smartport.sv` and `test_hdd_sp_rom.py` added with the SmartPort
 > build of the card (volumes past 32 MB, a2mega). 2026-11-13: `tb_hdd_block.sv` added with the
 > hdd.sv write-drain fix.
 

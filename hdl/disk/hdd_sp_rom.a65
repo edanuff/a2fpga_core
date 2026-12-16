@@ -25,9 +25,10 @@
 ; Card registers (s = slot), as hdd_rom.a65 plus the SMARTPORT additions:
 ;   $C0s0 (r)   EXECUTE
 ;   $C0s1 (r)   STATUS: b7 busy, b6 selected unit write-protected,
-;               b5 selected unit on line, b0 error
+;               b5 selected unit on line, b0 error, b1 the card has four
+;               units (else two)
 ;   $C0s2 (r/w) COMMAND (0=status 1=read 2=write 3=format)
-;   $C0s3 (r/w) UNIT NUMBER (b7 selects drive 1/2)
+;   $C0s3 (r/w) UNIT NUMBER (b7 = unit bit 0, b0 = unit bit 1)
 ;   $C0s6 (r/w) BLOCK NUMBER bits 7:0
 ;   $C0s7 (r/w) BLOCK NUMBER bits 15:8
 ;   $C0s8 (r/w) NEXTBYTE
@@ -214,7 +215,15 @@ hdboot
 pd_entry
  lda #0
  sta hd_blockx,x      ; a ProDOS call reaches blocks 0..65535 only
+ lda unitnum
+ pha
+ and #$80             ; drive bit only: b0 of the card's unit register
+ sta unitnum          ; selects units 3 and 4, which ProDOS cannot name
  jsr blockio
+ tay                  ; result code (C untouched from here to the BCS)
+ pla
+ sta unitnum
+ tya
  bcs pd_done
  ldy command
  bne pd_ok
@@ -388,6 +397,9 @@ sp_status
  sta (memblock),y
  dey
  bpl -
+ jsr unit_count
+ ldy #0
+ sta (memblock),y     ; devices: 2 or 4, as the card says
  lda #8
  bne sp_ok_cnt        ; always
 
@@ -448,27 +460,40 @@ st_done
  jmp sp_ok_cnt
 
 ;----------------------------------------------------------------------
-; sel_unit: SmartPort unit number in unitnum (1 or 2) -> ProDOS unit byte
-; in unitnum ($00 / $80), written to the card so STATUS and the size
-; registers read that unit. C = 1: no such unit.
+; sel_unit: SmartPort unit number in unitnum (1..4) -> the card's unit
+; byte in unitnum (b7 = unit bit 0, b0 = unit bit 1: $00 $80 $01 $81),
+; written to the card so STATUS and the size registers read that unit.
+; C = 1: no such unit (the card has 2 or 4, see unit_count).
 ;----------------------------------------------------------------------
 sel_unit
  ldy unitnum
- dey                  ; 1 -> 0, 2 -> 1, 0 -> $FF
- cpy #2
- bcs +
- tya
- lsr
- ror                  ; 0 -> $00, 1 -> $80; C = 0
+ dey                  ; 1 -> 0 ... 4 -> 3, 0 -> $FF
+ jsr unit_count
  sta unitnum
+ cpy unitnum
+ bcs +                ; C = 1: out of range
+ tya
+ lsr                  ; A = unit bit 1, C = unit bit 0
+ bcc ++
+ ora #$80
+ clc
+++ sta unitnum
  sta hd_unitnum,x
 + rts
+
+; unit_count: A = number of units on the card (2 or 4). X = slot<<4.
+unit_count
+ lda hd_status,x
+ and #$02             ; b1 = four units
+ clc
+ adc #2
+ rts
 
 ;----------------------------------------------------------------------
 ; data
 ;----------------------------------------------------------------------
 host_status
- !byte 2              ; devices
+ !byte 2              ; devices (overwritten with unit_count)
  !byte $40            ; no interrupt sent
  !word $0000          ; vendor
  !word $0100          ; version

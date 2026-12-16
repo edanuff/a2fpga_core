@@ -28,11 +28,12 @@ def block_data(unit, lba):
 
 
 class Card:
-    def __init__(self):
-        # unit 0: 346070 blocks (the 177 MB volume), writable; unit 1 per test
-        self.size = [346070, 0]
-        self.online = [True, False]
-        self.readonly = [False, False]
+    def __init__(self, four=False):
+        # unit 0: 346070 blocks (the 177 MB volume), writable; the rest per test
+        self.four = four                       # hdd.sv UNITS = 4
+        self.size = [346070, 0, 0, 0]
+        self.online = [True, False, False, False]
+        self.readonly = [False, False, False, False]
         self.written = {}
         self.cmd = self.unit = self.blk_l = self.blk_h = self.blk_x = 0
         self.ptr = 0
@@ -42,7 +43,7 @@ class Card:
         self.last_exec = None
 
     def u(self):
-        return self.unit >> 7
+        return (self.unit >> 7) | (((self.unit & 1) << 1) if self.four else 0)
 
     def read(self, addr):
         r = addr - IO
@@ -52,7 +53,8 @@ class Card:
             return 0
         if r == 1:
             return (0x40 if self.readonly[u] else 0) | \
-                   (0x20 if self.online[u] else 0) | self.err
+                   (0x20 if self.online[u] else 0) | \
+                   (0x02 if self.four else 0) | self.err
         if r == 2:
             return self.cmd
         if r == 3:
@@ -118,11 +120,11 @@ class Card:
 
 
 class Machine:
-    def __init__(self):
+    def __init__(self, four=False):
         rom = bytes(int(b, 16) for b in open(ROM_HEX).read().split())
         assert len(rom) == 2048, len(rom)
         self.rom = rom
-        self.card = Card()
+        self.card = Card(four)
         self.mem = ObservableMemory()
         self.mem.subscribe_to_read(range(IO, IO + 16), self.card.read)
         self.mem.subscribe_to_write(range(IO, IO + 16), self.card.write)
@@ -187,6 +189,54 @@ def smartport(m, cmd, params, ptr_bytes=2):
     r = m.call(0xC000 + (SLOT << 8) + 0x0D, inline)
     r["zp"] = m.peek(0x42, 6)
     return r
+
+
+def four_units():
+    """The card with four units (hdd.sv UNITS = 4): SmartPort units 3 and 4."""
+    m = Machine(four=True)
+    c = m.card
+    c.size[2], c.online[2] = 70000, True
+    c.size[3], c.online[3], c.readonly[3] = 1600, True, True
+    r = smartport(m, 0, bytes([3, 0, 0x00, 0x30, 0]))
+    check("4 units: SP STATUS unit 0 reports 4 devices",
+          (r["a"], r["c"], r["x"]) == (0, 0, 8) and m.peek(0x3000, 1)[0] == 4,
+          (r, m.peek(0x3000, 8).hex()))
+    r = smartport(m, 0, bytes([3, 3, 0x00, 0x30, 0]))
+    check("4 units: SP STATUS unit 3: on line, 70000 blocks",
+          m.peek(0x3000, 4) == bytes([0xF8]) + (70000).to_bytes(3, "little"),
+          (r, m.peek(0x3000, 4).hex()))
+    r = smartport(m, 0, bytes([3, 4, 0x00, 0x30, 0]))
+    check("4 units: SP STATUS unit 4: write-protected, 1600 blocks",
+          m.peek(0x3000, 4) == bytes([0xB4]) + (1600).to_bytes(3, "little"),
+          (r, m.peek(0x3000, 4).hex()))
+    blk = 0x010203
+    r = smartport(m, 1, bytes([3, 3, 0x00, 0x20]) + blk.to_bytes(3, "little"))
+    check("4 units: SP READBLOCK unit 3 block $010203",
+          (r["a"], r["c"]) == (0, 0) and c.last_exec == (1, 2, blk) and
+          m.peek(0x2000, 512) == block_data(2, blk), (r, c.last_exec))
+    data = bytes((i * 11 + 3) & 0xFF for i in range(512))
+    m.poke(0x2200, data)
+    r = smartport(m, 2, bytes([3, 3, 0x00, 0x22, 9, 0, 0]))
+    check("4 units: SP WRITEBLOCK unit 3 block 9",
+          (r["a"], r["c"]) == (0, 0) and c.written.get((2, 9)) == data, r)
+    r = smartport(m, 1, bytes([3, 4, 0x00, 0x20, 5, 0, 0]))
+    check("4 units: SP READBLOCK unit 4 block 5",
+          (r["a"], r["c"]) == (0, 0) and c.last_exec == (1, 3, 5) and
+          m.peek(0x2000, 512) == block_data(3, 5), (r, c.last_exec))
+    r = smartport(m, 1, bytes([3, 5, 0x00, 0x20, 0, 0, 0]))
+    check("4 units: SP READBLOCK unit 5: $11, C=1", (r["a"], r["c"]) == (0x11, 1), r)
+    r = smartport(m, 1, bytes([3, 1, 0x00, 0x20, 7, 0, 0]))
+    check("4 units: SP READBLOCK unit 1 still unit 1",
+          c.last_exec == (1, 0, 7) and m.peek(0x2000, 512) == block_data(0, 7),
+          c.last_exec)
+    # a ProDOS unit byte with stray low bits must not reach units 3 and 4
+    r = prodos(m, 1, 0x61, 0x2000, 3)
+    check("4 units: ProDOS READ with unit byte $61 stays on unit 1, $43 intact",
+          c.last_exec == (1, 0, 3) and m.peek(0x43, 1)[0] == 0x61,
+          (c.last_exec, m.peek(0x43, 1).hex()))
+    r = prodos(m, 1, 0xE0, 0x2000, 3)
+    check("4 units: ProDOS READ drive 2 (no image): $28, C=1",
+          (r["a"], r["c"]) == (0x28, 1) and c.last_exec[1] == 1, (r, c.last_exec))
 
 
 def main():
@@ -295,6 +345,8 @@ def main():
     m.card.online[0] = False
     pc = m.run(0xC000 + (SLOT << 8), {0x0801, 0xC500})
     check("boot with no image: falls to the floppy slot", pc == 0xC500, "%04X" % pc)
+
+    four_units()
 
     print("HDD SP ROM RESULT: %s" % ("PASS" if not fails else "FAIL (%d)" % fails))
     return 1 if fails else 0

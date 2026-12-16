@@ -46,11 +46,21 @@
 //   $C0sF (r)   unit size in blocks, bits 23:16
 // With SMARTPORT = 0 none of this exists and the card is as before.
 //
+// UNITS = 4 (a2mega, with SMARTPORT = 1): two more units, reached only
+// through the SmartPort entry (units 3 and 4); the ProDOS block entry still
+// sees two. The unit register grows a second select bit:
+//   $C0s3 (r/w) b7 = unit bit 0, b0 = unit bit 1 (a ProDOS unit byte has
+//               b0 clear, so it still means unit 1 or 2)
+//   $C0s1 (r)   STATUS adds b1 = the card has four units
+// One request is in flight at a time, so units 3 and 4 use the block windows
+// of units 1 and 2 (window = unit bit 0).
+//
 
 module HDD #(
     parameter bit [7:0] ID = 6,
     parameter bit ENABLE = 1'b1,
-    parameter bit SMARTPORT = 1'b0
+    parameter bit SMARTPORT = 1'b0,
+    parameter int UNITS = 2             // 2, or 4 (needs SMARTPORT = 1)
 ) (
     a2bus_if.slave a2bus_if,
     slot_if.card slot_if,
@@ -60,7 +70,7 @@ module HDD #(
 
     mem_port_if.client ram_hdd_if,
 
-    drive_volume_if.drive volumes[2],
+    drive_volume_if.drive volumes[UNITS],
 
     // MCU has finished its storage bring-up (or no MCU came): an unmounted
     // unit then answers NO_DEVICE and the boot ROM moves on to the floppy.
@@ -134,33 +144,50 @@ module HDD #(
     reg       dev_sel_d_r;           // card_dev_sel delayed (edge detect)
     reg       exec_req_r;            // EXECUTE seen; trigger when access ends
 
-    wire unit_w = unitnum_r[7];      // ProDOS unit: b7 = drive select
+    localparam bit FOUR = (UNITS == 4);
 
-    // Selected unit's volume signals (interface arrays cannot be indexed
-    // with a variable, so mux explicitly)
-    wire        vol_mounted_w  = unit_w ? volumes[1].mounted  : volumes[0].mounted;
-    wire        vol_readonly_w = unit_w ? volumes[1].readonly : volumes[0].readonly;
-    wire        vol_ready_w    = unit_w ? volumes[1].ready    : volumes[0].ready;
-    wire        vol_ack_w      = unit_w ? volumes[1].ack      : volumes[0].ack;
-    wire [31:0] vol_size_w     = unit_w ? volumes[1].size     : volumes[0].size;
+    // ProDOS unit: b7 = drive select. UNITS = 4: b0 = second select bit.
+    wire [1:0] unit_w = {FOUR & unitnum_r[0], unitnum_r[7]};
+
+    // Per-unit volume signals as plain vectors (interface arrays cannot be
+    // indexed with a variable); entries past UNITS read as not mounted.
+    logic [3:0]  v_mounted_w, v_readonly_w, v_ready_w, v_ack_w;
+    logic [31:0] v_size_w [4];
+    for (genvar gi = 0; gi < 4; gi++) begin : g_vol_in
+        if (gi < UNITS) begin : g_have
+            assign v_mounted_w[gi]  = volumes[gi].mounted;
+            assign v_readonly_w[gi] = volumes[gi].readonly;
+            assign v_ready_w[gi]    = volumes[gi].ready;
+            assign v_ack_w[gi]      = volumes[gi].ack;
+            assign v_size_w[gi]     = volumes[gi].size;
+        end else begin : g_none
+            assign v_mounted_w[gi]  = 1'b0;
+            assign v_readonly_w[gi] = 1'b0;
+            assign v_ready_w[gi]    = 1'b0;
+            assign v_ack_w[gi]      = 1'b0;
+            assign v_size_w[gi]     = 32'b0;
+        end
+    end
+
+    wire        vol_mounted_w  = v_mounted_w[unit_w];
+    wire        vol_readonly_w = v_readonly_w[unit_w];
+    wire        vol_ready_w    = v_ready_w[unit_w];
+    wire [31:0] vol_size_w     = v_size_w[unit_w];
     // Size saturated to 16 bits (ProDOS volumes max out at 65535 blocks)
     wire [15:0] size16_w = (|vol_size_w[31:16]) ? 16'hFFFF : vol_size_w[15:0];
 
     reg vol_rd_r, vol_wr_r;          // request to the selected unit
-    reg req_unit_r;                  // unit latched at EXECUTE time
+    reg [1:0] req_unit_r;            // unit latched at EXECUTE time
 
-    assign volumes[0].lba     = {8'b0, block_x_w, block_h_r, block_l_r};
-    assign volumes[1].lba     = {8'b0, block_x_w, block_h_r, block_l_r};
-    assign volumes[0].blk_cnt = 6'd0;   // always one 512-byte block
-    assign volumes[1].blk_cnt = 6'd0;
-    assign volumes[0].rd      = vol_rd_r & ~req_unit_r;
-    assign volumes[1].rd      = vol_rd_r & req_unit_r;
-    assign volumes[0].wr      = vol_wr_r & ~req_unit_r;
-    assign volumes[1].wr      = vol_wr_r & req_unit_r;
-    assign volumes[0].active  = busy_r & ~req_unit_r;
-    assign volumes[1].active  = busy_r & req_unit_r;
+    for (genvar gi = 0; gi < UNITS; gi++) begin : g_vol_out
+        assign volumes[gi].lba     = {8'b0, block_x_w, block_h_r, block_l_r};
+        assign volumes[gi].blk_cnt = 6'd0;   // always one 512-byte block
+        assign volumes[gi].rd      = vol_rd_r & (req_unit_r == 2'(gi));
+        assign volumes[gi].wr      = vol_wr_r & (req_unit_r == 2'(gi));
+        assign volumes[gi].active  = busy_r   & (req_unit_r == 2'(gi));
+    end
 
-    wire req_ack_w = req_unit_r ? volumes[1].ack : volumes[0].ack;
+    wire req_ack_w = v_ack_w[req_unit_r];
 
     // -------------------------------------------------------------------
     // 512-byte dual-port sector buffer
@@ -271,7 +298,7 @@ module HDD #(
             4'h1: dev_dout_w = {busy_r,
                                 SMARTPORT & vol_readonly_w,
                                 SMARTPORT & vol_mounted_w & vol_ready_w,
-                                4'b0, err_r};
+                                3'b0, SMARTPORT & FOUR, err_r};
             4'h2: dev_dout_w = command_r;
             4'h3: dev_dout_w = unitnum_r;
             4'h4: dev_dout_w = mem_l_r;
@@ -343,7 +370,7 @@ module HDD #(
     // GS/OS directory blocks came back shifted by 4 bytes after a reboot
     // (field failure 2026-11-13, BENCHMARKv5.2mg; bench sim/disk/). Reads
     // are unaffected: ST_FILL_ISSUE does not advance word_cnt_r.
-    assign ram_hdd_if.addr    = {13'b0, req_unit_r, ram_wr_r ? wr_word_r : word_cnt_r};
+    assign ram_hdd_if.addr    = {13'b0, req_unit_r[0], ram_wr_r ? wr_word_r : word_cnt_r};
     assign ram_hdd_if.data    = word_r;
     assign ram_hdd_if.byte_en = 4'b1111;
     assign ram_hdd_if.burst   = 1'b0;
@@ -360,7 +387,7 @@ module HDD #(
             result_r   <= 8'h00;
             vol_rd_r   <= 1'b0;
             vol_wr_r   <= 1'b0;
-            req_unit_r <= 1'b0;
+            req_unit_r <= 2'd0;
             ram_rd_r   <= 1'b0;
             ram_wr_r   <= 1'b0;
             fsm_we_r   <= 1'b0;

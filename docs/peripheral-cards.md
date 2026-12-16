@@ -104,7 +104,20 @@ interface next to the same ProDOS driver and boot code: SmartPort READBLOCK/WRIT
   space is full, so the third byte rides on the ACK register (read = block number bits 23:16;
   a write with bit 7 set loads size bits 22:16 and does not acknowledge). The firmware reads
   the capability bit and then mounts images up to 2 GiB; on a core without it the 32 MiB limit
-  stands. Two units, as before.
+  stands.
+- **Four units (2026-12-13).** Unit 3 checked on an a2mega 138K under GS/OS 2026-12-16 (Ultima VI
+  ran from it; its writes and the last 512 reads were checked against the image); unit 4 has only
+  been simulated, and the a2mega builds of record still have two units. `hdd.sv`
+  `UNITS = 4` and the connector's `HDD_UNITS = 4` (CAP0 bit 3) add units 3 and 4. They exist
+  only through the SmartPort entry, so GS/OS sees four devices; the ProDOS block entry still
+  names two (drive 1 and 2), and whether ProDOS 8 2.x mirrors the other two onto spare
+  slot/drive numbers has not been tried. `$C0s3` b0 is the second unit-select bit and STATUS
+  b1 says the card has four; the firmware reads that for its device count. The card runs one
+  request at a time, so units 3 and 4 use the block windows and register channels of units 1
+  and 2: a request's REQ read has bit 2 set when it is for the channel's upper unit, and an
+  ACK write with bit 6 set (bit 7 clear) selects which unit of each channel the CTL and SIZE
+  writes land in. The menu's DISK IMAGES page shows HD3 and HD4 on such a core; the defaults
+  are `hdd3.*` / `hdd4.*`. Saved settings from before this change are carried over.
 - **SmartPort calls.** STATUS (codes 0 and 3), READBLOCK, WRITEBLOCK, FORMAT (no-op) and INIT.
   CONTROL answers `$21`; the character-device and extended (`$40+`) commands answer `$01`. The
   device reports as a non-removable hard disk: swap an image from the menu, then restart GS/OS.

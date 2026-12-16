@@ -2,7 +2,9 @@
 // the 2 KB firmware image served as the slot page plus the shared expansion
 // ROM space (ownership taken by a $Cnxx access, given up at $CFFF), the $Cn07
 // signature switch, the unit flags in STATUS, the 24-bit size registers, and
-// a block number past 65535 reaching the volume interface.
+// a block number past 65535 reaching the volume interface. Built with
+// UNITS = 4: the second unit-select bit, the four-unit flag, and a request
+// on unit 3 reaching only its own volume through unit 1's block window.
 //
 // The firmware itself (hdd_sp_rom.a65) runs on an emulated 6502 in
 // test_hdd_sp_rom.py.
@@ -23,13 +25,13 @@ module tb_hdd_smartport;
     mem_port_if #(
         .PORT_ADDR_WIDTH(21), .DATA_WIDTH(32), .DQM_WIDTH(4), .PORT_OUTPUT_WIDTH(32)
     ) ram_if ();
-    drive_volume_if volumes[2] ();
+    drive_volume_if volumes[4] ();
 
     reg        sp_en = 1'b1;
     wire [7:0] data_o;
     wire       rd_en_o;
 
-    HDD #(.ID(CARD_ID), .ENABLE(1'b1), .SMARTPORT(1'b1)) dut (
+    HDD #(.ID(CARD_ID), .ENABLE(1'b1), .SMARTPORT(1'b1), .UNITS(4)) dut (
         .a2bus_if(a2bus_if),
         .slot_if(slot_if),
         .data_o(data_o),
@@ -116,6 +118,28 @@ module tb_hdd_smartport;
     assign volumes[0].readonly = 1'b0; assign volumes[1].readonly = 1'b1;
     assign volumes[0].size = SIZE0;    assign volumes[1].size = 32'd1600;
     assign volumes[0].ack = ack0;      assign volumes[1].ack = 1'b0;
+    // unit 2 (SmartPort unit 3): 70000 blocks, writable; unit 3: nothing
+    reg ack2 = 1'b0;
+    reg [31:0] lba_seen2 = 32'hFFFFFFFF;
+    integer other_req = 0;             // requests seen on the wrong volumes
+    assign volumes[2].ready = 1'b1;    assign volumes[3].ready = 1'b0;
+    assign volumes[2].mounted = 1'b1;  assign volumes[3].mounted = 1'b0;
+    assign volumes[2].readonly = 1'b0; assign volumes[3].readonly = 1'b0;
+    assign volumes[2].size = 32'd70000; assign volumes[3].size = 32'd0;
+    assign volumes[2].ack = ack2;      assign volumes[3].ack = 1'b0;
+    always @(posedge clk) begin
+        ack2 <= 1'b0;
+        if (volumes[2].rd | volumes[2].wr) begin
+            lba_seen2 = volumes[2].lba;
+            if (volumes[0].rd | volumes[0].wr | volumes[1].rd | volumes[1].wr |
+                volumes[3].rd | volumes[3].wr)
+                other_req = other_req + 1;
+            repeat (100) @(posedge clk);
+            ack2 <= 1'b1;
+            @(posedge clk);
+            ack2 <= 1'b0;
+        end
+    end
     always @(posedge clk) begin
         ack0 <= 1'b0;
         if (volumes[0].rd | volumes[0].wr) begin
@@ -241,12 +265,19 @@ module tb_hdd_smartport;
         expect_reg(4'hD, SIZE0[7:0],   "unit 1 raw size 7:0");
         expect_reg(4'hE, SIZE0[15:8],  "unit 1 raw size 15:8");
         expect_reg(4'hF, SIZE0[23:16], "unit 1 raw size 23:16");
-        expect_reg(4'h1, 8'h20, "unit 1 status: on line, writable");
+        expect_reg(4'h1, 8'h22, "unit 1 status: on line, writable, four units");
         cpu_write(4'h3, 8'h80);                       // unit 2
         expect_reg(4'h9, 8'h40, "unit 2 size low");
         expect_reg(4'hA, 8'h06, "unit 2 size high");
         expect_reg(4'hF, 8'h00, "unit 2 raw size 23:16");
-        expect_reg(4'h1, 8'h60, "unit 2 status: on line, write-protected");
+        expect_reg(4'h1, 8'h62, "unit 2 status: on line, write-protected");
+        cpu_write(4'h3, 8'h01);                       // unit 3
+        expect_reg(4'hD, 8'h70, "unit 3 raw size 7:0");
+        expect_reg(4'hE, 8'h11, "unit 3 raw size 15:8");
+        expect_reg(4'hF, 8'h01, "unit 3 raw size 23:16");
+        expect_reg(4'h1, 8'h22, "unit 3 status: on line, writable");
+        cpu_write(4'h3, 8'h81);                       // unit 4
+        expect_reg(4'h1, 8'h02, "unit 4 status: off line");
 
         // ---- READ block $054321 of unit 1 ----
         for (i = 0; i < 128; i = i + 1)
@@ -271,6 +302,39 @@ module tb_hdd_smartport;
                 errors = errors + 1;
             end
         end
+
+        // ---- READ block $010203 of unit 3: its own volume, unit 1's window ----
+        for (i = 0; i < 128; i = i + 1) begin
+            win[i]       = {8'(4*i+3), 8'(4*i+2), 8'(4*i+1), 8'(4*i)} ^ 32'hC3C3C3C3;
+            win[128 + i] = 32'hDEADBEEF;
+        end
+        cpu_write(4'h2, 8'h01);
+        cpu_write(4'h3, 8'h01);
+        cpu_write(4'h6, 8'h03);
+        cpu_write(4'h7, 8'h02);
+        cpu_write(4'hC, 8'h01);
+        cpu_read(4'h0, st);                           // EXECUTE
+        i = 0;
+        do begin cpu_read(4'h1, st); i = i + 1; end while (st[7] && i < 2000);
+        if (st[7] || st[0]) begin $display("FAIL: unit 3 read status %02x", st); errors = errors + 1; end
+        if (lba_seen2 !== 32'h00010203 || other_req != 0) begin
+            $display("FAIL: unit 3 lba = %08x (expected 00010203), stray requests %0d",
+                     lba_seen2, other_req);
+            errors = errors + 1;
+        end
+        for (i = 0; i < 512; i = i + 1) begin
+            cpu_read(4'h8, rb);
+            if (rb !== (8'(i) ^ 8'hC3)) begin
+                if (errors < 8) $display("FAIL: unit 3 NEXTBYTE %0d = %02x", i, rb);
+                errors = errors + 1;
+            end
+        end
+        // a READ on unit 4 (nothing mounted) fails at once with NO_DEVICE
+        cpu_write(4'h3, 8'h81);
+        cpu_read(4'h0, st);
+        cpu_read(4'h1, st);
+        if (st[7] || !st[0]) begin $display("FAIL: unit 4 read status %02x", st); errors = errors + 1; end
+        expect_reg(4'hB, 8'h28, "unit 4 read result");
 
         $display("HDD SMARTPORT RESULT: %s", errors == 0 ? "PASS" : "FAIL");
         $finish;
