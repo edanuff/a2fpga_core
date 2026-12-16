@@ -3672,23 +3672,31 @@ The test program's T27 has a wait on `$C027`; every run with `+rules`
 checks that the rule paced it and that its polls are the machine's time
 apart.
 
-### Builds: not a closed build (2026-12-15)
+### Builds: closed (2026-12-15)
 
-`a2mega_138B.gprj`, three placements of the rule (`35e06a32`) and three of
-main without it (`5be76deb`), no placement repeated. Tool: V1.9.11.03
-Education, because the licensed V1.9.12.03 refused to start ("License
-hostid not match").
+`a2mega_138B.gprj` from `1d13b0e6`, Gowin V1.9.12.04-1 (the version whose
+licence check works on macOS 27). **Five runs, four different placements,
+no setup or hold violation in any**, and `hr_pin_check` passes in all. Runs
+1 and 2 gave the same placement (3 lines of the bitstream differ), so two
+more were made to have three that are independent.
 
-| | setup violations | worst on `clk_gs` | hold |
+| run | build stamp | `clk_gs` (105.0 MHz wanted) | bitstream sha256 |
 |---|---|---|---|
-| with the rule | 36, 14, 26 | -1.21, -1.79, -0.69 ns | 0 |
-| main | 68, 12, 11 | -2.24, -1.29, -1.08 ns | 0 |
+| 1 | `20261215162030` | 107.74 MHz | `309ffdd8628da35e...` |
+| 2 (as 1) | `20261215162031` | 107.74 MHz | `a63d72f15cc1634f...` |
+| 3 | `20261215162032` | +0.152 ns | `dc66f38f2590348a...` |
+| 4 | `20261215164058` | +0.015 ns | `a7cf6cb7ddc926d9...` |
+| 5 | `20261215164059` | +0.166 ns | `c03005a78aafc2db...` |
 
-So this tool does not close this core with or without the rule, and the
-table says nothing against the rule. No failing path starts or ends in
-`gs_accel_rules`. **A build to flash needs the licensed tool:** main's build
-of record (V1.9.12.01, one placement) has `clk_gs` at 105.04 of 105.00.
-None of these six is to be flashed.
+(The slacks are with the constraints' own 0.5 ns of margin.) None has been
+flashed. Kept in `/Volumes/Storage/a2fpga_rolls/adb_pace_1d13b0e6_04-1` and
+`..._04-1b`.
+
+Before that, with V1.9.11.03 Education (the older licensed versions do not
+run on macOS 27), three placements of the rule had 36, 14 and 26 setup
+violations and three of main (`5be76deb`) had 68, 12 and 11: that version
+does not close this core with or without the rule. Those are not to be
+flashed.
 
 The broker bench: the full program suite passes.
 
