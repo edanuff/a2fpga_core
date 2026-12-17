@@ -1320,7 +1320,8 @@ module top #(
         .ENABLE(HDD_ENABLE),
         .ID(HDD_ID),
         .SMARTPORT(1'b1),       // volumes past 32 MB (hdd_sp_rom.hex, $C800 ROM)
-        .UNITS(4)
+        .UNITS(4),
+        .ACK_TIMEOUT_BITS(31)   // 40 s: a slow USB stick pauses the Apple instead of failing
     ) hdd (
         .a2bus_if(a2bus_if),
         .slot_if(slot_if),
@@ -2672,6 +2673,7 @@ module top #(
         .EVT_LOG(`A2_INSTR_EVENT_LOG),  // a2mega_profile.vh (1 under GS_SOCKET)
         .HDD_WIDE(1),             // 24-bit HDD block numbers for the SmartPort card
         .HDD_UNITS(4),
+        .HDD_ACK_TAG(1),          // a late acknowledge cannot complete another request
 `ifdef A2MEGA_OSD_VIDEO_BANK
         .OSD_RD_PIPE(0)
 `else

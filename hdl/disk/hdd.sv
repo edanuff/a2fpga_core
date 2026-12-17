@@ -60,7 +60,12 @@ module HDD #(
     parameter bit [7:0] ID = 6,
     parameter bit ENABLE = 1'b1,
     parameter bit SMARTPORT = 1'b0,
-    parameter int UNITS = 2             // 2, or 4 (needs SMARTPORT = 1)
+    parameter int UNITS = 2,            // 2, or 4 (needs SMARTPORT = 1)
+    // How long a request waits for the MCU before the Apple gets an I/O error:
+    // 2^ACK_TIMEOUT_BITS cycles of clk_logic (27 = 2.5 s, 31 = 40 s at 54 MHz).
+    // It has to outlast the slowest storage: a cheap USB stick was measured
+    // holding single block writes for 6-7 s (a2mega, 2026-12-16).
+    parameter int ACK_TIMEOUT_BITS = 27
 ) (
     a2bus_if.slave a2bus_if,
     slot_if.card slot_if,
@@ -359,7 +364,7 @@ module HDD #(
     reg [6:0]  wr_word_r;       // word address of the write in flight (see below)
     reg [31:0] word_r;
     reg [1:0]  byte_cnt_r;
-    reg [26:0] timeout_r;       // ~2.5s @ 54MHz: BL616 gone -> I/O error
+    reg [ACK_TIMEOUT_BITS-1:0] timeout_r;   // MCU gone -> I/O error
 
     // SDRAM window: 128 words per unit at HDD_WORD_BASE (added by the arbiter).
     // ram_wr_r is registered, so the write strobe reaches the port one cycle
@@ -397,7 +402,7 @@ module HDD #(
             word_r     <= 32'b0;
             fsm_addr_r <= 9'd0;
             fsm_wdata_r <= 8'h00;
-            timeout_r  <= 27'd0;
+            timeout_r  <= '0;
         end else begin
             ram_rd_r <= 1'b0;
             ram_wr_r <= 1'b0;
@@ -408,7 +413,7 @@ module HDD #(
                 ST_IDLE: begin
                     if (exec_pulse_w) begin
                         req_unit_r <= unit_w;
-                        timeout_r  <= 27'd0;
+                        timeout_r  <= '0;
                         word_cnt_r <= 7'd0;
                         byte_cnt_r <= 2'd0;
                         case (command_r)
@@ -455,7 +460,7 @@ module HDD #(
 
                 // ---- READ: wait for the BL616 to load the block ----
                 ST_RD_ACK: begin
-                    timeout_r <= 27'(timeout_r + 1'b1);
+                    timeout_r <= timeout_r + 1'b1;
                     if (req_ack_w) begin
                         vol_rd_r   <= 1'b0;
                         word_cnt_r <= 7'd0;
@@ -550,7 +555,7 @@ module HDD #(
                         fsm_addr_r <= 9'(fsm_addr_r + 1'b1);
                         if (word_cnt_r == 7'd127) begin
                             vol_wr_r  <= 1'b1;
-                            timeout_r <= 27'd0;
+                            timeout_r <= '0;
                             state_r   <= ST_WR_ACK;
                         end else begin
                             word_cnt_r <= 7'(word_cnt_r + 1'b1);
@@ -561,7 +566,7 @@ module HDD #(
 
                 // ---- WRITE: wait for the BL616 to flush the block ----
                 ST_WR_ACK: begin
-                    timeout_r <= 27'(timeout_r + 1'b1);
+                    timeout_r <= timeout_r + 1'b1;
                     if (req_ack_w) begin
                         vol_wr_r <= 1'b0;
                         busy_r   <= 1'b0;
@@ -616,4 +621,47 @@ module HDD #(
         end
     endgenerate
 
+endmodule
+
+// Matches the MCU's acknowledges to the card's requests (instantiated by the
+// board's MCU connector).
+//
+// The card drops a request when it times out or the Apple is reset, but the
+// MCU may still be busy with it and acknowledge later. By then the card can
+// be waiting on another request, and a bare strobe would complete that one:
+// a read returns whatever the block window holds, a write is reported done
+// without having been stored. So requests are numbered. The MCU reads the
+// number with the request and sends it back with the acknowledge; one that
+// carries an old number does nothing.
+//
+// Acknowledge byte: bit 5 = 1 carries a number in bits 4:2; bit 5 = 0 is
+// taken as before, whatever is pending (firmware from before the numbers).
+module hdd_ack_gate (
+    input  wire       clk,
+    input  wire       rst_n,
+    input  wire       pending_i,    // the card has a request up
+    input  wire       ack_wr_i,     // acknowledge write this cycle
+    input  wire [7:0] ack_data_i,
+    output wire [2:0] tag_o,        // number of the current (or last) request
+    output wire       ack_o         // same cycle as ack_wr_i
+);
+    reg       pending_d_r;
+    reg [2:0] tag_r;
+
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            pending_d_r <= 1'b0;
+            tag_r       <= 3'd0;
+        end else begin
+            pending_d_r <= pending_i;
+            if (pending_i && !pending_d_r)
+                tag_r <= tag_r + 3'd1;
+        end
+    end
+
+    assign tag_o = tag_r;
+    // pending_d_r: tag_r still has the previous number in a request's first cycle
+    assign ack_o = ack_wr_i &&
+                   (!ack_data_i[5] ||
+                    (pending_i && pending_d_r && ack_data_i[4:2] == tag_r));
 endmodule

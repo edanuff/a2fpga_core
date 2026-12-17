@@ -633,6 +633,8 @@ static void tn_exec_line(int fd, char *line)
             disk_hdd_stats_line(u, b, sizeof(b));
             tn_console_line(&fd, b);
         }
+        snprintf(b, sizeof(b), "answered too late: %lu", (unsigned long)disk_hdd_late_count());
+        tn_console_line(&fd, b);
         return;
     }
     if (!strcmp(tok[0], "meminfo")) {

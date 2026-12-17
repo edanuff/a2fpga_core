@@ -15,6 +15,7 @@
 #define A2REG_CAPABILITIES  0x05
 #define A2CAP_HDD_WIDE      0x04  // HDD bank carries 23-bit block numbers/sizes (SmartPort card)
 #define A2CAP_HDD_4UNIT     0x08  // HDD card has four units (see the HDD bank below)
+#define A2CAP_HDD_ACK_TAG   0x10  // HDD requests are numbered (see the HDD bank below)
 #define A2REG_SCRATCH0      0x06
 #define A2REG_STATUS        0x07  // first read also latches "MCU alive" in the FPGA
 #define A2REG_SYSTIME0      0x08  // 32-bit LE free-running cycle counter
@@ -91,6 +92,11 @@
 // Writes: ACK = A2HDD_BANK_SEL | b selects which unit of each channel the
 //         CTL and SIZE writes land in (b = 1: units 2 and 3); no
 //         acknowledge. Leave it at 0 between mounts.
+// With A2CAP_HDD_ACK_TAG requests are numbered, because the card may give up
+// on one (time-out, Apple reset) while the MCU is still serving it:
+// Reads:  REQ bits 5:3 (A2HDD_REQ_TAG) = number of this request
+// Writes: ACK = A2HDD_ACK_FOR(req) completes that request and no other; a
+//         plain ACK of 1 completes whatever is pending
 // ---------------------------------------------------------------------------
 #define A2REG_HDD_REQ(u)    (((u) & 1) ? 0x2A : 0x26)
 #define A2REG_HDD_CTL(u)    (((u) & 1) ? 0x2A : 0x26)
@@ -110,6 +116,8 @@
 #define A2HDD_REQ_RD        0x01
 #define A2HDD_REQ_WR        0x02
 #define A2HDD_REQ_UPPER     0x04
+#define A2HDD_REQ_TAG       0x38
+#define A2HDD_ACK_FOR(req)  (uint8_t)(0x21 | (((req) & A2HDD_REQ_TAG) >> 1))
 
 // Apple II reset release: write 1 after mounts are ready
 #define A2REG_A2_RST_RELEASE 0x2E
