@@ -39,10 +39,10 @@ Existing a2mega layout is kept (device ID 0x00-0x07, video 0x10-0x15, slots
 | 0x19 | KEY_MOD | R | HID keyboard modifiers |
 | 0x1A | KEY_0 | R | First HID keycode |
 | 0x1B | KEY_1 | R | Second HID keycode |
-| 0x26 | HDD0 REQ / CTL | R/W | Read: {wr,rd} pending. Write: [2]=readonly [1]=mounted [0]=ready |
+| 0x26 | HDD0 REQ / CTL | R/W | Read: {wr,rd} pending; with CAP0 bit 3 (`HDD_UNITS = 4`) [2]=the request is for unit 2 (unit 3 on HDD1). Write: [2]=readonly [1]=mounted [0]=ready. Unit 0 only, write [7]=hide SmartPort (`$Cn07` = `$3C`) |
 | 0x27 | HDD0 LBA_L / SIZE_L | R/W | Read: requested block LBA[7:0]. Write: volume size[7:0] (blocks) |
 | 0x28 | HDD0 LBA_H / SIZE_H | R/W | Read: LBA[15:8]. Write: size[15:8] |
-| 0x29 | HDD0 ACK | W | Write-any strobe: request served |
+| 0x29 | HDD0 ACK / LBA_X / SIZE_X | R/W | Write: strobe, request served. With CAP0 bit 2 (`HDD_WIDE`, a2mega SmartPort card): read = LBA[23:16]; a write with [7]=1 loads size[22:16] from [6:0] and does not acknowledge. With CAP0 bit 3: a write with [7]=0 [6]=1 sets the bank from [0] (1 = CTL and SIZE writes on both channels land in units 2 and 3) and does not acknowledge; a plain ACK acknowledges whichever unit of the channel is asking |
 | 0x2A-0x2D | HDD1 * | R/W | Same layout as unit 0 |
 | 0x2E | A2_RST_RELEASE | R/W | Write 1: release Apple II from power-on reset hold |
 | 0x3C | DBG_DP_RATE | R | Raw DPCD 0x001 MAX_LINK_RATE from the sink's caps read (0x06=RBR 0x0A=HBR 0x14=HBR2 0x1E=HBR3; 0x00 = no DPCD read this HPD session). Adapter-census second gate (telnet 'd'). |
