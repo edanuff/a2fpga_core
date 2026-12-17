@@ -148,7 +148,10 @@ that never write ESP flash — FTP server + sessions, FPGA stream, USB-C PD —
 via `xTaskCreatePinnedToCoreWithCaps(..., MALLOC_CAP_SPIRAM)`. The disk task
 (runs `fwupdate_poll`, i.e. OTA writes), menu and telnet tasks (NVS saves)
 and the USB host tasks stay internal: a task on a PSRAM stack must not
-disable the flash cache. Result on the a2p25, stick + BLE remote connected
+disable the flash cache. (Corrected 2026-12-16: an FTP session does touch ESP
+flash when no stick is mounted, because `/sdcard` is then LittleFS, and it
+crashed there. `ftpd.c` now gives those sessions an internal stack, 8 KB each,
+and keeps PSRAM for sessions on the stick.) Result on the a2p25, stick + BLE remote connected
 (`meminfo`):
 
 | | internal free | largest block | internal total |
