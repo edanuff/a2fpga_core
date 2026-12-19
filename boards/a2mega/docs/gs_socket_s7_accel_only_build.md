@@ -3604,12 +3604,14 @@ with GS/OS brought up first and the card switched after, and the
 power-ups that went fast by themselves booted a Disk II. So this may
 be the first time this stretch runs in fast mode at all.
 
-## 3o. A warm reset that ends in "Fatal system error -> 0911": the ROM's wait for the keyboard micro (2026-12-14; cause shown in simulation and in MAME; rule added; not run on hardware)
+## 3o. A warm reset that ends in "Fatal system error -> 0911": the ROM's wait for the keyboard micro (2026-12-14; cause shown in simulation and in MAME; rule added; 2026-12-18 on the card without the rule: slow 0 of 20, fast 22 of 22; the rule has not run on hardware)
 
 Reported on board #2 (ROM 01, 138K, the accelerator fast): Control-Reset
 and Control-Apple-Reset often end on the ROM's text screen `Fatal system
-error -> 0911`. **No failure rate has been measured on the card yet, and
-the fix has not run on it.** What follows is from the ROM, the broker
+error -> 0911`. **Measured on the card 2026-12-18 with a build that does
+not have the rule: no stop in 20 resets at the machine's pace, a stop on
+every one of 22 resets in fast mode (below). The fix has not run on the
+card.** What follows is from the ROM, the broker
 bench and MAME.
 
 ### The ROM's side
@@ -3700,13 +3702,37 @@ flashed.
 
 The broker bench: the full program suite passes.
 
+### On the card, without the rule (2026-12-18)
+
+Board #2, ROM 01, the build that was on it (main with the four-unit HDD
+card; the old speed rules, no pacing around `$C026/$C027`), the Control
+Panel's speed at Fast, nothing flashed. `reset_ab.py` counted the resets
+from the card's event log and read the text screen after each one.
+
+| accelerator | Control-Resets | stopped on 0911 |
+|---|---|---|
+| `gs accel slow` (card memory at the machine's pace) | 20 | **0** |
+| `gs accel fast` | 22 | **22** |
+
+Slow was run first and fast second, 13 s after the last slow reset, by
+`gs accel fast` over telnet with no power cycle between. This is what the
+cause predicts: the stop goes with fast mode, and on this machine it is
+every reset, not an occasional one.
+
+Limits of this run: one machine, one order (slow then fast, no return to
+slow afterwards); after the first fast reset every later one started from
+the 0911 screen and not from a running system; and it shows that fast
+mode is needed for the stop, not yet that the wait on `$C027` is the part
+of fast mode that does it. The step below is the test of that.
+
+Not explained: `gs accel` showed `verify 2 (last FF:BF27)` after the slow
+round, where it showed `verify 0` before it.
+
 ### To do on the card
 
-1. No flash needed: the build that is on it, 20 resets with `gs accel
-   slow` and 20 with `gs accel fast`, the Control Panel's speed at Fast
-   in both. If this is the cause, slow never stops on 0911.
-2. The build with the rule: 20 resets fast with the rules on, and 20
-   with `gs accel rules off`.
+1. The build with the rule (rebuilt on main, which now has the four-unit
+   HDD card): 20 resets fast with the rules on, and 20 with
+   `gs accel rules off`. Expected: none, then every one.
 
 ## 4. What is verified, and what is not
 
