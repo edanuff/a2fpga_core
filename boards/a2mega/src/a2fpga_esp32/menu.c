@@ -680,7 +680,7 @@ static void disks_pick(int id)
         picker_open(settings()->disk_img[id], k_floppy_exts,
                     (uint8_t)(1u << id));
     else
-        picker_open(settings()->hdd_img[id - 2], k_hdd_exts,
+        picker_open(settings_hdd_img(id - 2), k_hdd_exts,
                     (uint8_t)(1u << (4 + id - 2)));
 }
 
@@ -706,7 +706,7 @@ static void disks_build(void)
         m->action = disks_pick;
         m->id = v;
     }
-    for (int u = 0; u < 2; u++) {
+    for (int u = 0; u < disk_hdd_units(); u++) {
         disk_get_hdd_info(u, &di);
         char label[MENU_LABEL_LEN + 1];
         snprintf(label, sizeof(label), "HD%d %s", u + 1,
@@ -921,8 +921,8 @@ static void status_build(void)
     mi_add(MI_INFO, "", "");
 
     disk_info_t di;
-    static const char *const drv_names[4] = { "D1", "D2", "HD1", "HD2" };
-    for (int i = 0; i < 4; i++) {
+    static const char *const drv_names[6] = { "D1", "D2", "HD1", "HD2", "HD3", "HD4" };
+    for (int i = 0; i < 2 + disk_hdd_units(); i++) {
         if (i < 2) disk_get_floppy_info(i, &di);
         else       disk_get_hdd_info(i - 2, &di);
         char label[MENU_LABEL_LEN + 1];
