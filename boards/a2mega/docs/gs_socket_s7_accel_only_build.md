@@ -3694,6 +3694,22 @@ more were made to have three that are independent.
 flashed. Kept in `/Volumes/Storage/a2fpga_rolls/adb_pace_1d13b0e6_04-1` and
 `..._04-1b`.
 
+**On main with the four-unit HDD card (2026-12-18).** Main was merged into
+the branch (`d8872214`) and three more placements made, same project and
+tool: three different placements, no setup or hold violation in any,
+`hr_pin_check` passes in all. These are the ones to flash for the test of
+the rule; the five above do not have the HDD card's four units.
+
+| run | build stamp | `clk_gs` slack | bitstream sha256 |
+|---|---|---|---|
+| 1 | `20261218202015` | +0.016 ns | `07e42bff2b249832...` |
+| 2 | `20261218202016` | +0.529 ns | `0cb6169a6db7d8df...` |
+| 3 | `20261218202017` | +0.050 ns | `8a9207343c9b929c...` |
+
+Kept in `/Volumes/Storage/a2fpga_rolls/adb_pace_d8872214_04-1`. None has
+been flashed. (Run 2's place and route took 3 min 23 s of CPU where the
+others took about 20; its reports are complete.)
+
 Before that, with V1.9.11.03 Education (the older licensed versions do not
 run on macOS 27), three placements of the rule had 36, 14 and 26 setup
 violations and three of main (`5be76deb`) had 68, 12 and 11: that version
