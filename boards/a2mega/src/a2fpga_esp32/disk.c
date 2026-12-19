@@ -147,12 +147,13 @@ typedef struct {
     uint32_t lba;
     uint32_t sum;      /* Adler-32 of the 512 bytes */
     uint8_t  unit;     /* 0..3 */
-    uint8_t  flags;    /* b0 write, b1 window read-back mismatch, b2 req raw upper */
+    uint8_t  flags;    /* b0 write, b1 window read-back mismatch, b2 card had given up */
     uint16_t dur_ms;   /* request seen -> served (the card gives up at ~2.5 s) */
 } hdd_trace_t;
 static hdd_trace_t g_hdd_trace[HDD_TRACE_N];
 static uint32_t    g_hdd_trace_n;         /* total requests traced */
 static uint32_t    g_hdd_rb_bad;          /* window read-back mismatches */
+static uint32_t    g_hdd_late;            /* requests the card gave up on first */
 static uint8_t     g_blockbuf_rb[SECTOR_BYTES];
 
 static uint32_t adler32_blk(const uint8_t *p)
@@ -260,6 +261,7 @@ static uint32_t file_size(FILE *f)
  * the first mount; a core that does not answer is taken as 16-bit. */
 static bool g_hdd_wide;
 static bool g_hdd_4unit;
+static bool g_hdd_ack_tag;
 static bool g_hdd_wide_known;
 
 static void hdd_caps(void)
@@ -269,6 +271,7 @@ static void hdd_caps(void)
         if (fpga_reg_read_checked(A2REG_CAPABILITIES, &caps)) {
             g_hdd_wide  = (caps & A2CAP_HDD_WIDE) != 0;
             g_hdd_4unit = (caps & A2CAP_HDD_4UNIT) != 0;
+            g_hdd_ack_tag = (caps & A2CAP_HDD_ACK_TAG) != 0;
             g_hdd_wide_known = true;
         }
     }
@@ -1167,6 +1170,38 @@ static void serve_drive(int v)
     fpga_reg_write(A2REG_VOL_ACK(v), 1);   /* request serviced — release the head */
 }
 
+/* Read channel ch's request: op, unit and block, plus the request's number on
+ * a core that has them (A2CAP_HDD_ACK_TAG). False if the link failed. */
+typedef struct {
+    uint8_t  req;
+    uint32_t lba;
+} hdd_req_t;
+
+static bool hdd_read_request(int ch, hdd_req_t *r)
+{
+    const bool wide = hdd_wide();   /* block number bits 23:16 */
+    uint8_t req = 0, l = 0, h = 0, x = 0;
+    if (!fpga_reg_read_checked(A2REG_HDD_REQ(ch), &req) ||
+        !fpga_reg_read_checked(A2REG_HDD_LBA_L(ch), &l) ||
+        !fpga_reg_read_checked(A2REG_HDD_LBA_H(ch), &h) ||
+        (wide && !fpga_reg_read_checked(A2REG_HDD_LBA_X(ch), &x)))
+        return false;
+    r->req = req & (A2HDD_REQ_RD | A2HDD_REQ_WR | A2HDD_REQ_UPPER |
+                    (g_hdd_ack_tag ? A2HDD_REQ_TAG : 0));
+    r->lba = (uint32_t)l | ((uint32_t)h << 8) | ((uint32_t)x << 16);
+    return true;
+}
+
+/* Is the card still waiting on this request? It gives up after a time-out or
+ * an Apple reset, and the Apple may have asked for something else since. A
+ * core without request numbers cannot tell a repeat of the same request from
+ * the original; that repeat wants the same block. */
+static bool hdd_still_wanted(int ch, const hdd_req_t *r)
+{
+    hdd_req_t now;
+    return hdd_read_request(ch, &now) && now.req == r->req && now.lba == r->lba;
+}
+
 /* Serve one HDD channel: raw 512-byte blocks, LBA 1:1 into the image
  * payload, one block per request through the channel's XFER SPACE 5 window.
  * Channel ch carries unit ch and, on a four-unit card, unit ch + 2: the
@@ -1179,39 +1214,27 @@ static void serve_hdd(int ch)
     uint8_t req = 0;
     if (!read_request_ok("HDD", A2REG_HDD_REQ(ch), &req))
         return;
-    req &= (A2HDD_REQ_RD | A2HDD_REQ_WR | A2HDD_REQ_UPPER);
     if (!(req & (A2HDD_REQ_RD | A2HDD_REQ_WR)))
         return;   /* nothing pending */
+
+    /* same read-twice rule as serve_drive (hdd.sv resets on /RES too) */
+    hdd_req_t rq, rq2;
+    if (!hdd_read_request(ch, &rq) || !hdd_read_request(ch, &rq2)) {
+        note_link_down("HDD");
+        return;
+    }
+    req = rq.req;
+    if (!(req & (A2HDD_REQ_RD | A2HDD_REQ_WR)))
+        return;
     const int u = ch + ((req & A2HDD_REQ_UPPER) ? 2 : 0);
     if (!g_hdd_mounted[u])
         return;   /* the card does not ask for a unit we did not mount */
 
-    /* lba_x: block number bits 23:16, on a core that has them (hdd_wide) */
-    const bool wide = hdd_wide();
-    uint8_t lba_l = 0, lba_h = 0, lba_x = 0;
-    if (!fpga_reg_read_checked(A2REG_HDD_LBA_L(u), &lba_l) ||
-        !fpga_reg_read_checked(A2REG_HDD_LBA_H(u), &lba_h) ||
-        (wide && !fpga_reg_read_checked(A2REG_HDD_LBA_X(u), &lba_x))) {
-        note_link_down("HDD");
+    if (rq2.req != rq.req || rq2.lba != rq.lba) {
+        DLOGW("HDD: UNIT %d REQUEST CHANGED UNDER US - RETRY", u + 1);
         return;
     }
-    uint32_t lba = (uint32_t)lba_l | ((uint32_t)lba_h << 8) |
-                   ((uint32_t)lba_x << 16);
-    {   /* same read-twice rule as serve_drive (hdd.sv resets on /RES too) */
-        uint8_t req2 = 0, l2 = 0, h2 = 0, x2 = 0;
-        if (!fpga_reg_read_checked(A2REG_HDD_REQ(u), &req2) ||
-            !fpga_reg_read_checked(A2REG_HDD_LBA_L(u), &l2) ||
-            !fpga_reg_read_checked(A2REG_HDD_LBA_H(u), &h2) ||
-            (wide && !fpga_reg_read_checked(A2REG_HDD_LBA_X(u), &x2))) {
-            note_link_down("HDD");
-            return;
-        }
-        req2 &= (A2HDD_REQ_RD | A2HDD_REQ_WR | A2HDD_REQ_UPPER);
-        if (req2 != req || l2 != lba_l || h2 != lba_h || x2 != lba_x) {
-            DLOGW("HDD: UNIT %d REQUEST CHANGED UNDER US - RETRY", u + 1);
-            return;
-        }
-    }
+    const uint32_t lba = rq.lba;
     uint32_t addr = A2HDD_WINDOW(u);
     uint8_t  trace_flags = 0;
     const uint32_t t_seen = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
@@ -1239,6 +1262,12 @@ static void serve_hdd(int ch)
                 /* link, not medium: the block never left the FPGA window */
                 DLOGW("HDD: UNIT %d BLK %lu WINDOW READ FAILED - NOT WRITTEN",
                       u + 1, (unsigned long)lba);
+            } else if (!hdd_still_wanted(ch, &rq)) {
+                /* the window may already hold the next request's block */
+                g_hdd_late++;
+                DLOGW("HDD: UNIT %d WR BLK %lu WITHDRAWN - NOT WRITTEN", u + 1,
+                      (unsigned long)lba);
+                return;
             } else {
                 const char *what = "WRITE";
                 bool ok = (fseek(g_hdd_img[u], fpos, SEEK_SET) == 0) &&
@@ -1260,6 +1289,12 @@ static void serve_hdd(int ch)
             br = fread(g_blockbuf, 1, SECTOR_BYTES, g_hdd_img[u]);
         if (br < SECTOR_BYTES)
             memset(g_blockbuf + br, 0, SECTOR_BYTES - br);
+        if (!hdd_still_wanted(ch, &rq)) {
+            /* the window may belong to the next request by now */
+            g_hdd_late++;
+            DLOGW("HDD: UNIT %d RD BLK %lu CAME TOO LATE", u + 1, (unsigned long)lba);
+            return;
+        }
         fpga_mem_write(A2SPACE_HDD, addr, g_blockbuf, SECTOR_BYTES);
         /* diagnostic: the window must hold the block before the ack */
         if (!fpga_mem_read(A2SPACE_HDD, addr, g_blockbuf_rb, SECTOR_BYTES) ||
@@ -1269,6 +1304,15 @@ static void serve_hdd(int ch)
             DLOGW("HDD: UNIT %d BLK %lu WINDOW READ-BACK MISMATCH", u + 1,
                   (unsigned long)lba);
         }
+    }
+    /* A request the card gave up on is not acknowledged: the acknowledge would
+     * go to whatever the Apple asked for next. */
+    const bool wanted = hdd_still_wanted(ch, &rq);
+    if (!wanted) {
+        trace_flags |= 4;
+        g_hdd_late++;
+        DLOGW("HDD: UNIT %d %s BLK %lu CAME TOO LATE", u + 1,
+              (req & A2HDD_REQ_WR) ? "WR" : "RD", (unsigned long)lba);
     }
     {
         hdd_trace_t *t = &g_hdd_trace[g_hdd_trace_n % HDD_TRACE_N];
@@ -1290,7 +1334,8 @@ static void serve_hdd(int ch)
 
     if (req & A2HDD_REQ_WR) g_hdd_wr_cnt[u]++; else g_hdd_rd_cnt[u]++;
     g_hdd_last_lba[u] = lba;
-    fpga_reg_write(A2REG_HDD_ACK(u), 1);   /* request serviced */
+    if (wanted)                            /* request serviced */
+        fpga_reg_write(A2REG_HDD_ACK(u), g_hdd_ack_tag ? A2HDD_ACK_FOR(rq.req) : 1);
 }
 
 /* Program the persisted slot map into the slotmaker and strobe a reconfig.
@@ -1518,6 +1563,7 @@ int disk_hdd_stats_line(int u, char *out, int cap)
 }
 
 uint32_t disk_hdd_trace_count(void) { return g_hdd_trace_n; }
+uint32_t disk_hdd_late_count(void) { return g_hdd_late; }
 
 /* Trace entry i (0 = oldest still held); false past the end. */
 bool disk_hdd_trace_line(uint32_t i, char *out, int cap)
@@ -1530,7 +1576,8 @@ bool disk_hdd_trace_line(uint32_t i, char *out, int cap)
     snprintf(out, (size_t)cap, "%lu %lu u%d %c %lu %08lx %ums%s",
              (unsigned long)(first + i), (unsigned long)t->ms, t->unit + 1,
              (t->flags & 1) ? 'W' : 'R', (unsigned long)t->lba,
-             (unsigned long)t->sum, (unsigned)t->dur_ms, (t->flags & 2) ? " RBBAD" : "");
+             (unsigned long)t->sum, (unsigned)t->dur_ms, (t->flags & 2) ? " RBBAD" :
+             (t->flags & 4) ? " LATE" : "");
     return true;
 }
 

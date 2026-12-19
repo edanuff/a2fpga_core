@@ -81,6 +81,7 @@ int  disk_hdd_units(void);
 int  disk_hdd_stats_line(int u, char *out, int cap);
 /* Request trace: seq, ms, unit, R/W, block, Adler-32 of the data. */
 uint32_t disk_hdd_trace_count(void);
+uint32_t disk_hdd_late_count(void);   /* requests the card gave up on before they were served */
 bool disk_hdd_trace_line(uint32_t i, char *out, int cap);
 
 /* Storage backend query, kept for menu compatibility with the BL616 build.

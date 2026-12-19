@@ -118,6 +118,17 @@ interface next to the same ProDOS driver and boot code: SmartPort READBLOCK/WRIT
   ACK write with bit 6 set (bit 7 clear) selects which unit of each channel the CTL and SIZE
   writes land in. The menu's DISK IMAGES page shows HD3 and HD4 on such a core; the defaults
   are `hdd3.*` / `hdd4.*`. Saved settings from before this change are carried over.
+- **Slow storage and late answers (2026-12-16; simulated, not yet run on hardware).** The card
+  waits a limited time for the MCU to finish a block, then gives the Apple I/O error `$27`
+  (`ACK_TIMEOUT_BITS`). The limit was 2.5 s, and a cheap USB stick was measured holding single
+  writes for 6-7 s, so writes failed, and the acknowledge that came afterwards completed
+  whatever the Apple had asked for next: a read got the previous block in the window, a write
+  was reported stored when it was not. On the a2mega the limit is now 40 s, and requests are
+  numbered (`hdd_ack_gate`, connector `HDD_ACK_TAG`, CAP0 bit 4): REQ bits 5:3 carry the number
+  and an ACK write of `0x21 | number << 2` completes that request only. On a core without the
+  numbers the firmware re-reads the request before it acknowledges, which closes all but a very
+  short gap. The a2p25 and the Enhanced keep the 2.5 s limit and have no numbers. Console `hdd`
+  shows how many answers came too late; `hdd trace` marks them `LATE`.
 - **SmartPort calls.** STATUS (codes 0 and 3), READBLOCK, WRITEBLOCK, FORMAT (no-op) and INIT.
   CONTROL answers `$21`; the character-device and extended (`$40+`) commands answer `$01`. The
   device reports as a non-removable hard disk: swap an image from the menu, then restart GS/OS.

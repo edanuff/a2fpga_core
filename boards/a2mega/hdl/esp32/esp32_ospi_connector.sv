@@ -66,7 +66,13 @@ module esp32_ospi_connector #(
     //   ACK write with bit 7 = 0, bit 6 = 1: bit 0 selects which unit of each
     //                  channel the CTL and SIZE writes land in (0 at reset;
     //                  no acknowledge). CAP0 bit 3 advertises all of this.
-    parameter HDD_UNITS = 2
+    parameter HDD_UNITS = 2,
+    // Numbered HDD requests (hdd_ack_gate in hdd.sv): REQ read bits 5:3 = the
+    // request's number; an ACK write with bits 7:6 = 0 and bit 5 = 1 completes
+    // it only if bits 4:2 match, so an acknowledge that comes after the card
+    // gave up cannot complete a later request. CAP0 bit 4 advertises it. An
+    // ACK write with bit 5 = 0 is not checked.
+    parameter HDD_ACK_TAG = 0
 )(
     input  wire        clk,
     input  wire        rst_n,
@@ -233,7 +239,7 @@ module esp32_ospi_connector #(
     localparam [7:0] DEVICE_ID2 = "F";
     localparam [7:0] DEVICE_ID3 = "P";
     localparam [7:0] PROTO_VER  = 8'h01;
-    wire [7:0] CAP0 = {4'b0, HDD_UNITS == 4, HDD_WIDE[0], USE_CRC[0], 1'b1};
+    wire [7:0] CAP0 = {3'b0, HDD_ACK_TAG[0], HDD_UNITS == 4, HDD_WIDE[0], USE_CRC[0], 1'b1};
 
     // =========================================================================
     // Register Address Map
@@ -274,7 +280,7 @@ module esp32_ospi_connector #(
 
     // ProDOS HDD compact bank (0x26-0x2D) + reset release (0x2E) — same
     // addresses as the a2n20v2-Enhanced BL616 map
-    localparam REG_HDD0_REQ_CTL = 7'h26;   // R: {upper unit (HDD_UNITS = 4),wr,rd}  W: {readonly,mounted,ready}; HDD0 only, W bit 7: hide SmartPort ($Cn07 = $3C)
+    localparam REG_HDD0_REQ_CTL = 7'h26;   // R: {number[2:0] (HDD_ACK_TAG), upper unit (HDD_UNITS = 4),wr,rd}  W: {readonly,mounted,ready}; HDD0 only, W bit 7: hide SmartPort ($Cn07 = $3C)
     localparam REG_HDD0_LBA_L   = 7'h27;   // R: lba[7:0]   W: size[7:0]
     localparam REG_HDD0_LBA_H   = 7'h28;   // R: lba[15:8]  W: size[15:8]
     localparam REG_HDD0_ACK     = 7'h29;   // W: ack strobe (write-any). HDD_WIDE: R: lba[23:16]; W bit 7 = 1: size[22:16], no ack
@@ -925,6 +931,22 @@ module esp32_ospi_connector #(
     // =========================================================================
     wire vol_pending_w = volumes[0].rd | volumes[0].wr | volumes[1].rd | volumes[1].wr;
     wire hdd_pending_w = (|hdd_rd_w) | (|hdd_wr_w);
+
+    // Numbered HDD requests (parameter HDD_ACK_TAG)
+    wire [2:0] hdd_tag_w;
+    wire       hdd_ack_ok_w;
+    if (HDD_ACK_TAG) begin : g_hdd_tag
+        // ack_wr_i is tied high: the register write below is the qualifier
+        hdd_ack_gate u_hdd_ack_gate (
+            .clk(clk), .rst_n(rst_n),
+            .pending_i(hdd_pending_w),
+            .ack_wr_i(1'b1), .ack_data_i(reg_wdata),
+            .tag_o(hdd_tag_w), .ack_o(hdd_ack_ok_w)
+        );
+    end else begin : g_no_hdd_tag
+        assign hdd_tag_w    = 3'b0;
+        assign hdd_ack_ok_w = 1'b1;
+    end
     // Apple II alive = slot PHI1 running. sleep_o drops out between edges only
     // if the clock stops for >1 us, so a short filter makes a clean level:
     // alive after ~100 us of clock, dead as soon as sleep is reported.
@@ -1038,12 +1060,12 @@ module esp32_ospi_connector #(
             REG_DBG_DP_SERDES:  reg_rdata = dbg_dp_serdes_i;
 
             // ProDOS HDD compact bank
-REG_HDD0_REQ_CTL: reg_rdata = {5'b0, hdd_rd_w[2] | hdd_wr_w[2],
+REG_HDD0_REQ_CTL: reg_rdata = {2'b0, hdd_tag_w, hdd_rd_w[2] | hdd_wr_w[2],
                                            hdd_wr_w[0] | hdd_wr_w[2], hdd_rd_w[0] | hdd_rd_w[2]};
             REG_HDD0_LBA_L:   reg_rdata = hdd_lba_w[7:0];
             REG_HDD0_LBA_H:   reg_rdata = hdd_lba_w[15:8];
             REG_HDD0_ACK:     reg_rdata = HDD_WIDE ? hdd_lba_w[23:16] : 8'h00;
-            REG_HDD1_REQ_CTL: reg_rdata = {5'b0, hdd_rd_w[3] | hdd_wr_w[3],
+            REG_HDD1_REQ_CTL: reg_rdata = {2'b0, hdd_tag_w, hdd_rd_w[3] | hdd_wr_w[3],
                                            hdd_wr_w[1] | hdd_wr_w[3], hdd_rd_w[1] | hdd_rd_w[3]};
             REG_HDD1_LBA_L:   reg_rdata = hdd_lba_w[7:0];
             REG_HDD1_LBA_H:   reg_rdata = hdd_lba_w[15:8];
@@ -1257,7 +1279,7 @@ REG_HDD0_REQ_CTL: reg_rdata = {5'b0, hdd_rd_w[2] | hdd_wr_w[2],
                         else if (HDD_UNITS == 4 && reg_wdata[6])
                             hdd_bank_r <= reg_wdata[0];
                         else
-                            hdd_ack_r[0] <= 1'b1;
+                            hdd_ack_r[0] <= hdd_ack_ok_w;
                     end
                     REG_HDD1_REQ_CTL: begin
                         hdd_ready_r[{hdd_bank_w, 1'b1}]    <= reg_wdata[0];
@@ -1272,7 +1294,7 @@ REG_HDD0_REQ_CTL: reg_rdata = {5'b0, hdd_rd_w[2] | hdd_wr_w[2],
                         else if (HDD_UNITS == 4 && reg_wdata[6])
                             hdd_bank_r <= reg_wdata[0];
                         else
-                            hdd_ack_r[1] <= 1'b1;
+                            hdd_ack_r[1] <= hdd_ack_ok_w;
                     end
 
                     REG_A2_RST_RELEASE: begin
