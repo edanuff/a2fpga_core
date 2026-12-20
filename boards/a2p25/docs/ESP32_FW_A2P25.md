@@ -1,7 +1,19 @@
-# ESP32 firmware on the a2-p25 "displayport1" board
+# ESP32 firmware on the a2-p25 (displayport2 and displayport1)
 
-The a2-p25 displayport1 revision runs the **a2mega ESP32-S3 firmware**
-(`boards/a2mega/src/a2fpga_esp32/`) built as board revision **225**. The
+> Status (2026-12-20): **displayport2 is the current board and builds as
+> `BOARD_REV=226`.** It has run on hardware since 2026-12-08. This document
+> began as the displayport1 (revision 225) bench log, and everything below
+> "Build and flash" was written on displayport1 cards unless it says
+> otherwise: read `225` in its commands as `226` on a displayport2 card, and
+> use the table under "displayport2 differences" in place of the displayport1
+> pin rows it names. A 225 image has the wrong pin map for a displayport2
+> card and must not be put on one. The from-blank procedure is in the board
+> [README](../README.md#bringing-up-a-board-from-blank); it is proven on
+> displayport1 (2026-11-15) and has no recorded from-blank run on 226.
+
+Both a2-p25 revisions run the **a2mega ESP32-S3 firmware**
+(`boards/a2mega/src/a2fpga_esp32/`): board revision **226** on displayport2,
+**225** on displayport1. The
 previous revision's LCAM-era firmware was deleted from `boards/a2p25/src/`
 on 2026-10-25 (git history has it).
 
@@ -15,10 +27,40 @@ FTP, network bitstream streaming, the JTAG updater and the USB JTAG bridge.
 
 ```sh
 cd boards/a2mega/src/a2fpga_esp32
-make BOARD_REV=225 compile              # dp_test variant (default DP_TEST=1)
-make BOARD_REV=225 DP_TEST=0 compile    # variant for an OSPI-speaking core
-make BOARD_REV=225 PORT=/dev/cu.usbmodemXXXX upload
+make BOARD_REV=226 DP_TEST=0 compile    # displayport2, for the full cores (OSPI link)
+make BOARD_REV=226 compile              # displayport2, dp_test variant (default DP_TEST=1)
+make BOARD_REV=226 DP_TEST=0 PORT=/dev/cu.usbmodemXXXX upload
+make BOARD_REV=225 DP_TEST=0 compile    # displayport1 (no longer supported by the gateware here)
 ```
+
+Do not pair a `DP_TEST=1` image with a full core, or a `DP_TEST=0` image
+with the dp_test bitstream (see "dp_test mode" below).
+
+### displayport2 differences (revision 226)
+
+From `board_pins.h`. Unchanged from displayport1: the OPI bus (IO11-18, CS
+IO21, CLK IO47), INT_N (IO10), RECONFIG_N (IO38), JTAG (IO39-42) and the
+/RES drive (IO33).
+
+| Function | displayport1 (225) | displayport2 (226) |
+|---|---|---|
+| I2C SCL / SDA | IO4 / IO3 | IO7 / IO6 |
+| FUSB302B INT_N | IO5 | IO8 |
+| VBUS source enable (TPS2553) | IO6 | IO9 |
+| LED0 heartbeat / LED1 HPD | IO1 / IO2 | IO46 / IO45 (strapping pins, driven only after boot) |
+| WS2812 status LED (D6) | none | IO37 |
+| TUSB1106 USB PHY on the video receptacle | none | OE# IO1, VP IO2, VM IO3, VPO IO4, VMO IO5, SPEED IO34, RCV IO35 |
+| UART to the FPGA | dp_test only, borrowed from OPI D0/D1 | dedicated UART0 in every mode: TXD0 (IO43) to ball G2, RXD0 (IO44) from ball G1 |
+
+- The ESP32 ROM prints its boot log on TXD0, so the FPGA sees that text on G2.
+- The TUSB1106 carries the USB host only when SETTINGS -> USB HOST PORT is
+  VIDEO PORT (console: `usb port video`, applied at the next boot). Otherwise
+  its pins stay inputs and USB1 hosts. Run on a displayport2 card 2026-12-08:
+  hub, USB-Ethernet, HID dongle and stick on the video port with 4-lane DP up.
+- Status LED colours are listed in the board README and in the comment above
+  `status_led_poll` in `a2fpga_esp32.ino`.
+
+### Notes that apply to both revisions
 
 - **Module:** ESP32-S3-MINI-1-N4R2, the same as the a2mega 1.0a3. The
   Makefile uses the same FQBN: `FlashSize=4M, PSRAM=enabled,
