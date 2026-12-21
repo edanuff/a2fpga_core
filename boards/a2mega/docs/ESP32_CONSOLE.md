@@ -15,7 +15,7 @@ The firmware exposes four network/serial surfaces:
 | FTP | TCP port 21 | standard | `ftpd.c` |
 | Bitstream stream | TCP port 2323 | raw `.fs` bytes from `tools/fpga_stream.py` | `fpga_stream.c` |
 
-Find the card's IP from the OSD console log, the serial CLI's `net`, or the
+Find the card's IP from the OSD console log, `net` (serial CLI or telnet line mode), or the
 on-screen menu.
 
 ## Telnet console (port 23): a key-driven console
@@ -159,6 +159,14 @@ usb probe <lba> [read]       storage sector test at <lba>: READ(10) of one
                              (address, VID:PID, kind, speed, product string,
                              [in use] when this firmware claimed it); hubs and
                              unclaimed devices included. Device mode = nothing.
+net                          Uthernet II uplink (WiFi / USB-Ethernet), the
+                             adapter status line (mode, MAC, link, wired IP,
+                             frame counters) and a diagnostic block: the
+                             configuration in use and what the others offer,
+                             endpoints, bulk IN transfers / bytes / overflows,
+                             and for NCM the NTB parameters and the blocks that
+                             yielded no datagram. The serial CLI's `net`,
+                             reachable while USB1 is the host port (2026-12-20).
 crash                        the last firmware panic, from the core dump the IDF
                              keeps in flash: task, PC, cause, backtrace, a0-a7
                              and the start of the crashing image's ELF SHA-256.
@@ -215,7 +223,7 @@ leave it. Line commands, from `help`:
 | `viddbg` | the same 0x70–0x77 debug block as telnet `z` |
 | `spir <space> <addr> <len> [inc]`, `spiw <space> <addr> <inc> <b0> …` | raw OSPI space read/write |
 | `meminfo`, `pins` | ESP32 heap, pin map |
-| `wifi [<ssid> [psk]]`, `net` | WiFi credentials in NVS; `net` = Uthernet uplink (WiFi / USB-Ethernet), adapter state, IP status |
+| `wifi [<ssid> [psk]]`, `net` | WiFi credentials in NVS; `net` = Uthernet uplink (WiFi / USB-Ethernet), adapter state and diagnostics, IP status (also in the telnet line mode) |
 | `ble [pair\|cancel\|list\|connect <n>\|forget\|radio on\|off\|map\|raw on\|off]` | Bluetooth HID remote/keyboard/gamepad: status, pairing scan, candidates, connect, forget, radio on/off; `map` = parsed report map, `raw on` = log every input report with its decoded bits (2026-11-19) |
 | `usb` | enumerated USB devices on USB1 (host mode only; in device mode the Mac is on that port, so there is nothing to list) |
 | `pd`, `i2cscan` | PD status, DP I2C scan (PD boards) |
