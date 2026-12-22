@@ -29,6 +29,15 @@
 `define A2_FEATURE_VIDEX_PSRAM    0   // Videx 2 KB VRAM in the HyperRAM instead of block RAM: saves 2 BSRAM for ~830 LUT and a tight CPU read-back; off (the Uthernet move made the room)
 `define A2_FEATURE_U2_BUF_PSRAM   0   // Uthernet II 16 KB packet buffers in the HyperRAM instead of 8 BSRAM (II variant; not yet on hardware)
 
+// ---- slot clock recovery ----
+// 1 = PHI1/Q3/7M through cdc_denoise (three equal samples), 0 = plain cdc.
+// An Apple II+ has multi-crossing PHI1 edges; plain cdc turned them into
+// extra phi0 edges and the Disk II read head, which counts 32 of them per
+// nibble, ran fast: the boot ROM never found sector 0 (12-21, josh's II+).
+// Denoise delays the recovered clocks ~55 ns. The IIgs has clean edges and
+// samples the ~140 ns M2B0 pulse a fixed count after PHI1, so it stays 0.
+`define A2_BUS_DENOISE            0
+
 // ---- instrumentation ----
 `define A2_INSTR_DEBUG_OVERLAY    0   // off since the first clean full-core fit (10-11)
 `define A2_INSTR_EVENT_LOG        0   // no CPU socket; GW5A-25 failed to place with it
@@ -50,6 +59,8 @@
 `define A2_FEATURE_SHR            0
 `undef  A2_INSTR_STATS
 `define A2_INSTR_STATS            0
+`undef  A2_BUS_DENOISE
+`define A2_BUS_DENOISE            1
 `ifndef A2P25_II_DROP_ONLY           // trial step A: removals only
 `undef  A2_FEATURE_SUPERSPRITE
 `define A2_FEATURE_SUPERSPRITE    1

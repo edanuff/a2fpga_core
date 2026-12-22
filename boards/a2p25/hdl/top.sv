@@ -77,7 +77,7 @@ module top #(
 
     parameter int GS = 0,                       // IIgs mode is autodetected (apple_bus); forcing it did not change SHR/DOC (10-11)
     parameter int ENABLE_FILTER = 1,            // audio_out IIR low-pass + DC blocker on clk_logic ahead of the CDC
-    parameter int ENABLE_DENOISE = 0,           // Enable denoise of clocks
+    parameter int ENABLE_DENOISE = `A2_BUS_DENOISE, // cdc_denoise on PHI1/Q3/7M (a2p25_profile.vh): II variant only
     parameter bit CLEAR_APPLE_VIDEO_RAM = 1,    // Clear video ram on startup
     parameter bit HDMI_SLEEP_ENABLE = 0,        // Sleep video output on CPU stop
     parameter bit IRQ_OUT_ENABLE = 1,           // Allow driving IRQ to Apple bus
@@ -1735,7 +1735,8 @@ module top #(
         .COLOR_BITS(18),
         .FB_READ_BURST_WORDS(8),
         .LINE_BANKS(4),            // 4 BSRAM blocks, not 8 (RESOURCE_AUDIT B3)
-        .TEST_PATTERN(0)
+        .TEST_PATTERN(0),
+        .TALL_VSCALE4(VIDEX_ENABLE) // the 216-line Videx plane scans out x4 (864 lines)
     ) u_framebuffer (
         .clk              (clk_logic_w),
         .clk_pixel        (clk_pixel_w),
