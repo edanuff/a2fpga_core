@@ -77,7 +77,7 @@ module top #(
 
     parameter int GS = 0,                       // IIgs mode is autodetected (apple_bus); forcing it did not change SHR/DOC (10-11)
     parameter int ENABLE_FILTER = 1,            // audio_out IIR low-pass + DC blocker on clk_logic ahead of the CDC
-    parameter int ENABLE_DENOISE = 0,           // Enable denoise of clocks
+    parameter int ENABLE_DENOISE = 1,           // Enable denoise of clocks (II+ PHI1 test, 12-21)
     parameter bit CLEAR_APPLE_VIDEO_RAM = 1,    // Clear video ram on startup
     parameter bit HDMI_SLEEP_ENABLE = 0,        // Sleep video output on CPU stop
     parameter bit IRQ_OUT_ENABLE = 1,           // Allow driving IRQ to Apple bus
