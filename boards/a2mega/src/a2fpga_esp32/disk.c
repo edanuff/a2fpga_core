@@ -1345,9 +1345,7 @@ static void serve_hdd(int ch)
 static void apply_slot_map(void)
 {
     for (int i = 0; i < 8; i++) {
-        uint8_t c = settings()->slot_cards[i];
-        if (c == 0xFF)
-            c = settings_slot_hw_defaults[i];
+        uint8_t c = settings_slot_effective(i);
         fpga_link_lock();
         fpga_reg_write(A2REG_SLOT_SELECT, (uint8_t)i);
         fpga_reg_write(A2REG_SLOT_CARD, c);
@@ -1356,10 +1354,8 @@ static void apply_slot_map(void)
     fpga_reg_write(A2REG_SLOT_RECONFIG, 1);   /* slotmaker reconfig strobe */
 
     uint8_t eff[8];
-    for (int i = 0; i < 8; i++) {
-        uint8_t c = settings()->slot_cards[i];
-        eff[i] = (c == 0xFF) ? settings_slot_hw_defaults[i] : c;
-    }
+    for (int i = 0; i < 8; i++)
+        eff[i] = settings_slot_effective(i);
     DLOGI("SLOTS: %d %d %d %d %d %d %d %d",
           eff[0], eff[1], eff[2], eff[3], eff[4], eff[5], eff[6], eff[7]);
 }
