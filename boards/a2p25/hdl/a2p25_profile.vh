@@ -72,7 +72,7 @@
 `undef  A2_BUS_DENOISE
 `define A2_BUS_DENOISE            1
 `undef  A2_BUS_CLOCK_SYNC
-`define A2_BUS_CLOCK_SYNC          1   // TEST (12-22): II+ run owed; denoise above is then unused
+`define A2_BUS_CLOCK_SYNC          1   // 12-22: boots a //e and a II+ (Disk II, Videx, CP/M); denoise above is then unused
 `ifndef A2P25_II_DROP_ONLY           // trial step A: removals only
 `undef  A2_FEATURE_SUPERSPRITE
 `define A2_FEATURE_SUPERSPRITE    1
