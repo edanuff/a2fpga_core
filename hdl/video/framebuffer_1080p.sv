@@ -74,7 +74,15 @@ module framebuffer_1080p #(
     // LINE_BANKS-1 lines ahead, so 4 banks give ~3 x 74 us of slack at
     // 1080p against a ~25 us line fetch (RESOURCE_AUDIT B3); 8 was the
     // DDR3-era sizing and stays the default for the a2mega.
-    parameter LINE_BANKS = 8
+    parameter LINE_BANKS = 8,
+    // Scan a source taller than TALL_MIN_HEIGHT lines out 4 times per line
+    // instead of 5. The vertical tracker opens the picture at raster line
+    // v_border and starts fetching PREFETCH_LEAD_LINES before it, so it
+    // needs a top border of at least that many lines; a 216-line plane (the
+    // Videx 80x24) at x5 fills all 1080 lines, v_border is 0 and the picture
+    // never opened. At x4 it is 864 lines with 108-line borders. 0 (default)
+    // keeps the fixed x5 scan-out: the logic below reduces to constants.
+    parameter bit TALL_VSCALE4 = 1'b0
 ) (
     // Clocks and reset
     input  logic        clk,             // 54 MHz logic clock
@@ -152,6 +160,8 @@ module framebuffer_1080p #(
     localparam H_SCALE     = 3;    // 560->1680 / 640->1920
     localparam V_SCALE     = 5;    // 192->960  / 200->1000
     localparam integer PREFETCH_LEAD_LINES = 12;  // raster lines of approach window
+    // 5 x 208 = 1040 leaves 20-line borders; anything taller goes to x4
+    localparam [9:0] TALL_MIN_HEIGHT = 10'd208;
 
     // Double-buffer disabled: single buffer eliminates slow frame updates
     // caused by Apple II's slow pixel rate vs 60 Hz HDMI refresh.
@@ -500,6 +510,9 @@ module framebuffer_1080p #(
     // (hdmi_cy from dp_video_timing is strictly sequential 0..V_TOTAL-1).
     // The x5 division is thereby free — no divider anywhere.
     reg [10:0] v_border_px_r;   // (declared here; loaded in the output section)
+    reg        tall_px_r = 1'b0; // source scanned out x4 (TALL_VSCALE4), loaded with v_border_px_r
+    // fb_height is quasi-static (changes at a mode switch), like fb_width
+    wire       tall_w = TALL_VSCALE4 && (fb_height > TALL_MIN_HEIGHT);
     reg [2:0]  v_phase_px_r;    // 0..V_SCALE-1 raster sub-line
     reg [8:0]  fb_line_px_r;    // source line being displayed
     reg        v_active_px_r;
@@ -611,7 +624,7 @@ module framebuffer_1080p #(
         d_border_q   <= !cy_zero_px_r && at_border_nxt_r;
         d_lead_q     <= !cy_zero_px_r && !at_border_nxt_r && at_lead_nxt_r;
         d_step_q     <= !cy_zero_px_r && !at_border_nxt_r && !at_lead_nxt_r && v_active_px_r;
-        d_phlast_q   <= (v_phase_px_r == 3'(V_SCALE-1));
+        d_phlast_q   <= (v_phase_px_r == (tall_px_r ? 3'(V_SCALE-2) : 3'(V_SCALE-1)));
         d_linelast_q <= fb_line_last_r;
         if (evt_q) begin
             if (d_zero_q) begin
@@ -649,7 +662,7 @@ module framebuffer_1080p #(
     // (mode switches only), so a registered copy is free.
     reg [10:0] v_border_q;
     always @(posedge clk_pixel) v_border_q <= v_border_px_r;
-    assign v_scale_o  = 3'(V_SCALE);
+    assign v_scale_o  = tall_px_r ? 3'(V_SCALE-1) : 3'(V_SCALE);
     assign v_border_o = v_border_q;
 
     // CDC of the position bundle: the hold values are stable a full
@@ -712,7 +725,7 @@ module framebuffer_1080p #(
     reg [8:0]  fb_height_r;
     always @(posedge clk) begin
         h_border_r <= (12'(HDMI_WIDTH) - ({fb_width, 1'b0} + {1'b0, fb_width})) >> 1;
-        v_border_r <= (11'(HDMI_HEIGHT) - ({fb_height, 2'b0} + {2'b0, fb_height})) >> 1;
+        v_border_r <= (11'(HDMI_HEIGHT) - ({fb_height, 2'b0} + (tall_w ? 12'd0 : {2'b0, fb_height}))) >> 1;
         fb_height_r <= fb_height[8:0];
     end
 
@@ -1340,7 +1353,8 @@ module framebuffer_1080p #(
         fb_width_px_r <= fb_width;
         fb_height_px_r <= fb_height;
         h_border_px_r <= (12'(HDMI_WIDTH) - ({fb_width, 1'b0} + {1'b0, fb_width})) >> 1;
-        v_border_px_r <= (11'(HDMI_HEIGHT) - ({fb_height, 2'b0} + {2'b0, fb_height})) >> 1;
+        v_border_px_r <= (11'(HDMI_HEIGHT) - ({fb_height, 2'b0} + (tall_w ? 12'd0 : {2'b0, fb_height}))) >> 1;
+        tall_px_r     <= tall_w;
     end
 
     wire in_v_active_px_w = v_active_px_r;

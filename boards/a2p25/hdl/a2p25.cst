@@ -208,6 +208,11 @@ INS_LOC "i_audio_out/IIR_filter/iir_tap_2/m_r_3l" DSP_R19[24][B];
 // to 53. Pinned at the centre of the die (92 x 37), the last hop is at most
 // half the die whatever the placer does (2.7 ns over 32 columns measured,
 // against 5.4 ns over 70 for the unpinned strobe).
+// 12-22: the DP-side relay moved from R16C48 to R18C70. With the relay beside
+// r1 the first hop was 2 columns and the second the whole distance: sample
+// buffer at R3..R4 C83..C89 gave a 5.5 ns net (+0.095 ns, apple_timer build).
+// In six reported rolls the buffer sat at columns 69-89; from C70 the hops
+// are 24 columns from r1 and at most 24 to a buffer anywhere in 46..89.
 INS_LOC "u_aud_stb_r1" R18C46[0][A];
-INS_LOC "u_aud_stb_dp" R16C48[0][A];
+INS_LOC "u_aud_stb_dp" R18C70[0][A];
 INS_LOC "u_aud_stb_cdc" R22C48[0][A];
