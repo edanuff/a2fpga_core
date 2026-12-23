@@ -293,16 +293,21 @@ module top #(
     );
 
     // Clock-sync status, read at reg 0x79 when ENABLE_CLOCK_SYNC:
-    //   bit0 = DPLL locked now, bit1 = lock lost at least once after first
-    //   acquiring (sticky until reconfiguration). 01 = healthy.
+    //   bit0     = DPLL locked now
+    //   bits 7:1 = lock drops (locked -> unlocked) since configuration,
+    //              saturating at 127
+    // 0x01 = locked, never dropped. 0x00 = never locked. An odd value above
+    // 1 = locked now after (value-1)/2 drops; two reads apart show whether
+    // it is still dropping.
     wire sync_lock_w;
-    reg  sync_lock_seen_r = 1'b0;
-    reg  sync_lock_lost_r = 1'b0;
+    reg       sync_lock_d_r  = 1'b0;
+    reg [6:0] sync_drops_r   = 7'd0;
     always @(posedge clk_logic_w) begin
-        if (sync_lock_w) sync_lock_seen_r <= 1'b1;
-        if (sync_lock_seen_r && !sync_lock_w) sync_lock_lost_r <= 1'b1;
+        sync_lock_d_r <= sync_lock_w;
+        if (sync_lock_d_r && !sync_lock_w && sync_drops_r != 7'd127)
+            sync_drops_r <= sync_drops_r + 7'd1;
     end
-    wire [7:0] sync_dbg_w = {6'b0, sync_lock_lost_r, sync_lock_w};
+    wire [7:0] sync_dbg_w = {sync_drops_r, sync_lock_w};
 
     apple_bus #(
         .GS(GS),

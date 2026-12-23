@@ -41,7 +41,7 @@
 // PHI0/PHI1 instead of sampling them, with a 2-of-3 vote and an accept
 // window on PHI1. Replaces both paths above once locked; before lock, and
 // after a sustained loss, the outputs are the plain cdc path. Status at reg
-// 0x79: bit0 locked, bit1 lock lost since configuration (01 = healthy).
+// 0x79: bit0 locked, bits 7:1 lock drops since configuration (01 = healthy).
 // PHASE_Q8 delays the regenerated edges in 1/256 logic ticks: 640 = 2.5
 // ticks = where plain cdc put them, which this board's bus sample counts
 // (ADDR/DATA/M2B0) were tuned against. 0 = true pad alignment.
