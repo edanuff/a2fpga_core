@@ -37,6 +37,16 @@
 // Denoise delays the recovered clocks ~55 ns. The IIgs has clean edges and
 // samples the ~140 ns M2B0 pulse a fixed count after PHI1, so it stays 0.
 `define A2_BUS_DENOISE            0
+// 1 = apple_timer (hdl/bus/apple_timer.sv): an NCO locked to 7M regenerates
+// PHI0/PHI1 instead of sampling them, with a 2-of-3 vote and an accept
+// window on PHI1. Replaces both paths above once locked; before lock, and
+// after a sustained loss, the outputs are the plain cdc path. Status at reg
+// 0x79: bit0 locked, bit1 lock lost since configuration (01 = healthy).
+// PHASE_Q8 delays the regenerated edges in 1/256 logic ticks: 640 = 2.5
+// ticks = where plain cdc put them, which this board's bus sample counts
+// (ADDR/DATA/M2B0) were tuned against. 0 = true pad alignment.
+`define A2_BUS_CLOCK_SYNC          0
+`define A2_BUS_CLOCK_SYNC_PHASE_Q8 640
 
 // ---- instrumentation ----
 `define A2_INSTR_DEBUG_OVERLAY    0   // off since the first clean full-core fit (10-11)
@@ -61,6 +71,8 @@
 `define A2_INSTR_STATS            0
 `undef  A2_BUS_DENOISE
 `define A2_BUS_DENOISE            1
+`undef  A2_BUS_CLOCK_SYNC
+`define A2_BUS_CLOCK_SYNC          1   // TEST (12-22): II+ run owed; denoise above is then unused
 `ifndef A2P25_II_DROP_ONLY           // trial step A: removals only
 `undef  A2_FEATURE_SUPERSPRITE
 `define A2_FEATURE_SUPERSPRITE    1

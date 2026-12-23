@@ -78,6 +78,8 @@ module top #(
     parameter int GS = 0,                       // IIgs mode is autodetected (apple_bus); forcing it did not change SHR/DOC (10-11)
     parameter int ENABLE_FILTER = 1,            // audio_out IIR low-pass + DC blocker on clk_logic ahead of the CDC
     parameter int ENABLE_DENOISE = `A2_BUS_DENOISE, // cdc_denoise on PHI1/Q3/7M (a2p25_profile.vh): II variant only
+    parameter bit ENABLE_CLOCK_SYNC = `A2_BUS_CLOCK_SYNC,     // apple_timer predictive clock recovery (a2p25_profile.vh)
+    parameter int CLOCK_SYNC_PHASE_Q8 = `A2_BUS_CLOCK_SYNC_PHASE_Q8,
     parameter bit CLEAR_APPLE_VIDEO_RAM = 1,    // Clear video ram on startup
     parameter bit HDMI_SLEEP_ENABLE = 0,        // Sleep video output on CPU stop
     parameter bit IRQ_OUT_ENABLE = 1,           // Allow driving IRQ to Apple bus
@@ -290,10 +292,24 @@ module top #(
         .OEN(!a2_d_dir)
     );
 
+    // Clock-sync status, read at reg 0x79 when ENABLE_CLOCK_SYNC:
+    //   bit0 = DPLL locked now, bit1 = lock lost at least once after first
+    //   acquiring (sticky until reconfiguration). 01 = healthy.
+    wire sync_lock_w;
+    reg  sync_lock_seen_r = 1'b0;
+    reg  sync_lock_lost_r = 1'b0;
+    always @(posedge clk_logic_w) begin
+        if (sync_lock_w) sync_lock_seen_r <= 1'b1;
+        if (sync_lock_seen_r && !sync_lock_w) sync_lock_lost_r <= 1'b1;
+    end
+    wire [7:0] sync_dbg_w = {6'b0, sync_lock_lost_r, sync_lock_w};
+
     apple_bus #(
         .GS(GS),
         .CLOCK_SPEED_HZ(CLOCK_SPEED_HZ),
         .ENABLE_DENOISE(ENABLE_DENOISE),
+        .ENABLE_CLOCK_SYNC(ENABLE_CLOCK_SYNC),
+        .PHASE_OFFSET_Q8(CLOCK_SYNC_PHASE_Q8),
         // This carrier's level shifters: sample M2B0 the way the rev-0 a2p25
         // bus did (2FF + phase count 12), not at the a2mega's Q3 edge.
         .M2B0_PHASE_SAMPLE(0),
@@ -309,6 +325,7 @@ module top #(
 
         .sw_gs_i(1'b0),               // no DIP: IIgs mode comes from the autodetect
         .gs_status_o(gs_status_w),
+        .sync_lock_o(sync_lock_w),
 
         .a2bus_if(a2bus_if),
 
@@ -2484,7 +2501,7 @@ module top #(
         .dbg_resp_ovfl_i(`A2_DBG(dbg_resp_ovfl_sync1)),
         .dbg_shadow_rd_i(`A2_DBG(shadow_dbg_rd_state_w)),
         .dbg_vgc_starved_i(`A2_DBG(vgc_dbg_starved_w)),
-        .dbg_usb_line_i(`A2_DBG(dbg_usb_line_w)),
+        .dbg_usb_line_i(ENABLE_CLOCK_SYNC ? sync_dbg_w : `A2_DBG(dbg_usb_line_w)),   // 0x79
         .dbg_usb_pc_i(`A2_DBG(dbg_usb_pc_w)),
         .dbg_usb_desc_i(`A2_DBG(usb_dbg_desc_sync1)),
         .dbg_usb_flags_i(`A2_DBG(usb_dbg_flags_sync1)),
