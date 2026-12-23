@@ -342,6 +342,23 @@ module framebuffer_1080p #(
         end
     end
 
+    // The buffer holds lines of the previous format from a mode change until
+    // the writer has completed one whole frame in the new one: two accepted
+    // frame starts later (the first begins that frame, the second ends it).
+    reg [10:0] wr_mode_width_r  = 11'd560;
+    reg [9:0]  wr_mode_height_r = 10'd192;
+    reg [1:0]  wr_mode_stale_r  = 2'd0;
+    always @(posedge clk) begin
+        if (fb_width != wr_mode_width_r || fb_height != wr_mode_height_r) begin
+            wr_mode_width_r  <= fb_width;
+            wr_mode_height_r <= fb_height;
+            wr_mode_stale_r  <= 2'd2;
+        end else if (frame_start_w && wr_mode_stale_r != 2'd0) begin
+            wr_mode_stale_r  <= wr_mode_stale_r - 2'd1;
+        end
+    end
+    wire wr_mode_stale_w = (wr_mode_stale_r != 2'd0);
+
     // TEST_PATTERN==3: replace renderer data with 8-pixel test bars at write packer input
     // TEST_PATTERN==4: replace with 1-pixel alternating stripes (mixed-color pairs)
     // 3/4/6 test the full round-trip: RGB666→RGB565 → FIFO → memory → fetch → RGB565→RGB666 → BRAM → display
@@ -511,8 +528,19 @@ module framebuffer_1080p #(
     // The x5 division is thereby free — no divider anywhere.
     reg [10:0] v_border_px_r;   // (declared here; loaded in the output section)
     reg        tall_px_r = 1'b0; // source scanned out x4 (TALL_VSCALE4), loaded with v_border_px_r
-    // fb_height is quasi-static (changes at a mode switch), like fb_width
-    wire       tall_w = TALL_VSCALE4 && (fb_height > TALL_MIN_HEIGHT);
+    // Scan-out geometry. fb_width / fb_height change at the WRITE side's frame
+    // start (the Apple's vsync), which is asynchronous to this raster: taken
+    // live they changed the line pitch, width and height in the middle of an
+    // output frame (Total Replay SHR slideshow, 2026-12-23: Apple -> SHR at
+    // source line 86 showed the stale tail of the previous SHR picture 80
+    // words and 15 lines out of place for one frame). The read side therefore
+    // uses rd_width_px_r / rd_height_px_r, taken once per output frame on
+    // raster line 0, and shows the border for the frame(s) in which the buffer
+    // still holds lines of the previous format (rd_blank_px_r).
+    reg [10:0] rd_width_px_r  = 11'd560;
+    reg [9:0]  rd_height_px_r = 10'd192;
+    reg        rd_blank_px_r  = 1'b0;
+    wire       tall_w = TALL_VSCALE4 && (rd_height_px_r > TALL_MIN_HEIGHT);
     reg [2:0]  v_phase_px_r;    // 0..V_SCALE-1 raster sub-line
     reg [8:0]  fb_line_px_r;    // source line being displayed
     reg        v_active_px_r;
@@ -724,16 +752,16 @@ module framebuffer_1080p #(
     reg [10:0] v_border_r;
     reg [8:0]  fb_height_r;
     always @(posedge clk) begin
-        h_border_r <= (12'(HDMI_WIDTH) - ({fb_width, 1'b0} + {1'b0, fb_width})) >> 1;
-        v_border_r <= (11'(HDMI_HEIGHT) - ({fb_height, 2'b0} + (tall_w ? 12'd0 : {2'b0, fb_height}))) >> 1;
-        fb_height_r <= fb_height[8:0];
+        h_border_r <= (12'(HDMI_WIDTH) - ({rd_width_px_r, 1'b0} + {1'b0, rd_width_px_r})) >> 1;
+        v_border_r <= (11'(HDMI_HEIGHT) - ({rd_height_px_r, 2'b0} + (tall_w ? 12'd0 : {2'b0, rd_height_px_r}))) >> 1;
+        fb_height_r <= rd_height_px_r[8:0];
     end
 
     // Packed width: words per line (fb_width / 2), registered to break
     // timing path from use_vgc_r→fb_width mux (only changes at vsync)
     reg [10:0] packed_width_r;
     always @(posedge clk) begin
-        packed_width_r <= {1'b0, fb_width[10:1]};
+        packed_width_r <= {1'b0, rd_width_px_r[10:1]};
     end
     // FB_READ_BURST_WORDS is now a module parameter (set from top.sv)
 
@@ -1349,11 +1377,39 @@ module framebuffer_1080p #(
     reg [11:0] h_border_px_r;
     // (v_border_px_r declared above, next to the vertical tracker)
 
+    // Write-side mode into the pixel domain: two stages, taken only while the
+    // two agree, so a width never pairs with the other mode's height.
+    reg [10:0] fbw_s1_px_r = 11'd560, fbw_s2_px_r = 11'd560;
+    reg [9:0]  fbh_s1_px_r = 10'd192, fbh_s2_px_r = 10'd192;
+    reg        stale_s1_px_r = 1'b0, stale_s2_px_r = 1'b0;
+    reg        cy_zero_d_px_r = 1'b0;
+    reg        rd_geom_pend_px_r = 1'b0;
+    wire       fb_mode_stable_px_w = (fbw_s1_px_r == fbw_s2_px_r) && (fbh_s1_px_r == fbh_s2_px_r);
     always @(posedge clk_pixel) begin
-        fb_width_px_r <= fb_width;
-        fb_height_px_r <= fb_height;
-        h_border_px_r <= (12'(HDMI_WIDTH) - ({fb_width, 1'b0} + {1'b0, fb_width})) >> 1;
-        v_border_px_r <= (11'(HDMI_HEIGHT) - ({fb_height, 2'b0} + (tall_w ? 12'd0 : {2'b0, fb_height}))) >> 1;
+        fbw_s1_px_r <= fb_width;      fbw_s2_px_r <= fbw_s1_px_r;
+        fbh_s1_px_r <= fb_height;     fbh_s2_px_r <= fbh_s1_px_r;
+        stale_s1_px_r <= wr_mode_stale_w; stale_s2_px_r <= stale_s1_px_r;
+        // One sample per output frame, at the start of raster line 0 (the
+        // tracker's own reset line; the first fetch is tens of lines later).
+        cy_zero_d_px_r <= cy_zero_px_r;
+        if (cy_zero_px_r && !cy_zero_d_px_r)
+            rd_geom_pend_px_r <= 1'b1;
+        if (rd_geom_pend_px_r && fb_mode_stable_px_w) begin
+            rd_geom_pend_px_r <= 1'b0;
+            rd_width_px_r  <= fbw_s2_px_r;
+            rd_height_px_r <= fbh_s2_px_r;
+            // Border-only frame: the format changes with this frame, or the
+            // writer has not yet completed a frame in the current format.
+            rd_blank_px_r  <= stale_s2_px_r || (fbw_s2_px_r != rd_width_px_r) ||
+                              (fbh_s2_px_r != rd_height_px_r);
+        end
+    end
+
+    always @(posedge clk_pixel) begin
+        fb_width_px_r <= rd_width_px_r;
+        fb_height_px_r <= rd_height_px_r;
+        h_border_px_r <= (12'(HDMI_WIDTH) - ({rd_width_px_r, 1'b0} + {1'b0, rd_width_px_r})) >> 1;
+        v_border_px_r <= (11'(HDMI_HEIGHT) - ({rd_height_px_r, 2'b0} + (tall_w ? 12'd0 : {2'b0, rd_height_px_r}))) >> 1;
         tall_px_r     <= tall_w;
     end
 
@@ -1515,7 +1571,7 @@ module framebuffer_1080p #(
     reg in_active_px_q;
     always @(posedge clk_pixel) begin
         lb_rd_data_q   <= lb_rd_data_r;
-        in_active_px_q <= in_active_px_r;
+        in_active_px_q <= in_active_px_r && !rd_blank_px_r;
     end
 
     // EXP 22: Binary threshold — non-zero pixel data → white, zero → black.
