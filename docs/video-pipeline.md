@@ -158,8 +158,10 @@ synchronous to the consumer's clock (typically `clk_logic`).
   *new* one for rendering on the first frame after a switch (Total Replay's attract mode showed
   this as a one-frame flash on line 0). `apple_video_gen` keeps a free-running registered copy
   of the switches and loads its per-line registers from it at the line-start `hsync`; test:
-  [`sim/apple_video_gen/`](../sim/apple_video_gen/run.sh). `vgc_gen` still latches SHR on/off
-  at `vsync`.
+  [`sim/apple_video_gen/`](../sim/apple_video_gen/run.sh). `vgc_gen` keeps SHR on/off per
+  frame (the board's output mux and the framebuffer geometry switch per frame), but its line-0
+  start reads the switch itself on the `vsync` cycle, as the mux does; test:
+  [`sim/vgc_gen/`](../sim/vgc_gen/run.sh).
 - **VRAM reads are not part of this interface.** The generator owns its own memory-read ports
   (`video_address_o`/`video_rd_o`/`video_data_i`, or `vgc_*`), kept separate so memory
   arbitration is decoupled from pixel timing.
