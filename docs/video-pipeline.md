@@ -48,6 +48,13 @@ the finished frame out at HDMI timing.
   on the a2mega and a2p25 (source-resolution lines scaled x3/x5 into a centred 1920x1080 raster
   for the DisplayPort core). [`framebuffer_480p`](../hdl/video/framebuffer_480p.sv) is the 480p
   ancestor of the 1080p module.
+- **Format changes (`framebuffer_1080p`):** `fb_width` / `fb_height` change at the Apple's vsync,
+  which is asynchronous to the output raster. The read side takes them once per output frame, on
+  raster line 0, and shows the border colour for the frame(s) in which the single buffer still
+  holds lines of the previous format (one frame per switch into or out of SHR or Videx). Taken
+  live, the line pitch, width and height changed in the middle of an output frame and exposed
+  the tail of the previous SHR picture, which the shorter Apple frames never overwrite. Bench:
+  `sim/framebuffer_1080p/run.sh`.
 - **Boards today:** `a2mega` (DDR3), `a2p25` (HyperRAM), the `a2n20v2-Enhanced` `_fb` build
   (SDRAM); the deprecated `a2n20v2-GS` build was the first SDRAM user.
 - **Beam-racing: kept intact** — because capture is clocked by the Apple's own video timing,
