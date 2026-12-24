@@ -529,6 +529,10 @@ static void arm_in(hintf *f)
  * ports together, adds no channels and holds the hub open only during a
  * cycle. The hook runs in the IDF daemon task: it only posts to the queue. */
 static usbhub_retry_t s_hubr;
+/* since boot, for the `usb` console command: the boot log scrolls out of the
+ * telnet replay, and on a card whose network is USB Ethernet nobody can be
+ * connected while enumeration runs */
+static uint32_t s_enum_failed, s_enum_cycles, s_enum_recovered, s_enum_gaveup, s_enum_hung;
 
 static void hub_retry_hook(const char *tag_msg)
 {
@@ -607,11 +611,13 @@ static void hub_port_failed(uint8_t hub, uint8_t port)
     usbhub_retry_action_t act = usbhub_retry_on_failure(&s_hubr, hub, port, millis(), &plan);
     if (act == USBHUB_RETRY_IGNORE) return;
     if (act == USBHUB_RETRY_GIVE_UP) {
+        s_enum_gaveup++;
         osd_log("USB HOST: HUB %u PORT %u FAILED TO", hub, port);
         osd_log("  ENUMERATE, PLUG THE STICK DIRECTLY");
         ESP_LOGW(TAG, "hub %u port %u: gave up after %u port power cycles", hub, port, USBHUB_RETRY_MAX);
         return;
     }
+    s_enum_failed++;
     osd_log("USB HOST: HUB %u PORT %u ENUM FAILED,", hub, port);
     osd_log("  POWER CYCLING PORT (TRY %u/%u)", plan.attempt, USBHUB_RETRY_MAX);
     vTaskDelay(pdMS_TO_TICKS(plan.settle_ms));          /* let the driver finish recycling the port */
@@ -619,6 +625,7 @@ static void hub_port_failed(uint8_t hub, uint8_t port)
     hubcyc_result r = hub_port_cycle(hub, port, plan.off_ms, &ganged);
     switch (r) {
     case HC_OK:
+        s_enum_cycles++;
         usbhub_retry_cycled(&s_hubr, hub, port, millis());
         if (ganged) osd_log("  GANGED HUB: ALL ITS PORTS WERE CYCLED");
         ESP_LOGI(TAG, "hub %u port %u: power cycled (%u ms off%s), waiting for the driver", hub, port, plan.off_ms, ganged ? ", all ports" : "");
@@ -660,6 +667,7 @@ static void hub_retry_check_recovered(hdev *d)
         usb_host_device_close(s_client, hh);
         if (!match) continue;
         int n = usbhub_retry_resolved(&s_hubr, hub, port);
+        s_enum_recovered++;
         osd_log("USB HOST: HUB %u PORT %u RECOVERED AFTER", hub, port);
         osd_log("  %d PORT POWER CYCLE%s", n, n == 1 ? "" : "S");
         return;
@@ -718,6 +726,7 @@ static void hung_enum_recover(void)
             hubcyc_result r = hub_port_cycle(addrs[i], port, 300, &ganged, true);
             if (r == HC_NOT_HUB) break;                 /* past the last port */
             if (r != HC_OK) continue;                   /* empty port, refused, ... */
+            s_enum_hung++;
             osd_log("USB HOST: HUB %u PORT %u ENUM HUNG,", addrs[i], port);
             osd_log("  PORT POWER CYCLED%s", ganged ? " (ALL PORTS)" : "");
             ESP_LOGW(TAG, "hub %u port %u: enumeration hung at address 0, power cycled%s", addrs[i], port, ganged ? " (ganged)" : "");
@@ -1230,6 +1239,10 @@ void usbhost_console(void (*out)(void *ctx, const char *line), void *ctx)
     out(ctx, b);
     snprintf(b, sizeof(b), "  host port setting: %s (usb port auto|usb1%s; applies at the next boot)",
              usbhost_port_label(), usbhost_has_video_port() ? "|video" : "");
+    out(ctx, b);
+    snprintf(b, sizeof(b), "  enumeration since boot: %lu failed, %lu port power cycles, %lu recovered, %lu given up, %lu hung",
+             (unsigned long)s_enum_failed, (unsigned long)s_enum_cycles, (unsigned long)s_enum_recovered,
+             (unsigned long)s_enum_gaveup, (unsigned long)s_enum_hung);
     out(ctx, b);
     if (s_msc_fail_rd || s_msc_fail_wr) {
         snprintf(b, sizeof(b), "  storage failures: %lu read, %lu write; last:",

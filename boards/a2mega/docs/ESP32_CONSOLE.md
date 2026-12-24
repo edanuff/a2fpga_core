@@ -144,6 +144,10 @@ usb [retry on|off]           every device the USB host has enumerated on USB1
                              channels, and the shared-control-channel counters
                              (idf_hcd_dwc.c: EP0 pipes take a channel only while
                              a control transfer runs)
+                             and, since 2026-12-23, `enumeration since boot`:
+                             hub-port enumeration failures, port power cycles,
+                             recoveries, give-ups and hung-enumeration
+                             recoveries (all 0 = every device came up first try)
                              (with `retry on|off`: first set USB HUB PORT RETRY =
                              ALL PORTS (default) / PER-PORT, the SETTINGS toggle,
                              and save; also prints storage read/write failure
