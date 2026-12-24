@@ -1325,6 +1325,12 @@ module top #(
     wire [7:0] hdd_d_w;
     wire hdd_rd;
 
+    // From the connector: the MCU's mount pass is over (or there is no MCU).
+    // Until it is high an unmounted unit answers NOT_READY and the boot ROM
+    // polls; after it, NO_DEVICE and the ROM moves on. The ROM has no budget
+    // of its own, so this MUST be wired or an empty HDD card hangs the boot.
+    wire storage_settled_w;
+
     HDD #(
         .ENABLE(HDD_ENABLE),
         .ID(HDD_ID)
@@ -1335,6 +1341,7 @@ module top #(
         .rd_en_o(hdd_rd),
         .ram_hdd_if(hdd_ram_if),
         .volumes(hdd_volumes),
+        .storage_settled_i(storage_settled_w),
         .smartport_en_i(1'b0)
     );
 
@@ -2468,6 +2475,7 @@ module top #(
     ) esp32_ospi (
         .clk(clk_logic_w),
         .rst_n(device_reset_n_w),
+        .storage_settled_o(storage_settled_w),
         .sclk(esp_sclk),
         .data_i(esp_data_i),
         .data_o(esp_data_o),
