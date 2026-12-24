@@ -167,6 +167,13 @@ static hdev *dev_find(usb_device_handle_t h) { for (auto &d : s_devs) if (d.dev 
 static hdev *dev_alloc(void) { for (auto &d : s_devs) if (!d.dev) { memset(&d, 0, sizeof(d)); return &d; } return NULL; }
 
 static hdev *s_msc = NULL;                     /* the mounted mass-storage device */
+/* Last time the host was bringing a device up (host start, a device still at
+ * address 0, an attach running or just finished, a hub-port power cycle).
+ * disk.c reads it through usbhost_settling() to keep the Apple II in reset
+ * while a stick may still be on its way. */
+static volatile uint32_t s_settle_ms;
+static volatile bool     s_settle_seen;
+static inline void settle_mark(void) { s_settle_ms = millis(); s_settle_seen = true; }
 static SemaphoreHandle_t s_msc_lock = NULL;
 
 static void recompute_presence(void)
@@ -571,6 +578,7 @@ static bool hub_port_status(hdev *d, uint8_t port, usb_port_status_t *st)
 static hubcyc_result hub_port_cycle(uint8_t hub, uint8_t port, uint16_t off_ms, bool *ganged, bool force = false)
 {
     *ganged = false;
+    settle_mark();                                  /* the device will come back */
     hdev d; memset(&d, 0, sizeof(d)); d.addr = hub;
     if (!hub_open(hub, &d.dev)) return HC_NO_HUB;
     hubcyc_result r = HC_XFER;
@@ -740,6 +748,7 @@ static void hung_enum_poll(void)
     static uint32_t since, last_fire; static uint8_t fired;
     uint32_t now = millis();
     if (!enum_at_addr0()) { since = 0; if (fired && now - last_fire > 60000u) fired = 0; return; }
+    settle_mark();                                  /* a device is still being enumerated */
     if (!since) { since = now ? now : 1; return; }
     if (now - since < HUNG_ENUM_MS) return;
     if (fired && now - last_fire < HUNG_ENUM_QUIET_MS) return;
@@ -754,6 +763,7 @@ static void hung_enum_poll(void)
 /* ---- device attach --------------------------------------------------------- */
 static void attach_device(uint8_t addr)
 {
+    settle_mark();
     hdev *d = dev_alloc();
     if (!d) return;
     if (usb_host_device_open(s_client, addr, &d->dev) != ESP_OK) { d->dev = NULL; return; }
@@ -866,6 +876,7 @@ static void attach_device(uint8_t addr)
         osd_log("USB HOST: %s CONNECTED", f->kind == DK_XINPUT ? "XINPUT CONTROLLER" : f->kind == DK_KBD ? "KEYBOARD" : "HID REMOTE");
     }
     recompute_presence();
+    settle_mark();
     ESP_LOGI(TAG, "attached addr %u, %u interfaces", addr, d->nin);
     return;
 drop:
@@ -1057,6 +1068,7 @@ static void role_task(void *arg)
     Serial.flush();
     vTaskDelay(pdMS_TO_TICKS(20));
     if (!engage_host_mode(false)) { snprintf(s_status, sizeof(s_status), "HOST INIT FAILED"); vTaskDelete(NULL); return; }
+    settle_mark();
     osd_log("USB HOST MODE ON USB1");
     for (;;) usb_host_client_handle_events(s_client, portMAX_DELAY);
 }
@@ -1070,6 +1082,11 @@ void usbhost_start(void)
 }
 
 bool     usbhost_active(void)      { return s_active; }
+bool     usbhost_settling(void)
+{
+    if (!s_active || !s_settle_seen) return false;
+    return millis() - s_settle_ms < 2000u;
+}
 bool     usbhost_pad_present(void) { return s_pad_present; }
 bool     usbhost_hid_present(void) { return s_hid_present; }
 uint16_t usbhost_buttons(void)     { return (uint16_t)(s_pad_buttons | s_kbd_buttons | s_con_buttons); }
@@ -1273,6 +1290,7 @@ void usbhost_console(void (*out)(void *ctx, const char *line), void *ctx)
 
 void     usbhost_start(void)       {}
 bool     usbhost_active(void)      { return false; }
+bool     usbhost_settling(void)    { return false; }
 bool     usbhost_pad_present(void) { return false; }
 bool     usbhost_hid_present(void) { return false; }
 uint16_t usbhost_buttons(void)     { return 0; }

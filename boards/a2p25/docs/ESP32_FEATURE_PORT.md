@@ -145,6 +145,17 @@ first slice that was already ported.
 > never fired on hardware and is untested.** Also seen once and not
 > reproduced: a panic at boot in the IDF's `ext_hub.c:424`
 > (`device_port_new`, port driver not yet set).
+>
+> **Reset hold waits for a stick that is still coming up (2026-12-24).**
+> The release deadline stays at 10 s, but past it `disk_poll` keeps the
+> Apple in reset while `usbhost_settling()` is true (the host started,
+> attached a device, had one at address 0 or power-cycled a port within the
+> last 2 s), up to 14 s, inside the FPGA's 15 s backstop. Found on a2mega
+> board #2 (hub + keyboard dongle + USB Ethernet + stick): the stick mounted
+> ~12 s in, 2.4 s after `A2: RESET RELEASED (NO MEDIA)`, and the IIgs had
+> already scanned past the HDD card into the Disk II boot ROM. With the
+> change the release came 0.2 s after the mount and the IIgs booted from the
+> HDD image (one cold boot). The 14 s cap and the no-stick case were not run.
 
    **Hub-port retry (firmware, 2026-11-20):** the IDF hub
    driver gives a downstream port one reset and then logs `EXT_PORT:

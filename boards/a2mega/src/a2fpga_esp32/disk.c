@@ -46,6 +46,7 @@
 /* .ino: releases the ESP32-driven Apple /RES (no-op where the FPGA owns it) */
 void a2_reset_hold_release(const char *why);
 #include "usbstorage.h"   /* USB stick as the image volume (backend switch) */
+#include "usbhost.h"      /* usbhost_settling(): hold /RES while a stick is on its way */
 #include "settings.h"     /* persisted image overrides + slot map */
 #include "audio_ctl.h"    /* Mockingboard level, applied with the slot map */
 #include "disk.h"
@@ -1417,8 +1418,13 @@ void disk_poll(void)
              * needs a moment to enumerate and mount before the Apple scans.
              * gs_socket_ready(): the in-socket 65C816 auto-arm must have
              * settled before /RES rises (bench G30; PR #34). */
+            /* Past the deadline, wait on while the USB host is still bringing
+             * devices up (usbhost_settling): a stick behind a hub with other
+             * devices mounts 11-12 s in, after the Apple had scanned its
+             * slots. Capped at 14 s, inside the FPGA's 15 s backstop. */
+            int64_t up = esp_timer_get_time();
             if ((any && !g_remount_req && gs_socket_ready()) ||
-                esp_timer_get_time() > 10000000) {
+                (up > 10000000 && !(usbhost_settling() && up < 14000000))) {
                 /* Program the slot map JUST before the release — this late in
                  * boot the link is proven good (the mounts above ran over it),
                  * and the Apple II is still held in reset so the reconfig is
