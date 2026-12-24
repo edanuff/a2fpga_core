@@ -3697,8 +3697,7 @@ flashed. Kept in `/Volumes/Storage/a2fpga_rolls/adb_pace_1d13b0e6_04-1` and
 **On main with the four-unit HDD card (2026-12-18).** Main was merged into
 the branch (`d8872214`) and three more placements made, same project and
 tool: three different placements, no setup or hold violation in any,
-`hr_pin_check` passes in all. These are the ones to flash for the test of
-the rule; the five above do not have the HDD card's four units.
+`hr_pin_check` passes in all. (Superseded by the 12-24 ones below.)
 
 | run | build stamp | `clk_gs` slack | bitstream sha256 |
 |---|---|---|---|
@@ -3709,6 +3708,23 @@ the rule; the five above do not have the HDD card's four units.
 Kept in `/Volumes/Storage/a2fpga_rolls/adb_pace_d8872214_04-1`. None has
 been flashed. (Run 2's place and route took 3 min 23 s of CPU where the
 others took about 20; its reports are complete.)
+
+**On main of 2026-12-24.** Main was merged again (`0dd53716`: the per-scanline
+soft switches, the frame buffer's scan-out latch, the HDD boot ROM, the
+slot bus timing and the firmware's USB work) and three placements made,
+same project and tool: three different placements, no setup or hold
+violation in any, `hr_pin_check` passes in all, and the broker bench's
+program suite passes on this source. **These replace the 12-18 ones as the
+builds to flash.**
+
+| run | build stamp | `clk_gs` slack | bitstream sha256 |
+|---|---|---|---|
+| 1 | `20261224144647` | +0.100 ns | `4a43454d1a52eb7f...` |
+| 2 | `20261224144648` | +0.037 ns | `811ed751c0c23898...` |
+| 3 | `20261224144649` | +0.346 ns | `55f5541ecd7a69d5...` |
+
+Kept in `/Volumes/Storage/a2fpga_rolls/adb_pace_0dd53716_04-1`. None has
+been flashed.
 
 Before that, with V1.9.11.03 Education (the older licensed versions do not
 run on macOS 27), three placements of the rule had 36, 14 and 26 setup
