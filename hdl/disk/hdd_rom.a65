@@ -64,6 +64,8 @@ diskblock = $46
 ; goes to BASIC instead: SLOOP+2 must be DEC LOC1 ($C6).
 SLOOP = $FABA
 BASIC = $E000
+SETVID = $FE93        ; Monitor: output hook (CSW) = COUT1
+SETKBD = $FE89        ; Monitor: input hook (KSW) = KEYIN
 LOC0  = $00
 LOC1  = $01
 OS      = $0801
@@ -101,6 +103,15 @@ Bootstrap2
  lda #$00
  sta hd_unitnum,x     ; b7=0 => disk 1
  sta hd_command,x     ; STATUS; stays latched across the retries below
+; While A = 0: the zero-page zeros both ways out of the probe need (hdboot's
+; block-0 READ, BootNext's LOC0). Done here, once, they cost no LDA of their
+; own, which pays for BootNext's SETVID/SETKBD. $00 and $43..$47 are free at
+; this point: this is a boot, never a ProDOS call (that enters with C=1).
+ sta LOC0             ; SLOOP's (LOC0) low byte
+ sta unitnum          ; b7=0 => disk 1
+ sta memblock
+ sta diskblock
+ sta diskblock+1
 statwait
  lda hd_execute,x     ; STATUS is immediate (no busy)
  ror hd_status,x      ; C = error
@@ -110,12 +121,7 @@ statwait
 
 ; image ready: read block 0 from disk 1 to $0800 and jump to it
 ; Pre: X = Slot# << 4, C = 0
-hdboot
- lda #$0
- sta unitnum          ; b7=0 => disk 1
- sta memblock
- sta diskblock
- sta diskblock+1
+hdboot                ; (unitnum/memblock lo/diskblock zeroed in Bootstrap2)
  lda #$8
  sta memblock+1
  lda #$1
@@ -171,9 +177,6 @@ BootWait
 ; no bootable image: continue the Monitor's autostart scan below this slot
 ; Pre: X = Slot# << 4
 BootNext
- lda SLOOP+2          ; autostart ROM? (SLOOP: LDY #n / DEC LOC1 = $C6 $01)
- cmp #$C6
- bne NoScan
  txa                  ; $n0 -> $Cn
  lsr
  lsr
@@ -181,8 +184,21 @@ BootNext
  lsr
  ora #$C0
  sta LOC1             ; SLOOP decrements this before checking a slot
- lda #$00
- sta LOC0
+                      ; (LOC0 = 0 since Bootstrap2)
+; I/O hooks back to the screen and keyboard first. PR#n / IN#n do not jump
+; here: they point the output / input hook (CSW / KSW, or DOS's copies) at
+; $Cn00 and this ROM is entered on the next character printed or read. Left
+; like that, the BASIC the scan ends in prints its prompt (or reads a key)
+; through the hook, re-enters this ROM, scans again and restarts BASIC
+; forever: PR#n to a card with no image froze the machine (josh's ][+
+; 12-24). On a cold boot the Monitor has already done both. SETVID/SETKBD
+; are the same entries on every Monitor; they clobber A/X/Y and write only
+; CSW / KSW and A2L.
+ jsr SETVID
+ jsr SETKBD
+ lda SLOOP+2          ; autostart ROM? (SLOOP: LDY #n / DEC LOC1 = $C6 $01)
+ cmp #$C6
+ bne NoScan
  jmp SLOOP
 NoScan
  jmp BASIC
