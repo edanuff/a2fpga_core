@@ -245,6 +245,15 @@ leave it. Line commands, from `help`:
   power-cycle after a stream boots the streamed image, not the previous one.
   The Mac's USB JTAG must be detached while streaming. Full notes:
   [bringup_1_0a3_log.md](bringup_1_0a3_log.md).
+- Port 2323 also takes the **ESP32 firmware itself** (2026-12-23):
+  `tools/mcu_stream.py <ip> <a2fpga_esp32.ino.bin>` sends a `MCU <size>`
+  header and the image; the card writes it to its other OTA slot, validates
+  it (image magic, ESP32-S3 chip id, checksum/hash), switches the boot slot
+  and restarts, about 8 s. No stick and no menu, so it also works when the
+  USB host is broken. A failed or cut stream leaves the running firmware in
+  charge. The card cannot tell board revisions apart: build with the right
+  `BOARD_REV`. Firmware older than this answers `ERR BAD HEADER`; it has to
+  be updated once through the FIRMWARE menu (or USB).
 
 ## What the registers can and cannot show (a2p25, 2026-11-16)
 
