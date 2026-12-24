@@ -118,6 +118,45 @@ first slice that was already ported.
    releases /RES with `(NO MEDIA)` and leaves the OSD console on screen by
    design (`disk.c`), which reads as a hang although the Apple is running
    (status register 0x07 = 0x87: clock alive, reset released).
+> **Root cause found 2026-12-23: the IDF does not debounce a hub-port
+> connection.** Every stick tried that day behind the 05E3:0610 hub (no-name
+> 346D:5678 USB 2.0, PNY 13FE:6700 USB 3.0, SanDisk Cruzer Glide 0781:5575
+> USB 2.0) failed its first enumeration at `CHECK_SHORT_DEV_DESC` on every
+> boot and every hot plug and came up only through the power-cycle retry
+> below. A build on the stock controller driver (`make STOCK_HCD=1`) did the
+> same, so it is not our `idf_hcd_dwc.c`. IDF v5.5 `ext_port.c` resets a hub
+> port the moment the hub reports a connection (`TODO: IDF-10071 Port
+> debounce mechanism`) and waits 30 ms after the reset. Fix:
+> `idf_ext_port.c`, that file at 9bb7aa84 compiled in the sketch in place of
+> the `libusb.a` object, with a 200 ms wait before a port reset and 100 ms
+> of reset recovery (`make STOCK_EXT_PORT=1` compiles it out for an A/B).
+> On the IIgs card: first-try enumeration on 6/6 boots and 9/9 hot plugs
+> (SanDisk x5, PNY x4), no power cycle; before, 0/3 boots and 0/2 plugs.
+> The retry below stays as the backstop.
+>
+> **Second failure, same day:** after an ESP32 software restart the first
+> request to address 0 sometimes never completed (4 of 5 restarts, either
+> controller driver): no error line, so the retry never started, and nothing
+> behind the hub appeared until a replug. `hung_enum_poll()` in
+> `usbhost.cpp` watches for a control channel held at address 0 for 3 s and
+> power-cycles the hub ports that have a device but no enumerated child
+> (`USB HOST: HUB n PORT p ENUM HUNG`), at most three times. With the
+> debounce in, the hang has not recurred (0 of 6), so **this watchdog has
+> never fired on hardware and is untested.** Also seen once and not
+> reproduced: a panic at boot in the IDF's `ext_hub.c:424`
+> (`device_port_new`, port driver not yet set).
+>
+> **Reset hold waits for a stick that is still coming up (2026-12-24).**
+> The release deadline stays at 10 s, but past it `disk_poll` keeps the
+> Apple in reset while `usbhost_settling()` is true (the host started,
+> attached a device, had one at address 0 or power-cycled a port within the
+> last 2 s), up to 14 s, inside the FPGA's 15 s backstop. Found on a2mega
+> board #2 (hub + keyboard dongle + USB Ethernet + stick): the stick mounted
+> ~12 s in, 2.4 s after `A2: RESET RELEASED (NO MEDIA)`, and the IIgs had
+> already scanned past the HDD card into the Disk II boot ROM. With the
+> change the release came 0.2 s after the mount and the IIgs booted from the
+> HDD image (one cold boot). The 14 s cap and the no-stick case were not run.
+
    **Hub-port retry (firmware, 2026-11-20):** the IDF hub
    driver gives a downstream port one reset and then logs `EXT_PORT:
    [hub:port] Port disabled, reset attempts=1`; nothing re-enumerates the

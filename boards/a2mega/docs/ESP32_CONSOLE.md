@@ -15,7 +15,7 @@ The firmware exposes four network/serial surfaces:
 | FTP | TCP port 21 | standard | `ftpd.c` |
 | Bitstream stream | TCP port 2323 | raw `.fs` bytes from `tools/fpga_stream.py` | `fpga_stream.c` |
 
-Find the card's IP from the OSD console log, the serial CLI's `net`, or the
+Find the card's IP from the OSD console log, `net` (serial CLI or telnet line mode), or the
 on-screen menu.
 
 ## Telnet console (port 23): a key-driven console
@@ -144,6 +144,10 @@ usb [retry on|off]           every device the USB host has enumerated on USB1
                              channels, and the shared-control-channel counters
                              (idf_hcd_dwc.c: EP0 pipes take a channel only while
                              a control transfer runs)
+                             and, since 2026-12-23, `enumeration since boot`:
+                             hub-port enumeration failures, port power cycles,
+                             recoveries, give-ups and hung-enumeration
+                             recoveries (all 0 = every device came up first try)
                              (with `retry on|off`: first set USB HUB PORT RETRY =
                              ALL PORTS (default) / PER-PORT, the SETTINGS toggle,
                              and save; also prints storage read/write failure
@@ -159,6 +163,14 @@ usb probe <lba> [read]       storage sector test at <lba>: READ(10) of one
                              (address, VID:PID, kind, speed, product string,
                              [in use] when this firmware claimed it); hubs and
                              unclaimed devices included. Device mode = nothing.
+net                          Uthernet II uplink (WiFi / USB-Ethernet), the
+                             adapter status line (mode, MAC, link, wired IP,
+                             frame counters) and a diagnostic block: the
+                             configuration in use and what the others offer,
+                             endpoints, bulk IN transfers / bytes / overflows,
+                             and for NCM the NTB parameters and the blocks that
+                             yielded no datagram. The serial CLI's `net`,
+                             reachable while USB1 is the host port (2026-12-20).
 crash                        the last firmware panic, from the core dump the IDF
                              keeps in flash: task, PC, cause, backtrace, a0-a7
                              and the start of the crashing image's ELF SHA-256.
@@ -215,7 +227,7 @@ leave it. Line commands, from `help`:
 | `viddbg` | the same 0x70–0x77 debug block as telnet `z` |
 | `spir <space> <addr> <len> [inc]`, `spiw <space> <addr> <inc> <b0> …` | raw OSPI space read/write |
 | `meminfo`, `pins` | ESP32 heap, pin map |
-| `wifi [<ssid> [psk]]`, `net` | WiFi credentials in NVS; `net` = Uthernet uplink (WiFi / USB-Ethernet), adapter state, IP status |
+| `wifi [<ssid> [psk]]`, `net` | WiFi credentials in NVS; `net` = Uthernet uplink (WiFi / USB-Ethernet), adapter state and diagnostics, IP status (also in the telnet line mode) |
 | `ble [pair\|cancel\|list\|connect <n>\|forget\|radio on\|off\|map\|raw on\|off]` | Bluetooth HID remote/keyboard/gamepad: status, pairing scan, candidates, connect, forget, radio on/off; `map` = parsed report map, `raw on` = log every input report with its decoded bits (2026-11-19) |
 | `usb` | enumerated USB devices on USB1 (host mode only; in device mode the Mac is on that port, so there is nothing to list) |
 | `pd`, `i2cscan` | PD status, DP I2C scan (PD boards) |
@@ -237,6 +249,15 @@ leave it. Line commands, from `help`:
   power-cycle after a stream boots the streamed image, not the previous one.
   The Mac's USB JTAG must be detached while streaming. Full notes:
   [bringup_1_0a3_log.md](bringup_1_0a3_log.md).
+- Port 2323 also takes the **ESP32 firmware itself** (2026-12-23):
+  `tools/mcu_stream.py <ip> <a2fpga_esp32.ino.bin>` sends a `MCU <size>`
+  header and the image; the card writes it to its other OTA slot, validates
+  it (image magic, ESP32-S3 chip id, checksum/hash), switches the boot slot
+  and restarts, about 8 s. No stick and no menu, so it also works when the
+  USB host is broken. A failed or cut stream leaves the running firmware in
+  charge. The card cannot tell board revisions apart: build with the right
+  `BOARD_REV`. Firmware older than this answers `ERR BAD HEADER`; it has to
+  be updated once through the FIRMWARE menu (or USB).
 
 ## What the registers can and cannot show (a2p25, 2026-11-16)
 

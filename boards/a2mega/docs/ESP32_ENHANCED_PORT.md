@@ -220,7 +220,43 @@ chaddr/broadcast-flag fixups included), ingress unicast is rewritten back to
 the Apple II's SHAR. This is required because 802.11 STA links only pass the
 station's own MAC.
 
-### USB-Ethernet uplink (2026-11-17; RTL8152B running on the a2p25 2026-11-18)
+### USB-Ethernet uplink (2026-11-17; RTL8152B running on the a2p25 2026-11-18; RTL8153 and AX88179B on the a2mega 2026-12-20)
+
+Adapters with a hardware result (all on the ECM path; ESP32 side = wired DHCP
+address answering ping, telnet and FTP from the LAN):
+
+| Adapter | USB ID | Mode used | Card | ESP32 side | Apple II side |
+|---|---|---|---|---|---|
+| Realtek RTL8152B | 0BDA:8152 | ECM, configuration 2 | a2p25 | works (2026-11-18) | works (IP65 DATE65, 2026-11-18) |
+| Realtek RTL8153 (Anker hub) | 0BDA:8153 | ECM, configuration 2 | a2mega 1.0a5 board #2 | works (2026-12-20) | not exercised |
+| ASIX AX88179B (Ugreen hub) | 0B95:1790 | ECM, configuration 3 | a2mega 1.0a5 board #2 | works (2026-12-20) | not exercised |
+
+**NCM does not work yet (2026-12-20).** The AX88179B offers NCM on
+configuration 2 and ECM on configuration 3. The firmware of 12-16 took the
+first match, NCM: the adapter attached (`USB ETH: 0B95:1790 NCM CFG 2`), both
+bulk pipes opened, the link was assumed up, and DHCP never completed (`USB
+ETH: IP LOST` 120 s later with no address in between; reproduced on two
+boots, WiFi connected throughout). The same card, hub, stick and HID remote
+on ECM configuration 3 got an address at once, so the fault is in the NCM
+path, cause not found: that run predates the receive counters below, so it
+is not known whether transmit or receive failed. Since 12-20
+`usbeth_attach_alt()` surveys configurations 2-4 and **prefers ECM**, using
+NCM only when no configuration offers ECM; an NCM-only adapter is expected
+to fail until this is diagnosed. NCM remains covered by the host unit tests
+only.
+
+The 12-20 AX88179B run had hub + HID remote + stick + adapter on one hub at
+7 of 8 host channels (EP0 pipes share a channel since 2026-12-07), so the
+"stick + Ethernet + a HID dongle do not fit" limit below no longer held on
+that build.
+
+`net` (serial CLI, and the telnet line mode since 12-20) prints the uplink,
+the adapter status line with frame counters, and a diagnostic block: the
+configuration in use and what the others offer (`cfg 3 (offers 2:NCM
+3:ECM)`), endpoints, completed bulk IN transfers and bytes, receive
+overflows (re-armed silently and uncounted before), and for NCM the
+adapter's NTB parameters, the count of blocks that yielded no datagram and
+the first 16 bytes of the last one. Counters reset at each attach.
 
 Hardware result 2026-11-18 (a2p25, fw 0c0bf6fb, dock with stick, no HID
 dongle): `USB ETH: 0BDA:8152 ECM CFG 2 F4:4D:AD:07:36:0A`, `LINK UP
@@ -290,7 +326,9 @@ Limits and the two 2026-11-18 hardware findings:
   only the ECM data interface and its two bulk endpoints
   (`cdc_build_min_config()`), and claims that: exactly two pipes, no
   endpoint-coincidence requirement, no notification pipe. Host-tested with
-  the captured RTL8152 descriptors.
+  the captured RTL8152 descriptors. The same path serves the RTL8153
+  (configuration 2 = ECM) and the AX88179B (configuration 3 = ECM, chosen
+  over its configuration 2 NCM; see the table above).
 
 The ESP32-S3 OTG is **Full Speed** (adapters run at 12 Mbit/s with 64-byte
 bulk packets — fine for the Apple II). The wired netif always uses DHCP (the
