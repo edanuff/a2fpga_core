@@ -3604,14 +3604,15 @@ with GS/OS brought up first and the card switched after, and the
 power-ups that went fast by themselves booted a Disk II. So this may
 be the first time this stretch runs in fast mode at all.
 
-## 3o. A warm reset that ends in "Fatal system error -> 0911": the ROM's wait for the keyboard micro (2026-12-14; cause shown in simulation and in MAME; rule added; 2026-12-18 on the card without the rule: slow 0 of 20, fast 22 of 22; the rule has not run on hardware)
+## 3o. A warm reset that ends in "Fatal system error -> 0911": the ROM's wait for the keyboard micro (2026-12-14; cause shown in simulation and in MAME; rule added; 2026-12-18 on the card without the rule: slow 0 of 20, fast 22 of 22; 2026-12-24 on the card with the rule: 22 resets in fast mode, none stopped; with the rules taken off at run time the stop is back)
 
 Reported on board #2 (ROM 01, 138K, the accelerator fast): Control-Reset
 and Control-Apple-Reset often end on the ROM's text screen `Fatal system
 error -> 0911`. **Measured on the card 2026-12-18 with a build that does
 not have the rule: no stop in 20 resets at the machine's pace, a stop on
-every one of 22 resets in fast mode (below). The fix has not run on the
-card.** What follows is from the ROM, the broker
+every one of 22 resets in fast mode. On 2026-12-24 with the rule flashed:
+22 resets in fast mode, none stopped, and the stop came back when the
+rules were taken off over telnet (both below).** What follows is from the ROM, the broker
 bench and MAME.
 
 ### The ROM's side
@@ -3760,11 +3761,49 @@ of fast mode that does it. The step below is the test of that.
 Not explained: `gs accel` showed `verify 2 (last FF:BF27)` after the slow
 round, where it showed `verify 0` before it.
 
-### To do on the card
+### On the card, with the rule (2026-12-24)
 
-1. The build with the rule (rebuilt on main, which now has the four-unit
-   HDD card): 20 resets fast with the rules on, and 20 with
-   `gs accel rules off`. Expected: none, then every one.
+Board #2, run 3 of the 12-24 builds (stamp `20261224144649`, sha256
+`55f5541e...`) flashed over USB with the machine off, write and read-back
+verify complete, the stamp read back from the card over telnet. Machine
+on, the Control Panel's speed at Fast, `ACCEL: FAST`, the speed register
+82 after every reset of the second run.
+
+| run | speed rules | Control-Resets | result |
+|---|---|---|---|
+| 1 | on | 22, about 1.6 s apart | the watcher read the screen after 2 of them only (the first and the last): both back at the prompt |
+| 1 | `gs accel rules off` | 22 | the stop is back: the watcher counted 21 (one reset was followed by the next within a second) |
+| 2 | on again | 22, about 5 s apart | **none stopped**: every one came back to the BASIC prompt |
+
+The owner, watching the screen, saw no 0911 with the rules on.
+
+Same card, same bitstream, same session, no power cycle between the
+rounds: the stop goes and comes with the speed rules. `gs accel rules
+off` takes off all of them, not only the pacing around `$C026/$C027`;
+the build of 12-18 had the others on and stopped on every reset, so the
+new one is the one that matters here.
+
+**A fault of the watcher, and what it does to the counts.** `reset_ab.py`
+looked for the 0911 text anywhere on the text screen. A warm reset that
+succeeds does not clear the screen: it prints a prompt and scrolls one
+row, so the old message stays for five more resets. In run 2 the watcher
+therefore counted resets 1 to 5 as stops; they were not (the screen it
+saved at reset 1 has the message one row up and `]` on the last row, and
+the count ends exactly when the text scrolls off). A fresh stop has the
+message on row 6 and no prompt. The counts of stops in the rules-off
+round, and in the fast round of 12-18, were made with the same test: the
+first of each is a fresh screen in the saved dump, and the last of the
+rules-off round is too (the next run began one scroll below a fresh
+screen), but the resets between are not each proven by the log.
+`reset_ab4.py` in the session notes tests the row and the prompt; a
+rules-off round with it has not been run.
+
+### Still open
+
+- One machine (ROM 01), one card.
+- The `rom` suite of the broker bench was not run.
+- The ESP32 firmware on the card was not updated with this flash; main's
+  firmware changes of 12-19 to 12-24 are not part of this test.
 
 ## 4. What is verified, and what is not
 
