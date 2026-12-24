@@ -217,24 +217,45 @@ module apple_timer #(
 
     wire accept7 = m7_in_pose && !taken7 && (!locked7 || err7_in_window);
 
-    logic signed [31:0] corr7;
-    logic [PB+1:0]      acc_sum;
     logic [PB-1:0]      acc_next;
     logic               wrap_full;                  // 7M period boundary (posedge)
     logic               half_cross;                 // half period (negedge)
     logic               ev;                         // 14M event (either)
 
+    // Timing: the three possible next phases (free-running, phase-corrected,
+    // acquisition snap) are each carried through to their own wrap / half
+    // flags, and accept7 only picks one at the end.  Written as one sum with
+    // the correction muxed in ahead of the adder, the window compare behind
+    // accept7 sat in series with both adders, the wrap compare and the pos /
+    // level muxes that ev steers: 18.2 ns of an 18.5 ns period on a full
+    // GW5A-25 (a2p25_ii roll 20261223171157, +0.002 ns).  Same function.
+    wire signed [31:0]  corr7_w  = err7 >>> 3;
+    wire [PB+1:0]       sum_free = {2'b0, acc} + inc_eff[PB+1:0];
+    wire [PB+1:0]       sum_corr = sum_free - corr7_w[PB+1:0];
+    // acquisition: snap the NCO phase straight onto the edge
+    wire [PB+1:0]       sum_acq  = {2'b0, latp_w} + {2'b0, inc_nom};
+
+    wire                wrap_free = sum_free >= ONE;
+    wire                wrap_corr = sum_corr >= ONE;
+    wire                wrap_acq  = sum_acq  >= ONE;
+    wire [PB-1:0]       next_free = wrap_free ? (sum_free - ONE) : sum_free[PB-1:0];
+    wire [PB-1:0]       next_corr = wrap_corr ? (sum_corr - ONE) : sum_corr[PB-1:0];
+    wire [PB-1:0]       next_acq  = wrap_acq  ? (sum_acq  - ONE) : sum_acq[PB-1:0];
+    wire                half_free = !wrap_free && !acc[PB-1] && next_free[PB-1];
+    wire                half_corr = !wrap_corr && !acc[PB-1] && next_corr[PB-1];
+    wire                half_acq  = !wrap_acq  && !acc[PB-1] && next_acq[PB-1];
+    wire                ev_free   = wrap_free || half_free;
+    wire                ev_corr   = wrap_corr || half_corr;
+    wire                ev_acq    = wrap_acq  || half_acq;
+
     always_comb begin
-        corr7 = (accept7 && locked7) ? (err7 >>> 3) : 32'sd0;
-        if (accept7 && !locked7)
-            // acquisition: snap the NCO phase straight onto the edge
-            acc_sum = {2'b0, latp_w} + {2'b0, inc_nom};
-        else
-            acc_sum = ({2'b0, acc} + inc_eff[PB+1:0]) - corr7[PB+1:0];
-        wrap_full  = acc_sum >= ONE;
-        acc_next   = wrap_full ? (acc_sum - ONE) : acc_sum[PB-1:0];
-        half_cross = !wrap_full && !acc[PB-1] && acc_next[PB-1];
-        ev         = wrap_full || half_cross;
+        if (!accept7) begin
+            acc_next = next_free; wrap_full = wrap_free; half_cross = half_free; ev = ev_free;
+        end else if (locked7) begin
+            acc_next = next_corr; wrap_full = wrap_corr; half_cross = half_corr; ev = ev_corr;
+        end else begin
+            acc_next = next_acq;  wrap_full = wrap_acq;  half_cross = half_acq;  ev = ev_acq;
+        end
     end
 
     // Slow bookkeeping below runs one tick after the wrap (wrap7_r), so the
@@ -341,38 +362,70 @@ module apple_timer #(
     // exactly where in-window tracking would settle - unlike recomputing
     // pos from absolute latency constants, which is off-by-one prone.
     //
-    // Timing: every candidate below is computed from registers only; the
-    // NCO adder's carry-out (ev) enters solely as a final mux select, so
-    // the carry chain never ripples through the fold arithmetic.
+    // Timing: the resync takes two ticks.  The error is measured on the
+    // edge's tick (do_snap) and registered; pos holds for that tick and is
+    // shifted on the next one (snap_pend), from registers only.  Done in
+    // one tick, acc -> d_raw -> dph -> dph_evs -> pos_rel -> fold ->
+    // snap_inc -> level compare -> gp1 strobe was 20 logic levels and
+    // missed 54 MHz on a full GW5A-25 (a2p25_ii roll 20261223120851,
+    // -0.87 ns).  The NCO adder's carry-out (ev) still enters solely as a
+    // final mux select.  From the tick after snap_pend, pos and every
+    // other register are what the one-tick resync produced; only pos (and
+    // with it the PHI1 / 2M level and strobes) is one tick later across
+    // the resync itself, which happens during acquisition and on a
+    // mispredicted long cycle.
     wire signed [31:0] dph_evs = (dph + (HALF / 2)) >>> (PB - 1);
-
-    logic signed [7:0] pos_rel;
-    always_comb begin
-        pos_rel = $signed({3'b0, pos}) - $signed(dph_evs[7:0]);
-        if (pos_rel < 0)
-            pos_rel = pos_rel + $signed({3'b0, len_cur});
-        else if (pos_rel >= $signed({3'b0, len_cur}))
-            pos_rel = pos_rel - $signed({3'b0, len_cur});
-    end
 
     // re-snap only on out-of-position edges; in-window edges let the
     // cycle roll through cycle_wrap so wrapcnt/countdown stay honest
     wire do_snap = acceptp && !dph_in_window;
 
+    logic              snap_pend = 1'b0;            // do_snap, 1 tick delayed
+    logic signed [7:0] snap_d    = '0;              // dph_evs at do_snap
+    logic              snap_ev   = 1'b0;            // an event fell on the do_snap tick
+    logic              snap_ext  = 1'b0;            // ext_now at do_snap
+    always_ff @(posedge clk_logic_i) begin
+        snap_pend <= do_snap;
+        snap_d    <= dph_evs[7:0];
+        snap_ev   <= ev;
+        snap_ext  <= ext_now;
+    end
+
+    // the fold uses the cycle length of the measuring tick
+    wire [4:0] len_snap = snap_ext ? 5'd16 : 5'd14;
+
+    logic signed [7:0] pos_rel;
+    always_comb begin
+        pos_rel = $signed({3'b0, pos}) - snap_d;
+        if (pos_rel < 0)
+            pos_rel = pos_rel + $signed({3'b0, len_snap});
+        else if (pos_rel >= $signed({3'b0, len_snap}))
+            pos_rel = pos_rel - $signed({3'b0, len_snap});
+    end
+
     wire [4:0] pos_inc    = (pos >= len_cur - 5'd1) ? 5'd0 : pos + 5'd1;
     wire [4:0] snap_base  = pos_rel[4:0];
-    wire [4:0] snap_inc   = (snap_base >= len_cur - 5'd1) ? 5'd0 : snap_base + 5'd1;
+    // an event on the measuring tick steps within that tick's cycle length,
+    // one on the applying tick within the current one (events are never on
+    // consecutive ticks, so at most one of the two applies)
+    wire [4:0] snap_inc_m = (snap_base >= len_snap - 5'd1) ? 5'd0 : snap_base + 5'd1;
+    wire [4:0] snap_inc_c = (snap_base >= len_cur - 5'd1) ? 5'd0 : snap_base + 5'd1;
+    wire [4:0] snap_inc   = snap_ev ? snap_inc_m : snap_inc_c;
+    wire       snap_step  = snap_ev | ev;
 
     logic [4:0] pos_next;
     logic       cycle_wrap;
     always_comb begin
-        if (do_snap)
-            pos_next = ev ? snap_inc : snap_base;
+        if (snap_pend)
+            pos_next = snap_step ? snap_inc : snap_base;
+        else if (do_snap)
+            pos_next = pos;
         else if (ev)
             pos_next = pos_inc;
         else
             pos_next = pos;
-        cycle_wrap = ev && !do_snap && (pos >= len_cur - 5'd1);
+        cycle_wrap = ev && !do_snap
+                   && ((snap_pend ? snap_base : pos) >= len_cur - 5'd1);
     end
 
     // duty / cycle-length measurement (rounded to whole 14M events)
@@ -465,8 +518,9 @@ module apple_timer #(
     wire lvlp_inc   = pos_inc < {1'b0, hi_len_w};
     wire lvlp_sbase = snap_base < {1'b0, hi_len_w};
     wire lvlp_sinc  = snap_inc < {1'b0, hi_len_w};
-    wire lvlp_next  = do_snap ? (ev ? lvlp_sinc : lvlp_sbase)
-                              : (ev ? lvlp_inc : lvlp_cur);
+    wire lvlp_next  = snap_pend ? (snap_step ? lvlp_sinc : lvlp_sbase)
+                    : do_snap   ? lvlp_cur
+                                : (ev ? lvlp_inc : lvlp_cur);
 
     // Q3-style 2M: high for events 0-3 and 7-10, low elsewhere (the two
     // stretch events of a long cycle stay low)
@@ -474,8 +528,9 @@ module apple_timer #(
         return (p < 5'd4) || (p >= 5'd7 && p < 5'd11);
     endfunction
     wire lvl2_cur  = lvl2_of(pos);
-    wire lvl2_next = do_snap ? (ev ? lvl2_of(snap_inc) : lvl2_of(snap_base))
-                             : (ev ? lvl2_of(pos_inc) : lvl2_cur);
+    wire lvl2_next = snap_pend ? (snap_step ? lvl2_of(snap_inc) : lvl2_of(snap_base))
+                   : do_snap   ? lvl2_cur
+                               : (ev ? lvl2_of(pos_inc) : lvl2_cur);
 
     always_ff @(posedge clk_logic_i) begin
         g7m_pos <= wrap_full;
