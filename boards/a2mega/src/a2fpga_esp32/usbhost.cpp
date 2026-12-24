@@ -25,6 +25,14 @@
 #include "a2fpga_regs.h"
 #include "hid_map.h"
 #include "idf_usb/a2_hcd_debug.h"
+#ifdef A2_STOCK_HCD
+/* A/B build on the stock libusb.a controller driver: no channel snapshot. */
+extern "C" int a2_hcd_chan_snapshot(a2_hcd_chan_info_t *, int, a2_hcd_chan_stats_t *stats)
+{
+    if (stats) memset(stats, 0, sizeof(*stats));
+    return 0;
+}
+#endif
 
 #if A2MEGA_HAS_OSPI_LINK
 
@@ -556,7 +564,7 @@ static bool hub_port_status(hdev *d, uint8_t port, usb_port_status_t *st)
  * A hub with ganged power switching drops every port on the request; that
  * is refused only when settings()->usb_hub_retry_perport is set (*ganged = true
  * when it was done). */
-static hubcyc_result hub_port_cycle(uint8_t hub, uint8_t port, uint16_t off_ms, bool *ganged)
+static hubcyc_result hub_port_cycle(uint8_t hub, uint8_t port, uint16_t off_ms, bool *ganged, bool force = false)
 {
     *ganged = false;
     hdev d; memset(&d, 0, sizeof(d)); d.addr = hub;
@@ -577,7 +585,7 @@ static hubcyc_result hub_port_cycle(uint8_t hub, uint8_t port, uint16_t off_ms, 
     }
     if (!hub_port_status(&d, port, &st)) goto out;
     if (!st.wPortStatus.PORT_CONNECTION) { r = HC_PORT_EMPTY; goto out; }     /* unplugged meanwhile */
-    if (st.wPortStatus.PORT_ENABLE)      { r = HC_PORT_ENABLED; goto out; }   /* it enumerated after all: hands off */
+    if (st.wPortStatus.PORT_ENABLE && !force) { r = HC_PORT_ENABLED; goto out; }   /* it enumerated after all: hands off */
     if (ctrl_xfer(&d, USB_BM_REQUEST_TYPE_PORT, USB_B_REQUEST_HUB_CLEAR_FEATURE, USB_FEATURE_PORT_POWER, port, 0, NULL) != ESP_OK) goto out;
     vTaskDelay(pdMS_TO_TICKS(50));
     /* a hub without power switching may answer the request and change
@@ -656,6 +664,82 @@ static void hub_retry_check_recovered(hdev *d)
         osd_log("  %d PORT POWER CYCLE%s", n, n == 1 ? "" : "S");
         return;
     }
+}
+
+/* ---- hung enumeration -------------------------------------------------------
+ * The second way a device behind a hub is lost, seen 2026-12-23 on the a2p25
+ * after ESP32 software restarts: the port resets and enables, the library
+ * sends the first request to address 0 and it never completes. The IDF has
+ * no host-side transfer timeout, so nothing is logged, "Port disabled" never
+ * comes (the retry above never starts) and every device behind that hub
+ * stays invisible until someone replugs it. The controller driver is ours
+ * (idf_hcd_dwc.c), so we can see it: a control channel bound to address 0.
+ * Enumeration normally holds one for milliseconds. When one is held for
+ * HUNG_ENUM_MS we power-cycle the hub ports that have a device but no
+ * enumerated child; the disconnect cancels the stuck transfer and the hub
+ * driver starts over. Bounded like the retry ladder. Worker task only. */
+#define HUNG_ENUM_MS       3000u
+#define HUNG_ENUM_QUIET_MS 8000u
+#define HUNG_ENUM_MAX      3
+
+static bool enum_at_addr0(void)
+{
+    a2_hcd_chan_info_t ch[16];
+    int n = a2_hcd_chan_snapshot(ch, 16, NULL);
+    for (int i = 0; i < n; i++)
+        if (ch[i].used && ch[i].type == 0 && ch[i].dev_addr == 0) return true;
+    return false;
+}
+
+static void hung_enum_recover(void)
+{
+    uint8_t addrs[16]; int na = 0;
+    if (usb_host_device_addr_list_fill(sizeof(addrs), addrs, &na) != ESP_OK) return;
+    for (int i = 0; i < na; i++) {
+        usb_device_handle_t hh = NULL;
+        if (!hub_open(addrs[i], &hh)) continue;
+        const usb_device_desc_t *dd = NULL;
+        bool is_hub = usb_host_get_device_descriptor(hh, &dd) == ESP_OK && dd && dd->bDeviceClass == 0x09;
+        uint32_t has_child = 0;         /* bit p: an enumerated device sits on port p of this hub */
+        if (is_hub) {
+            for (int k = 0; k < na; k++) {
+                usb_device_handle_t ch = NULL; usb_device_info_t info;
+                if (k == i || usb_host_device_open(s_client, addrs[k], &ch) != ESP_OK) continue;
+                if (usb_host_device_info(ch, &info) == ESP_OK && info.parent.dev_hdl == hh && info.parent.port_num < 32)
+                    has_child |= 1u << info.parent.port_num;
+                usb_host_device_close(s_client, ch);
+            }
+        }
+        usb_host_device_close(s_client, hh);
+        if (!is_hub) continue;
+        for (uint8_t port = 1; port <= 8; port++) {
+            if (has_child & (1u << port)) continue;
+            bool ganged = false;
+            hubcyc_result r = hub_port_cycle(addrs[i], port, 300, &ganged, true);
+            if (r == HC_NOT_HUB) break;                 /* past the last port */
+            if (r != HC_OK) continue;                   /* empty port, refused, ... */
+            osd_log("USB HOST: HUB %u PORT %u ENUM HUNG,", addrs[i], port);
+            osd_log("  PORT POWER CYCLED%s", ganged ? " (ALL PORTS)" : "");
+            ESP_LOGW(TAG, "hub %u port %u: enumeration hung at address 0, power cycled%s", addrs[i], port, ganged ? " (ganged)" : "");
+            if (ganged) break;                          /* that was every port of this hub */
+        }
+    }
+}
+
+static void hung_enum_poll(void)
+{
+    static uint32_t since, last_fire; static uint8_t fired;
+    uint32_t now = millis();
+    if (!enum_at_addr0()) { since = 0; if (fired && now - last_fire > 60000u) fired = 0; return; }
+    if (!since) { since = now ? now : 1; return; }
+    if (now - since < HUNG_ENUM_MS) return;
+    if (fired && now - last_fire < HUNG_ENUM_QUIET_MS) return;
+    if (fired >= HUNG_ENUM_MAX) {
+        if (fired == HUNG_ENUM_MAX) { fired++; osd_log("USB HOST: ENUMERATION STILL HUNG,"); osd_log("  REPLUG THE HUB"); }
+        return;
+    }
+    fired++; last_fire = now; since = 0;
+    hung_enum_recover();
 }
 
 /* ---- device attach --------------------------------------------------------- */
@@ -818,7 +902,7 @@ static void worker_task(void *arg)
     (void)arg;
     work_item w;
     for (;;) {
-        if (xQueueReceive(s_work, &w, portMAX_DELAY) != pdTRUE) continue;
+        if (xQueueReceive(s_work, &w, pdMS_TO_TICKS(500)) != pdTRUE) { hung_enum_poll(); continue; }
         switch (w.kind) {
         case WORK_GONE:            detach_device(w.dev); break;
         case WORK_HUB_PORT_FAILED: hub_port_failed(w.addr, w.port); break;
