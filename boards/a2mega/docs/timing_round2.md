@@ -414,3 +414,45 @@ rolls) — the "above the bar, noted" residual of cone (n), unchanged by this
 pass and the next thing to pipeline if a roll ever lands below it. Not flashed:
 the bitstreams of the three rolls are in `impl/pnr` history (roll 3 = the
 committed `a2mega_138B.fs`).
+
+## 60K pixel FIFO read lookahead after the DebugOverlay was switched off (2026-12-24)
+
+Turning the DebugOverlay off (`A2_INSTR_DEBUG_OVERLAY 0`, a stage-preserving
+bypass) swept about 200 LUT and 400 registers and reseeded placement. One 60K
+roll of seven then failed on clk_sym: −0.664 / −0.545 ns at
+`i_pixel_cdc_fifo/rdata_r_48 → rptr_gray_p1_r[10]/[11]`, 8 logic levels, 71 %
+route. The unchanged source (98e49501) was clean on 8 of 8 rolls, but the same
+path was its floor too (+0.053 in one roll).
+
+Cause: the lookahead was written `fetch ? bin2gray(rptr_bin + 2) :
+bin2gray(rptr_bin + 1)`, and synthesis shared the two increments as
+`rptr_bin + {fetch, !fetch}`. That put `fetch` — the late signal (SOF bit of
+the FIFO output word → packer pop → `b_take` → `fetch`) — at the head of the
+carry chain.
+
+Fix (exact, no latency change): without a fetch `rptr_bin` does not move, so the
+lookahead holds; with one it takes `bin2gray(rptr_bin + 2)`, a cone of flops
+only. `fetch` is now a select at the register. A simulation-only assertion
+checks `rptr_gray_p1_r == bin2gray(rptr_bin + 1)` every cycle.
+
+Checks: random-traffic FIFO bench (async clocks, random push/pop, mid-run
+reset) 408,314 words, no mismatch; `sim/run_full_chain.sh both` no underrun
+over 3,037,500 cycles, 720 rows pixel-exact, audio checks pass, on both packer
+configurations.
+
+Three rolls of the final source per core, GowinIDE V1.9.12.04-1, all 0 setup /
+0 hold (reported slack = real − 0.5 ns):
+
+| Core | seed | sha256 | clk_sym | clk_pix | clk_logic | clk_gs |
+|---|---|---|---|---|---|---|
+| 60K | 20261224175307 | 88ad65c6 | +1.156 | +1.483 | +0.290 | — |
+| 60K | 20261224175308 | 376fd630 | +0.109 | +0.919 | ≥ +1.392 | — |
+| **60K** | 20261224175309 | **797b155f** (committed `a2mega.fs`) | +0.849 | +1.223 | ≥ +1.598 | — |
+| **138K** | 20261224181114 | **f929d36d** (committed `a2mega_138B.fs`) | +0.580 | +1.356 | +1.917 | +0.102 |
+| 138K | 20261224181115 | 433f5af6 | +0.436 | +0.655 | ≥ +2.188 | +0.001 |
+| 138K | 20261224181116 | 9b4b3ca7 | +0.527 | +1.436 | ≥ +2.054 | +0.003 |
+
+The lookahead no longer appears among the worst clk_sym paths. The 60K floor in
+the +0.109 roll is the packer's `prime_r → data[15]`; the 138K clk_gs floor is
+the accelerator's near-memory → core cone, at +0.009 before this change too.
+Not flashed. The a2p25 shares `pixel_cdc_fifo.v` and was not rebuilt.

@@ -234,9 +234,10 @@ It renders, top-left:
 **Enable:** the board profile switches it (`A2_INSTR_DEBUG_OVERLAY`; on the Enhanced
 `A2_INSTR_FORCE_DEBUG_OVERLAY` makes it always-on, default 0) or the runtime toggle (the
 **`s2`** button on the Tang Nano boards; the ESP32 menu on the a2mega). It is off in the
-a2p25 profile since the first clean full-core fit. On the a2mega it is a stage of the clk_pix
-chain (the framebuffer's `H_TRIGGER_LEAD` is counted through it), so turning it off is a
-stage-preserving bypass, not a removal (see [build_profiles.md](build_profiles.md)). When you
+a2p25 profile since the first clean full-core fit, and off in the a2mega profile since
+2026-12-24 (the ESP32 debug registers carry what it showed). On the a2mega it is a stage of the
+clk_pix chain (the framebuffer's `H_TRIGGER_LEAD` is counted through it), so off there is a
+stage-preserving bypass (`ENABLE=0` keeps the pipeline registers), not a removal (see [build_profiles.md](build_profiles.md)). When you
 need to surface a value on screen, this is the mechanism — don't fight the text-screen /
 `video_control` override.
 
