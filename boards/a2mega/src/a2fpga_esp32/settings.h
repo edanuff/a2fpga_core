@@ -24,7 +24,7 @@ extern "C" {
 #endif
 
 #define SETTINGS_MAGIC    0x41324650u   /* 'A2FP' */
-#define SETTINGS_VERSION  4             /* v4: +wifi_ssid/wifi_psk (ESP32) */
+#define SETTINGS_VERSION  5             /* v5: +hdd_img_x (HDD units 3 and 4); a v4 blob is migrated */
 
 /* boot_pref — retained for blob/menu compatibility with the BL616 build.
  * The a2mega has SD-only storage, so the field is currently ignored. */
@@ -36,6 +36,7 @@ enum {
 
 #define SETTINGS_NDRV 2
 #define SETTINGS_NHDD 2
+#define SETTINGS_NHDD_X 2  /* HDD units 3 and 4 (four-unit HDD card) */
 #define SETTINGS_NAME_LEN 128  /* full LFN paths incl. subdirectories */
 
 typedef struct {
@@ -67,7 +68,7 @@ typedef struct {
     uint8_t  static_gw[4];
 
     /* Eject mask: bit set = leave that volume unmounted. Bits 0-1 = floppy
-     * D1/D2, bits 4-5 = HDD unit 1/2. */
+     * D1/D2, bits 4-7 = HDD unit 1..4. */
     uint8_t  eject_mask;
 
     /* WiFi STA credentials (new in v4, ESP32 only). NUL-terminated. */
@@ -124,12 +125,27 @@ typedef struct {
     uint8_t  usb_host_port;
     uint8_t  reserved[9];               /* future fields (shrink as used) */
 
+    /* Image overrides for HDD units 3 and 4 (new in v5; hdd_img above keeps
+     * units 1 and 2 where a v4 blob has them). Use settings_hdd_img(). */
+    char     hdd_img_x[SETTINGS_NHDD_X][SETTINGS_NAME_LEN];
+
     uint32_t crc;                        /* CRC-32 of everything above */
 } a2_settings_t;
 
 /* Hardware default slot map (card id per slot). MUST MATCH hdl/slots/
  * slots.hex — the FPGA's power-on slot configuration. */
 extern const uint8_t settings_slot_hw_defaults[8];
+
+/* Effective card for slot i given a map entry: DEFAULT (0xFF) resolves to the
+ * hardware map, and a card that can only live in one slot (Videx: slot 3)
+ * resolves to EMPTY anywhere else. settings_slot_effective() applies it to
+ * the saved map; every path that writes the slot map to the FPGA goes
+ * through one of the two. */
+uint8_t settings_slot_resolve(uint8_t card, int i);
+uint8_t settings_slot_effective(int i);
+
+/* Image override for HDD unit u (0..3): hdd_img or hdd_img_x. */
+char *settings_hdd_img(int u);
 
 /* Load from NVS (or defaults). Initializes nvs_flash if needed. Call once
  * early in setup, before disk_init()/menu_init(). */

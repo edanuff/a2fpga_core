@@ -39,10 +39,10 @@ Existing a2mega layout is kept (device ID 0x00-0x07, video 0x10-0x15, slots
 | 0x19 | KEY_MOD | R | HID keyboard modifiers |
 | 0x1A | KEY_0 | R | First HID keycode |
 | 0x1B | KEY_1 | R | Second HID keycode |
-| 0x26 | HDD0 REQ / CTL | R/W | Read: {wr,rd} pending. Write: [2]=readonly [1]=mounted [0]=ready |
+| 0x26 | HDD0 REQ / CTL | R/W | Read: {wr,rd} pending; with CAP0 bit 3 (`HDD_UNITS = 4`) [2]=the request is for unit 2 (unit 3 on HDD1); with CAP0 bit 4 (`HDD_ACK_TAG`) [5:3]=the request's number. Write: [2]=readonly [1]=mounted [0]=ready. Unit 0 only, write [7]=hide SmartPort (`$Cn07` = `$3C`) |
 | 0x27 | HDD0 LBA_L / SIZE_L | R/W | Read: requested block LBA[7:0]. Write: volume size[7:0] (blocks) |
 | 0x28 | HDD0 LBA_H / SIZE_H | R/W | Read: LBA[15:8]. Write: size[15:8] |
-| 0x29 | HDD0 ACK | W | Write-any strobe: request served |
+| 0x29 | HDD0 ACK / LBA_X / SIZE_X | R/W | Write: strobe, request served. With CAP0 bit 2 (`HDD_WIDE`, a2mega SmartPort card): read = LBA[23:16]; a write with [7]=1 loads size[22:16] from [6:0] and does not acknowledge. With CAP0 bit 3: a write with [7]=0 [6]=1 sets the bank from [0] (1 = CTL and SIZE writes on both channels land in units 2 and 3) and does not acknowledge; a plain ACK acknowledges whichever unit of the channel is asking. With CAP0 bit 4: a write with [7:6]=0 [5]=1 acknowledges only if [4:2] is the pending request's number |
 | 0x2A-0x2D | HDD1 * | R/W | Same layout as unit 0 |
 | 0x2E | A2_RST_RELEASE | R/W | Write 1: release Apple II from power-on reset hold |
 | 0x3C | DBG_DP_RATE | R | Raw DPCD 0x001 MAX_LINK_RATE from the sink's caps read (0x06=RBR 0x0A=HBR 0x14=HBR2 0x1E=HBR3; 0x00 = no DPCD read this HPD session). Adapter-census second gate (telnet 'd'). |
@@ -220,7 +220,43 @@ chaddr/broadcast-flag fixups included), ingress unicast is rewritten back to
 the Apple II's SHAR. This is required because 802.11 STA links only pass the
 station's own MAC.
 
-### USB-Ethernet uplink (2026-11-17; RTL8152B running on the a2p25 2026-11-18)
+### USB-Ethernet uplink (2026-11-17; RTL8152B running on the a2p25 2026-11-18; RTL8153 and AX88179B on the a2mega 2026-12-20)
+
+Adapters with a hardware result (all on the ECM path; ESP32 side = wired DHCP
+address answering ping, telnet and FTP from the LAN):
+
+| Adapter | USB ID | Mode used | Card | ESP32 side | Apple II side |
+|---|---|---|---|---|---|
+| Realtek RTL8152B | 0BDA:8152 | ECM, configuration 2 | a2p25 | works (2026-11-18) | works (IP65 DATE65, 2026-11-18) |
+| Realtek RTL8153 (Anker hub) | 0BDA:8153 | ECM, configuration 2 | a2mega 1.0a5 board #2 | works (2026-12-20) | not exercised |
+| ASIX AX88179B (Ugreen hub) | 0B95:1790 | ECM, configuration 3 | a2mega 1.0a5 board #2 | works (2026-12-20) | not exercised |
+
+**NCM does not work yet (2026-12-20).** The AX88179B offers NCM on
+configuration 2 and ECM on configuration 3. The firmware of 12-16 took the
+first match, NCM: the adapter attached (`USB ETH: 0B95:1790 NCM CFG 2`), both
+bulk pipes opened, the link was assumed up, and DHCP never completed (`USB
+ETH: IP LOST` 120 s later with no address in between; reproduced on two
+boots, WiFi connected throughout). The same card, hub, stick and HID remote
+on ECM configuration 3 got an address at once, so the fault is in the NCM
+path, cause not found: that run predates the receive counters below, so it
+is not known whether transmit or receive failed. Since 12-20
+`usbeth_attach_alt()` surveys configurations 2-4 and **prefers ECM**, using
+NCM only when no configuration offers ECM; an NCM-only adapter is expected
+to fail until this is diagnosed. NCM remains covered by the host unit tests
+only.
+
+The 12-20 AX88179B run had hub + HID remote + stick + adapter on one hub at
+7 of 8 host channels (EP0 pipes share a channel since 2026-12-07), so the
+"stick + Ethernet + a HID dongle do not fit" limit below no longer held on
+that build.
+
+`net` (serial CLI, and the telnet line mode since 12-20) prints the uplink,
+the adapter status line with frame counters, and a diagnostic block: the
+configuration in use and what the others offer (`cfg 3 (offers 2:NCM
+3:ECM)`), endpoints, completed bulk IN transfers and bytes, receive
+overflows (re-armed silently and uncounted before), and for NCM the
+adapter's NTB parameters, the count of blocks that yielded no datagram and
+the first 16 bytes of the last one. Counters reset at each attach.
 
 Hardware result 2026-11-18 (a2p25, fw 0c0bf6fb, dock with stick, no HID
 dongle): `USB ETH: 0BDA:8152 ECM CFG 2 F4:4D:AD:07:36:0A`, `LINK UP
@@ -290,7 +326,9 @@ Limits and the two 2026-11-18 hardware findings:
   only the ECM data interface and its two bulk endpoints
   (`cdc_build_min_config()`), and claims that: exactly two pipes, no
   endpoint-coincidence requirement, no notification pipe. Host-tested with
-  the captured RTL8152 descriptors.
+  the captured RTL8152 descriptors. The same path serves the RTL8153
+  (configuration 2 = ECM) and the AX88179B (configuration 3 = ECM, chosen
+  over its configuration 2 NCM; see the table above).
 
 The ESP32-S3 OTG is **Full Speed** (adapters run at 12 Mbit/s with 64-byte
 bulk packets — fine for the Apple II). The wired netif always uses DHCP (the

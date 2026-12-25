@@ -1302,7 +1302,7 @@ module top #(
     // pulses ack and the card streams it to the 6502 through its sector
     // buffer.
 
-    drive_volume_if hdd_volumes[2]();
+    drive_volume_if hdd_volumes[4]();   // four units: SmartPort units 3 and 4 too
 
     mem_port_if #(
         .PORT_ADDR_WIDTH(21),
@@ -1315,9 +1315,13 @@ module top #(
     wire hdd_rd;
 
     wire storage_settled_w;     // from the connector: MCU mount pass over (or no MCU)
+    wire hdd_smartport_en_w;    // from the connector: advertise SmartPort at $Cn07
     HDD #(
         .ENABLE(HDD_ENABLE),
-        .ID(HDD_ID)
+        .ID(HDD_ID),
+        .SMARTPORT(1'b1),       // volumes past 32 MB (hdd_sp_rom.hex, $C800 ROM)
+        .UNITS(4),
+        .ACK_TIMEOUT_BITS(31)   // 40 s: a slow USB stick pauses the Apple instead of failing
     ) hdd (
         .a2bus_if(a2bus_if),
         .slot_if(slot_if),
@@ -1325,7 +1329,8 @@ module top #(
         .rd_en_o(hdd_rd),
         .ram_hdd_if(hdd_ram_if),
         .volumes(hdd_volumes),
-        .storage_settled_i(storage_settled_w)
+        .storage_settled_i(storage_settled_w),
+        .smartport_en_i(hdd_smartport_en_w)
     );
 
     // Uthernet II (W5100) Ethernet card. The ESP32 services the MACRAW
@@ -2666,6 +2671,9 @@ module top #(
         .IDLE_TO_CYC(5_400_000),  // ~100ms at 54MHz
         .CLOCK_SPEED_HZ(CLOCK_SPEED_HZ),
         .EVT_LOG(`A2_INSTR_EVENT_LOG),  // a2mega_profile.vh (1 under GS_SOCKET)
+        .HDD_WIDE(1),             // 24-bit HDD block numbers for the SmartPort card
+        .HDD_UNITS(4),
+        .HDD_ACK_TAG(1),          // a late acknowledge cannot complete another request
 `ifdef A2MEGA_OSD_VIDEO_BANK
         .OSD_RD_PIPE(0)
 `else
@@ -2707,6 +2715,7 @@ module top #(
         .gs_res_n_i(1'b1),      // no CPU-socket pads in this build (was an undriven implicit net)
 `endif
         .storage_settled_o(storage_settled_w),
+        .hdd_smartport_en_o(hdd_smartport_en_w),
 
         .pad_typ_i(hid_typ_sync1),
         .pad_connerr_i(hid_connerr_sync1),

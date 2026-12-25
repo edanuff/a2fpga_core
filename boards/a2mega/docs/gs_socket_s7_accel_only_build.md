@@ -3604,6 +3604,207 @@ with GS/OS brought up first and the card switched after, and the
 power-ups that went fast by themselves booted a Disk II. So this may
 be the first time this stretch runs in fast mode at all.
 
+## 3o. A warm reset that ends in "Fatal system error -> 0911": the ROM's wait for the keyboard micro (2026-12-14; cause shown in simulation and in MAME; rule added; 2026-12-18 on the card without the rule: slow 0 of 20, fast 22 of 22; 2026-12-24 on the card with the rule: 22 resets in fast mode, none stopped; with the rules taken off at run time the stop is back)
+
+Reported on board #2 (ROM 01, 138K, the accelerator fast): Control-Reset
+and Control-Apple-Reset often end on the ROM's text screen `Fatal system
+error -> 0911`. **Measured on the card 2026-12-18 with a build that does
+not have the rule: no stop in 20 resets at the machine's pace, a stop on
+every one of 22 resets in fast mode. On 2026-12-24 with the rule flashed:
+22 resets in fast mode, none stopped, and the stop came back when the
+rules were taken off over telnet (both below).** What follows is from the ROM, the broker
+bench and MAME.
+
+### The ROM's side
+
+Every reset, cold or warm, sends the keyboard micro a SYNC twice
+(`FF/B6B4`, `FF/B6B7`, to `FF/84FC`): the command `07`, then its
+parameters, each byte after a wait for the command register to be empty
+(`$C027` bit 0). The wait is a count and not a time:
+
+    FF/83E4: LDX #$1D4C / DEX / BEQ fail / LDA $C027 / ROR / BCS
+
+7500 polls. If the count runs out the ROM takes the micro for dead and
+stops with error `0911` (`FF/8659`). The wait for an answer (`FF/8446`)
+has the same count; two more loops read `$C027` twice a turn (`FF/8501`,
+6000 turns; `FF/8515`, 7500).
+
+### The micro's side
+
+On a SYNC the micro (341s0345) takes two parameters and then initialises
+the Desktop Bus before it takes the next byte. In MAME 0.277, which runs
+the micro's own firmware, that byte waits **15.3 to 15.4 ms** on a warm
+reset (160 SYNCs in 80 resets; 10.87 ms in one run with Open-Apple held).
+
+### The two together
+
+| the loop at `FF/83E4` | a poll | 7500 polls |
+|---|---|---|
+| the machine's pace (native, paced) | 5.88 us | 44.1 ms |
+| fast mode | 1.96 us | **14.7 ms** |
+
+(From the broker bench, the ROM's instructions. `$C027` is a socket cycle
+in every mode; the other four instructions are what fast mode shortens.)
+The micro needs 15.35 ms and fast mode gives it 14.7.
+
+The same two budgets in MAME, the loop's count changed to make them:
+with 14.7 ms the reset goes through `FF/8659` and stops on the screen of
+the report; with 44.1 ms it boots.
+
+The margin is 4 % and MAME's bus timing is not a measurement of this
+machine's keyboard and mouse, so this says that fast mode leaves the wait
+no margin, not how often it fails. A cold start has the same SYNCs and
+escapes because the firmware turns fast mode on about two seconds after
+the reset; after that every warm reset runs them fast. The ROM's `WAIT`
+(`$FCA8`) clears the speed register's bit 7 and was paced already.
+
+### The rule
+
+A fourth row for the table of section 3m: **`$C026` or `$C027` accessed
+in the last 2048 clks** (19.5 us at 105 MHz; `ADB_CLKS` of
+`gs_accel_rules`) paces. Each poll starts the time again, so a wait runs
+at the machine's pace from its second poll to its end, with the machine
+held at 1 MHz too (13 us a poll); one read of `$C027`, which every
+interrupt makes, costs 20 us. It is under the same enable as the other
+rules (register 29 bit 5), which the firmware sets with fast mode: no
+change of firmware. `gs accel rules off` takes it away, so the same
+bitstream can be tested both ways.
+
+In the bench the ROM's loop takes 44.1 ms with the rule and 14.7 without.
+The test program's T27 has a wait on `$C027`; every run with `+rules`
+checks that the rule paced it and that its polls are the machine's time
+apart.
+
+### Builds: closed (2026-12-15)
+
+`a2mega_138B.gprj` from `1d13b0e6`, Gowin V1.9.12.04-1 (the version whose
+licence check works on macOS 27). **Five runs, four different placements,
+no setup or hold violation in any**, and `hr_pin_check` passes in all. Runs
+1 and 2 gave the same placement (3 lines of the bitstream differ), so two
+more were made to have three that are independent.
+
+| run | build stamp | `clk_gs` (105.0 MHz wanted) | bitstream sha256 |
+|---|---|---|---|
+| 1 | `20261215162030` | 107.74 MHz | `309ffdd8628da35e...` |
+| 2 (as 1) | `20261215162031` | 107.74 MHz | `a63d72f15cc1634f...` |
+| 3 | `20261215162032` | +0.152 ns | `dc66f38f2590348a...` |
+| 4 | `20261215164058` | +0.015 ns | `a7cf6cb7ddc926d9...` |
+| 5 | `20261215164059` | +0.166 ns | `c03005a78aafc2db...` |
+
+(The slacks are with the constraints' own 0.5 ns of margin.) None has been
+flashed. Kept in `/Volumes/Storage/a2fpga_rolls/adb_pace_1d13b0e6_04-1` and
+`..._04-1b`.
+
+**On main with the four-unit HDD card (2026-12-18).** Main was merged into
+the branch (`d8872214`) and three more placements made, same project and
+tool: three different placements, no setup or hold violation in any,
+`hr_pin_check` passes in all. (Superseded by the 12-24 ones below.)
+
+| run | build stamp | `clk_gs` slack | bitstream sha256 |
+|---|---|---|---|
+| 1 | `20261218202015` | +0.016 ns | `07e42bff2b249832...` |
+| 2 | `20261218202016` | +0.529 ns | `0cb6169a6db7d8df...` |
+| 3 | `20261218202017` | +0.050 ns | `8a9207343c9b929c...` |
+
+Kept in `/Volumes/Storage/a2fpga_rolls/adb_pace_d8872214_04-1`. None has
+been flashed. (Run 2's place and route took 3 min 23 s of CPU where the
+others took about 20; its reports are complete.)
+
+**On main of 2026-12-24.** Main was merged again (`0dd53716`: the per-scanline
+soft switches, the frame buffer's scan-out latch, the HDD boot ROM, the
+slot bus timing and the firmware's USB work) and three placements made,
+same project and tool: three different placements, no setup or hold
+violation in any, `hr_pin_check` passes in all, and the broker bench's
+program suite passes on this source. **These replace the 12-18 ones as the
+builds to flash.**
+
+| run | build stamp | `clk_gs` slack | bitstream sha256 |
+|---|---|---|---|
+| 1 | `20261224144647` | +0.100 ns | `4a43454d1a52eb7f...` |
+| 2 | `20261224144648` | +0.037 ns | `811ed751c0c23898...` |
+| 3 | `20261224144649` | +0.346 ns | `55f5541ecd7a69d5...` |
+
+Kept in `/Volumes/Storage/a2fpga_rolls/adb_pace_0dd53716_04-1`. None has
+been flashed.
+
+Before that, with V1.9.11.03 Education (the older licensed versions do not
+run on macOS 27), three placements of the rule had 36, 14 and 26 setup
+violations and three of main (`5be76deb`) had 68, 12 and 11: that version
+does not close this core with or without the rule. Those are not to be
+flashed.
+
+The broker bench: the full program suite passes.
+
+### On the card, without the rule (2026-12-18)
+
+Board #2, ROM 01, the build that was on it (main with the four-unit HDD
+card; the old speed rules, no pacing around `$C026/$C027`), the Control
+Panel's speed at Fast, nothing flashed. `reset_ab.py` counted the resets
+from the card's event log and read the text screen after each one.
+
+| accelerator | Control-Resets | stopped on 0911 |
+|---|---|---|
+| `gs accel slow` (card memory at the machine's pace) | 20 | **0** |
+| `gs accel fast` | 22 | **22** |
+
+Slow was run first and fast second, 13 s after the last slow reset, by
+`gs accel fast` over telnet with no power cycle between. This is what the
+cause predicts: the stop goes with fast mode, and on this machine it is
+every reset, not an occasional one.
+
+Limits of this run: one machine, one order (slow then fast, no return to
+slow afterwards); after the first fast reset every later one started from
+the 0911 screen and not from a running system; and it shows that fast
+mode is needed for the stop, not yet that the wait on `$C027` is the part
+of fast mode that does it. The step below is the test of that.
+
+Not explained: `gs accel` showed `verify 2 (last FF:BF27)` after the slow
+round, where it showed `verify 0` before it.
+
+### On the card, with the rule (2026-12-24)
+
+Board #2, run 3 of the 12-24 builds (stamp `20261224144649`, sha256
+`55f5541e...`) flashed over USB with the machine off, write and read-back
+verify complete, the stamp read back from the card over telnet. Machine
+on, the Control Panel's speed at Fast, `ACCEL: FAST`, the speed register
+82 after every reset of the second run.
+
+| run | speed rules | Control-Resets | result |
+|---|---|---|---|
+| 1 | on | 22, about 1.6 s apart | the watcher read the screen after 2 of them only (the first and the last): both back at the prompt |
+| 1 | `gs accel rules off` | 22 | the stop is back: the watcher counted 21 (one reset was followed by the next within a second) |
+| 2 | on again | 22, about 5 s apart | **none stopped**: every one came back to the BASIC prompt |
+
+The owner, watching the screen, saw no 0911 with the rules on.
+
+Same card, same bitstream, same session, no power cycle between the
+rounds: the stop goes and comes with the speed rules. `gs accel rules
+off` takes off all of them, not only the pacing around `$C026/$C027`;
+the build of 12-18 had the others on and stopped on every reset, so the
+new one is the one that matters here.
+
+**A fault of the watcher, and what it does to the counts.** `reset_ab.py`
+looked for the 0911 text anywhere on the text screen. A warm reset that
+succeeds does not clear the screen: it prints a prompt and scrolls one
+row, so the old message stays for five more resets. In run 2 the watcher
+therefore counted resets 1 to 5 as stops; they were not (the screen it
+saved at reset 1 has the message one row up and `]` on the last row, and
+the count ends exactly when the text scrolls off). A fresh stop has the
+message on row 6 and no prompt. The counts of stops in the rules-off
+round, and in the fast round of 12-18, were made with the same test: the
+first of each is a fresh screen in the saved dump, and the last of the
+rules-off round is too (the next run began one scroll below a fresh
+screen), but the resets between are not each proven by the log.
+`reset_ab4.py` in the session notes tests the row and the prompt; a
+rules-off round with it has not been run.
+
+### Still open
+
+- One machine (ROM 01), one card.
+- The `rom` suite of the broker bench was not run.
+- The ESP32 firmware on the card was not updated with this flash; main's
+  firmware changes of 12-19 to 12-24 are not part of this test.
+
 ## 4. What is verified, and what is not
 
 Verified in simulation (the broker suite, `hdl/twgs/sim/broker`):
