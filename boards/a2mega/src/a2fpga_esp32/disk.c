@@ -50,6 +50,7 @@ void a2_reset_hold_release(const char *why);
 #include "settings.h"     /* persisted image overrides + slot map */
 #include "audio_ctl.h"    /* Mockingboard level, applied with the slot map */
 #include "disk.h"
+#include "ftpd.h"         /* FTP sessions around a storage swap */
 #include "gs_socket.h"
 
 static const char *TAG = "disk";
@@ -1385,7 +1386,9 @@ void disk_poll(void)
         bool usb = false;
         if (usbstorage_take_pending(&usb)) {
             disk_unmount_all();
+            ftpd_storage_swap_begin();   /* no FTP file open across the swap */
             storage_activate(usb);
+            ftpd_storage_swap_end();
             DLOGI("STORAGE: %s", usb ? "USB STICK" : "FLASH FS");
             g_remount_req = true;
         }
