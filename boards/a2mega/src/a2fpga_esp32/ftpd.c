@@ -301,7 +301,8 @@ static int data_accept(ftps_t *fs)
 static const char *k_mon[12] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun",
                                  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
 
-static void send_list(ftps_t *fs, int dfd, const char *rel, bool names_only)
+/* False if the listing could not be read or sent in full. */
+static bool send_list(ftps_t *fs, int dfd, const char *rel, bool names_only)
 {
     char full[CWD_MAX + 16];
     fullpath(rel, full, sizeof(full));
@@ -312,12 +313,13 @@ static void send_list(ftps_t *fs, int dfd, const char *rel, bool names_only)
     lwip_setsockopt(dfd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 
     if (!fs_begin(fs))
-        return;
+        return false;
     DIR *d = opendir(full);
     if (!d) {
         fs_end();
-        return;
+        return false;
     }
+    bool ok = true;
     struct dirent *de;
     while ((de = readdir(d)) != NULL) {
         char line[192];
@@ -341,11 +343,14 @@ static void send_list(ftps_t *fs, int dfd, const char *rel, bool names_only)
                          (tmv.tm_mday >= 1 && tmv.tm_mday <= 31) ? tmv.tm_mday : 1,
                          tmv.tm_year + 1900, de->d_name);
         }
-        if (lwip_send(dfd, line, n, 0) < 0)
+        if (lwip_send(dfd, line, n, 0) < 0) {
+            ok = false;
             break;
+        }
     }
     closedir(d);
     fs_end();
+    return ok;
 }
 
 /* ---- transfers ------------------------------------------------------------ */
@@ -373,7 +378,12 @@ static void do_retr(ftps_t *fs, const char *rel)
             break;
         }
         size_t r = fread(fs->xbuf, 1, XFER_CHUNK, f);
+        bool rerr = r < XFER_CHUNK && ferror(f);   /* not the end of the file */
         fs_end();
+        if (rerr) {
+            ok = false;
+            break;
+        }
         if (r == 0)
             break;
         if (lwip_send(dfd, fs->xbuf, (int)r, 0) < 0) {
@@ -529,9 +539,9 @@ static void session(ftps_t *fs)
                     reply(fs, "425 No data connection.");
                     continue;
                 }
-                send_list(fs, dfd, path, nl);
+                bool sent = send_list(fs, dfd, path, nl);
                 lwip_close(dfd);
-                reply(fs, "226 Directory send OK.");
+                reply(fs, sent ? "226 Directory send OK." : "451 Listing failed.");
             } else if (!strcmp(line, "SIZE")) {
                 if (resolve(fs, arg, path, sizeof(path))) {
                     fullpath(path, full, sizeof(full));
