@@ -1436,6 +1436,61 @@ module top #(
         videx_rd ? videx_d_w :
         a2bus_if.data;
 
+    // ---- DMA-cycle capture (TEST BRANCH, 12-27): is the PHI1 address latch
+    // right on cycles a DMA card (Softcard Z80) drives? apple_bus latches
+    // address and R/W once, ADDR_COUNT after the recovered PHI1 rise, and every
+    // card decode and the data-bus drive follow that latch; nothing reads
+    // /DMA. Here the address and R/W pins are read again at the PHI0 rise and
+    // at the data sample and compared with the latch. Read through the
+    // slot-capture window (0x5F = 58, write the byte index to 0x4F, read
+    // 0x4F; write 0x80 to clear). 16-bit saturating counters, little-endian:
+    //   0-1  DMA_CYC     cycles with /DMA low at the data sample
+    //   2-3  MIS_DMA     of those, pins at the data sample != the latch
+    //   4-5  MIS_P0_DMA  of those, pins at the PHI0 rise != the latch
+    //   6-7  MIS_CPU     /DMA high, pins at the data sample != the latch
+    //   8-9  DRV_DMA     /DMA low and the card driving the data bus
+    //  10-11 DRV_MIS     the card driving on a cycle whose pins != the latch
+    //  12-16 first MIS_DMA: latched addr lo, hi, pin addr lo, hi, flags
+    //  17-21 first DRV_MIS: the same five bytes
+    //        flags {valid, videx, hdd, diskii, driving, dma, rw latched, rw pin}
+    //  22    0xD5 (the window is live)
+    reg [15:0] cap_a_r;  reg cap_rw_r, cap_dma_n_r;
+    reg        cap_mis_p0_r;
+    reg [15:0] cap_dma_cyc_r, cap_mis_dma_r, cap_mis_p0_dma_r, cap_mis_cpu_r, cap_drv_dma_r, cap_drv_mis_r;
+    reg [39:0] cap_rec1_r, cap_rec2_r;
+    wire       dma_cap_clr_w;
+    wire       cap_mis_w  = (cap_a_r != a2bus_if.addr) || (cap_rw_r != a2bus_if.rw_n);
+    wire [7:0] cap_flags_w = {1'b1, videx_rd, hdd_rd, diskii_rd, data_out_en_w, !cap_dma_n_r, a2bus_if.rw_n, cap_rw_r};
+    wire [39:0] cap_rec_w  = {cap_flags_w, cap_a_r, a2bus_if.addr};
+    always @(posedge clk_logic_w) begin
+        cap_a_r <= a2_a;  cap_rw_r <= a2_rw_n;  cap_dma_n_r <= a2_dma_n;
+        if (a2bus_if.phi0_posedge) cap_mis_p0_r <= cap_mis_w;
+        if (!device_reset_n_w || dma_cap_clr_w) begin
+            cap_dma_cyc_r <= 16'd0; cap_mis_dma_r <= 16'd0; cap_mis_p0_dma_r <= 16'd0;
+            cap_mis_cpu_r <= 16'd0; cap_drv_dma_r <= 16'd0; cap_drv_mis_r <= 16'd0;
+            cap_rec1_r <= 40'd0; cap_rec2_r <= 40'd0;
+        end else if (a2bus_if.data_in_strobe) begin
+            if (!cap_dma_n_r) begin
+                if (!(&cap_dma_cyc_r)) cap_dma_cyc_r <= cap_dma_cyc_r + 16'd1;
+                if (cap_mis_w && !(&cap_mis_dma_r)) cap_mis_dma_r <= cap_mis_dma_r + 16'd1;
+                if (cap_mis_p0_r && !(&cap_mis_p0_dma_r)) cap_mis_p0_dma_r <= cap_mis_p0_dma_r + 16'd1;
+                if (data_out_en_w && !(&cap_drv_dma_r)) cap_drv_dma_r <= cap_drv_dma_r + 16'd1;
+                if (cap_mis_w && !cap_rec1_r[39]) cap_rec1_r <= cap_rec_w;
+            end else begin
+                if (cap_mis_w && !(&cap_mis_cpu_r)) cap_mis_cpu_r <= cap_mis_cpu_r + 16'd1;
+            end
+            if (data_out_en_w && cap_mis_w) begin
+                if (!(&cap_drv_mis_r)) cap_drv_mis_r <= cap_drv_mis_r + 16'd1;
+                if (!cap_rec2_r[39]) cap_rec2_r <= cap_rec_w;
+            end
+        end
+    end
+    // record byte order: latched lo, hi, pin lo, hi, flags
+    wire [39:0] cap_rec1_o = {cap_rec1_r[39:32], cap_rec1_r[31:16], cap_rec1_r[15:0]};
+    wire [39:0] cap_rec2_o = {cap_rec2_r[39:32], cap_rec2_r[31:16], cap_rec2_r[15:0]};
+    wire [663:0] dma_cap_w = {480'd0, 8'hD5, cap_rec2_o, cap_rec1_o,
+                              cap_drv_mis_r, cap_drv_dma_r, cap_mis_cpu_r, cap_mis_p0_dma_r, cap_mis_dma_r, cap_dma_cyc_r};
+
     // Interrupts
 
     assign irq_n_w = mb_irq_n && vdp_irq_n && ssc_irq_n && u2_irq_n;
@@ -2528,6 +2583,8 @@ module top #(
         .dbg_glu_drops_i(`A2_DBG(glu_wq_drops_w)),
         .dbg_doc_fdrop_i(`A2_DBG(doc_dbg_fetch_drop_w)),
         .dbg_aud_i(`A2_DBG(aud_cdc_dbg_w)),
+        .dbg_slotcap_i(dma_cap_w),            // TEST BRANCH: DMA-cycle capture, window 58
+        .slotcap_clr_o(dma_cap_clr_w),
         .aud_ctl_o(aud_ctl_w),
         // a2mega-only debug sources, tied off (2026-10-22 merge): DP SERDES /
         // link readback and the IIgs CPU-socket window. The a2p25 could
