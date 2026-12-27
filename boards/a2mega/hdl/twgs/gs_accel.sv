@@ -75,7 +75,12 @@
 // since then (scoping 2.6).
 //
 module gs_accel #(
-    parameter bit ROM3 = 1'b0,
+    parameter bit ROM3 = 1'b0,           // the ROM image's block RAM holds a ROM 3's 256 KB (sixteen blocks a word, not
+                                         // eight).  Which ROM the machine has is read from it at every ROM copy
+                                         // (gs_accel_romcopy rom3_o): a ROM 3's text page 2 shadow and its lack of the
+                                         // $C028 toggle follow that in every build; its banks FC/FD are the card's where
+                                         // the image has room for them - this parameter, or the image in the memory at
+                                         // the m_* port (FAR_DDR without ROM_BRAM) - and socket cycles otherwise
     parameter int NEAR_KW = 4,           // address bits above A13 in a near-memory tag: 4 = banks 00/01 and the ROM
                                          // image, which is all this module has (the bench also runs it with 10)
     parameter int EXP_BANKS = 0,         // expansion banks held in block RAM: 0, or 2 (banks 02/03)
@@ -159,7 +164,7 @@ module gs_accel #(
 
     // telemetry (clk domain)
     output logic [7:0]  status_o,        // {ph2_alive, running, enabled, be_ok, res_n, rdy, 0, 0} (as gs_socket_ctl)
-    output logic [7:0]  mode_o,          // {rom_valid, copy_busy, held, fast, cardmem, cxrom, slow, 0}: what is in effect
+    output logic [7:0]  mode_o,          // {rom_valid, copy_busy, held, fast, cardmem, cxrom, slow, ROM 3 machine}: what is in effect
     output logic [31:0] cycle_count_o,   // PHY: bus cycles
     output logic [15:0] stall_count_o,
     output logic [15:0] be_count_o,
@@ -186,7 +191,7 @@ module gs_accel #(
     output logic [31:0] tele_word_o      // 0 steps, 1 socket cycles for the core, 2 posted writes, 3 clks waited for
                                          // the write buffer, 4 local reads in place, 5 local reads that waited,
                                          // 6 {verify_count, 8'h00, mode}, 7 {8'h00, verify_addr},
-                                         // 8 {copies, 8'h00, ROM image sum}, 9 {shadow, cyareg, sltromsel, statereg},
+                                         // 8 {copies, the byte read at FF/FB59 (the ROM's version), ROM image sum}, 9 {shadow, cyareg, sltromsel, statereg},
                                          // 10 {16'h0, motor latches of slots 7-4, 2'b0, speed rules asked, slow by them, switch misc}, 11 PHY bus cycles, 12 {.., EXP_DDR, its queue overflowed, its memory ready, EXP_BANKS},
                                          // 13 {E0/E1 verify count, 8'h00, 4'h0, SLOW_COPY, the copy is whole, asked for, in effect},
                                          // 14 {8'h00, address of the last E0/E1 verify mismatch};
@@ -195,6 +200,7 @@ module gs_accel #(
     localparam int STEP_CLKS = 2, ADDR_CLKS = 2, SLOW_CLKS = 3;
     localparam int NEAR_AW = 14, NTW = NEAR_KW + 2;
     localparam int ROM_BLKS = ROM3 ? 16 : 8;
+    localparam bit ROM_LO   = ROM3 | (FAR_DDR & ~ROM_BRAM);     // the image holds banks FC/FD
     localparam int ROM_SELW = $clog2(ROM_BLKS);
     localparam int RAM_BLKS = (EXP_BANKS == 2 && !EXP_DDR) ? 16 : 8;      // 16K x 1 blocks per data bit: banks 00/01 (and 02/03)
     localparam int RAM_SELW = $clog2(RAM_BLKS);
@@ -245,6 +251,8 @@ module gs_accel #(
 
     // ---- what the control inputs are granted
     logic        rom_valid, rom_ok, copy_busy, copy_start, cfg_copy_q;
+    logic        rom3, rom_id_ok;          // the machine's ROM, as the ROM copy read it
+    logic [7:0]  rom_ver;
     logic        x_ovf, x_rwait, x_rsel, x_wbusy;
     logic [7:0]  x_rdata;
     wire         cardmem = cfg_cardmem_i & rom_ok & (~EXP_DDR | (exp_ready_i & ~x_ovf));
@@ -356,11 +364,11 @@ module gs_accel #(
     end
 
     gs_accel_broker #(.STEP_CLKS(STEP_CLKS), .ADDR_CLKS(ADDR_CLKS), .SLOW_CLKS(SLOW_CLKS), .DATA_LATE(1'b1), .RA_COPIES(8), .CE_COPIES(8),
-                      .NEAR(1'b1), .NEAR_AW(NEAR_AW), .NEAR_KW(NEAR_KW), .ROM3(ROM3), .FAR_CLKS(2), .WEN_ONE(1'b1),
+                      .NEAR(1'b1), .NEAR_AW(NEAR_AW), .NEAR_KW(NEAR_KW), .ROM_LO(ROM_LO), .FAR_CLKS(2), .WEN_ONE(1'b1),
                       .EXP_WAIT(EXP_DDR), .FAR_DDR(FAR_DDR), .ROM_BRAM(ROM_BRAM), .NEAR_SPLIT(NEAR_SPLIT), .NEAR_LINE(NEAR_LINE), .SLOW_COPY(SLOW_COPY)) u_brk (
         .clk(clk), .rst_n(rst_n),
         .native_i(~fast), .mem_bypass_i(~cardmem),
-        .cxrom_local_i(cxrom), .exp_banks_i(7'(EXP_BANKS)), .slow_local_i(slow),
+        .rom3_i(rom3), .cxrom_local_i(cxrom), .exp_banks_i(7'(EXP_BANKS)), .slow_local_i(slow),
         .hold_i(hold), .idle_a_i(idle_a), .held_o(held), .idle_stb_o(idle_stb), .idle_d_o(idle_d),
         .nm_flush_i(nm_flush), .nm_flush_idx_i(nm_flush_idx),
         .phy_enabled_i(enabled), .phy_running_i(running),
@@ -461,13 +469,14 @@ module gs_accel #(
     logic [7:0]  rom_wd;
     logic [15:0] rom_sum;
     logic [7:0]  rom_copies;
-    gs_accel_romcopy #(.ROM3(ROM3), .NEAR_AW(NEAR_AW), .SIM_PRESET(SIM_ROM_VALID)) u_copy (
+    gs_accel_romcopy #(.ROM_LO(ROM_LO), .NEAR_AW(NEAR_AW), .SIM_PRESET(SIM_ROM_VALID)) u_copy (
         .clk(clk), .rst_n(rst_n),
         .start_i(copy_start), .ready_i(enabled & running),
         .hold_o(hold), .idle_a_o(idle_a), .held_i(held), .idle_stb_i(idle_stb), .idle_d_i(idle_d),
         .nm_flush_o(nm_flush), .nm_flush_idx_o(nm_flush_idx),
         .rom_we_o(rom_we), .rom_wa_o(rom_wa), .rom_wd_o(rom_wd), .wbusy_i(ROM_DDR & x_wbusy),
-        .busy_o(copy_busy), .valid_o(rom_valid), .usable_o(rom_ok), .sum_o(rom_sum), .copies_o(rom_copies)
+        .busy_o(copy_busy), .valid_o(rom_valid), .usable_o(rom_ok), .sum_o(rom_sum), .copies_o(rom_copies),
+        .rom3_o(rom3), .ver_o(rom_ver), .id_ok_o(rom_id_ok)
     );
 
     // ---- the card's memories of record: for every data bit eight blocks of
@@ -948,7 +957,7 @@ module gs_accel #(
     end
 
     assign status_o = {ph2_alive, running, enabled, be_ok, gs_res_n_i, gs_rdy_i, 2'b00};
-    assign mode_o   = {rom_valid, copy_busy, held, brk_fast, cardmem, cxrom, brk_slow, 1'b0};
+    assign mode_o   = {rom_valid, copy_busy, held, brk_fast, cardmem, cxrom, brk_slow, rom3};
     always_ff @(posedge clk) begin
         unique case (tele_idx_i)
             6'd0:    tele_word_o <= stat_steps;
@@ -959,7 +968,7 @@ module gs_accel #(
             6'd5:    tele_word_o <= stat_rd_miss;
             6'd6:    tele_word_o <= {verify_count_o, 8'h00, mode_o};
             6'd7:    tele_word_o <= {8'h00, verify_addr};
-            6'd8:    tele_word_o <= {rom_copies, 8'h00, rom_sum};
+            6'd8:    tele_word_o <= {rom_copies, rom_ver, rom_sum};
             6'd9:    tele_word_o <= {r_shadow, r_cyareg, r_sltromsel, r_statereg};
             6'd10:   tele_word_o <= {16'h0, rules_motor, 2'b00, cfg_rules_i, rules_slow, r_misc};
             6'd11:   tele_word_o <= cycle_count_o;

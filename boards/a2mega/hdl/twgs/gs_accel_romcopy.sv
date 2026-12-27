@@ -37,6 +37,20 @@
 // clks with the flush asserted throughout (a write that lands on another index
 // while the address moves makes that entry empty too, which is the point).
 //
+// Which ROM the machine has is read first, from the machine (2026-12-26): three
+// idle reads before the image's (after one of FF0000 that is not used).  FF/FB59 is the version byte Apple's own
+// identification routine returns in Y (FF/FE1F: LDA $FB55, LDX $FB57, LDY
+// $FB59 in both ROMs) - 01 on a ROM 01, 03 on a ROM 3 - and FF/FBB3 = 06 and
+// FF/FBC0 = E0 are the Apple II family's identification bytes, the same in
+// both (the images compared: 342-0077-B, and 341-0728 with 341-0748).  rom3_o
+// is 1 for a version of 03 between those two bytes and 0 for anything else: a
+// ROM 01, a ROM 00 (not read here; 128 KB as a ROM 01 is), or a read that is
+// not an Apple IIgs ROM's - the card is then what it was before it could tell,
+// a ROM 01 machine's.  A ROM 3's image is 256 KB from FC0000, twice the cycles,
+// where the image's memory holds it (ROM_LO); otherwise, and for a ROM 01, it
+// is the 128 KB from FE0000.  rom3_o moves only while the core is held, with
+// the whole of the copy and of the near memory's emptying still to come.
+//
 // valid_o says a complete image has been copied since power-up; it drops
 // when a new copy starts and when one is cut short (the socket lost, /RES).
 // usable_o is what the caller grants the card's memory on: valid_o, or a
@@ -48,7 +62,8 @@
 // that was held ran from the socket: found in the bench, 2026-11-13.)
 //
 module gs_accel_romcopy #(
-    parameter bit ROM3    = 1'b0,        // 0 = ROM 01, 128 KB at FE0000; 1 = ROM 3, 256 KB at FC0000
+    parameter bit ROM3    = 1'b0,        // SIMULATION (with SIM_PRESET, where nothing is read): rom3_o out of reset
+    parameter bit ROM_LO  = 1'b1,        // the image's memory holds 256 KB: a ROM 3's banks FC/FD are copied too
     parameter int NEAR_AW = 14,
     parameter bit SIM_PRESET = 1'b0      // SIMULATION ONLY: valid_o is 1 out of reset (a bench loaded the image)
 ) (
@@ -77,11 +92,15 @@ module gs_accel_romcopy #(
     output logic        busy_o,
     output logic        valid_o,
     output logic        usable_o,
+    output logic        rom3_o,          // the machine is a ROM 3 (above)
+    output logic [7:0]  ver_o,           // the byte read at FF/FB59 by the last copy (00 before the first)
+    output logic        id_ok_o,         // ... and whether FF/FBB3 and FF/FBC0 read 06 and E0
     output logic [15:0] sum_o,           // sum of the image's bytes, modulo 65536
     output logic [7:0]  copies_o         // complete copies since power-up (saturates)
 );
-    localparam int AW = ROM3 ? 18 : 17;
-    typedef enum logic [1:0] { C_IDLE, C_WAIT, C_COPY, C_FLUSH } cst_t;
+    // (the three reads' addresses in the image's 256 KB, FC0000 up: n is the address read)
+    localparam logic [17:0] ID_A0 = 18'h3FBB3, ID_A1 = 18'h3FBC0, ID_AV = 18'h3FB59;
+    typedef enum logic [2:0] { C_IDLE, C_WAIT, C_PARK, C_ID0, C_ID1, C_IDV, C_COPY, C_FLUSH } cst_t;
     cst_t               cs;
     logic [17:0]        n;
     logic [NEAR_AW-1:0] f;
@@ -92,14 +111,14 @@ module gs_accel_romcopy #(
     logic               n_last, f_last;
     logic               was_valid;       // the copy in progress is over a complete image
     always_ff @(posedge clk) begin
-        n_last <= (n[AW-1:0] == '1);
+        n_last <= (n == '1);
         f_last <= (f == '1);
     end
 
     assign hold_o         = (cs != C_IDLE);
     assign busy_o         = (cs != C_IDLE);
     assign usable_o       = valid_o | ((cs != C_IDLE) & was_valid);
-    assign idle_a_o       = ROM3 ? {6'b111111, n[17:0]} : {7'b1111111, n[16:0]};
+    assign idle_a_o       = {6'b111111, n};
     assign nm_flush_o     = (cs == C_FLUSH);
     assign nm_flush_idx_o = f;
 
@@ -108,26 +127,57 @@ module gs_accel_romcopy #(
             cs <= C_IDLE; n <= '0; f <= '0; f2 <= 1'b0; we_sr <= '0;
             rom_we_o <= 1'b0; rom_wa_o <= '0; rom_wd_o <= '0;
             valid_o <= SIM_PRESET; sum_o <= '0; copies_o <= '0; was_valid <= 1'b0;
+            rom3_o <= SIM_PRESET & ROM3; ver_o <= '0; id_ok_o <= 1'b0;
         end else begin
             we_sr    <= {we_sr[2:0], 1'b0};
             rom_we_o <= we_sr[1] | we_sr[2];
             unique case (cs)
                 C_IDLE: if (start_i & ready_i) begin
-                    cs <= C_WAIT; n <= '0; sum_o <= '0; valid_o <= 1'b0; was_valid <= valid_o;
+                    cs <= C_WAIT; n <= 18'h30000; sum_o <= '0; valid_o <= 1'b0; was_valid <= valid_o;
                 end
                 C_WAIT: begin
                     if (!ready_i)    cs <= C_IDLE;
-                    else if (held_i) cs <= C_COPY;
+                    else if (held_i) cs <= C_PARK;
+                end
+                // The hold's first read is of FF0000, the broker's own idle address, and is not
+                // used.  An idle cycle that RDY stalled as the hold began is repeated by the PHY
+                // with its bank byte and the address's low sixteen bits as they are now: those
+                // must be the cycle's own (0000, as they were when the image's first byte, at
+                // FE0000, was the first read).
+                C_PARK: begin
+                    if (!ready_i | !held_i) cs <= C_IDLE;
+                    else if (idle_stb_i) begin n <= ID_A0; cs <= C_ID0; end
+                end
+                // the machine's ROM version (every completed read is of n, as in C_COPY: n moves
+                // only with a read's strobe)
+                C_ID0: begin
+                    if (!ready_i | !held_i) cs <= C_IDLE;
+                    else if (idle_stb_i) begin id_ok_o <= (idle_d_i == 8'h06); n <= ID_A1; cs <= C_ID1; end
+                end
+                C_ID1: begin
+                    if (!ready_i | !held_i) cs <= C_IDLE;
+                    else if (idle_stb_i) begin id_ok_o <= id_ok_o & (idle_d_i == 8'hE0); n <= ID_AV; cs <= C_IDV; end
+                end
+                C_IDV: begin
+                    if (!ready_i | !held_i) cs <= C_IDLE;
+                    else if (idle_stb_i) begin
+                        ver_o  <= idle_d_i;
+                        rom3_o <= id_ok_o & (idle_d_i == 8'h03);
+                        n      <= (ROM_LO & id_ok_o & (idle_d_i == 8'h03)) ? 18'h00000 : 18'h20000;
+                        cs     <= C_COPY;
+                    end
                 end
                 C_COPY: begin
                     if (!ready_i | !held_i) cs <= C_IDLE;
                     else if (idle_stb_i & ~wbusy_i) begin
                         we_sr[0] <= 1'b1;
-                        rom_wa_o <= ROM3 ? n : {1'b1, n[16:0]};
+                        rom_wa_o <= n;
                         rom_wd_o <= idle_d_i;
                         sum_o    <= sum_o + {8'h00, idle_d_i};
                         n        <= n + 18'd1;
-                        if (n_last) begin cs <= C_FLUSH; f <= '0; f2 <= 1'b0; end
+                        // (the reads go on while the near memory is emptied, unused: of FE0000,
+                        // ROM in either machine, as they were when the count was seventeen bits)
+                        if (n_last) begin cs <= C_FLUSH; f <= '0; f2 <= 1'b0; n <= 18'h20000; end
                     end
                 end
                 default: begin   // C_FLUSH
@@ -146,7 +196,7 @@ module gs_accel_romcopy #(
     end
 `ifdef VERILATOR
     always @(posedge clk) if (rst_n) begin
-        if (cs == C_COPY && idle_stb_i && !wbusy_i && n_last !== (n[AW-1:0] == '1)) begin $display("ERROR: gs_accel_romcopy: n_last is stale"); $finish; end
+        if (cs == C_COPY && idle_stb_i && !wbusy_i && n_last !== (n == '1)) begin $display("ERROR: gs_accel_romcopy: n_last is stale"); $finish; end
         if (cs == C_FLUSH && f2 && f_last !== (f == '1))                begin $display("ERROR: gs_accel_romcopy: f_last is stale"); $finish; end
     end
 `endif

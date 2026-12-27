@@ -41,6 +41,7 @@ build Vgs_mmu_replica gs_mmu_replica "$OUT/obj_replica_rom3" "$HERE/mmu_replica_
     "$OUT/obj_decode/Vgs_mmu_decode" "$@"            || fail=1
     "$OUT/obj_replica_rom01/Vgs_mmu_replica"         || fail=1
     "$OUT/obj_replica_rom3/Vgs_mmu_replica" +rom3    || fail=1
+    "$OUT/obj_replica_rom01/Vgs_mmu_replica" +rom3 +rt || fail=1   # the ROM 01 build, told at run time
     if [[ $fail -eq 0 ]]; then echo "PASS"; else echo "FAIL"; fi
 } 2>&1 | tee "$OUT/sim.log"
 grep -q '^PASS$' "$OUT/sim.log"

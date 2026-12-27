@@ -140,14 +140,14 @@ Telemetry is the S6 window with two fields carrying something else:
 |---|---|
 | status, cycles, stalls, BE-low, PHI2 period and high time, last address | the same |
 | hold mismatches | verify count |
-| hold samples | `{mode, 5A}`; mode: bit 7 ROM image valid, 6 copy busy, 5 core held, 4 fast, 3 card memory, 2 cxrom, 1 E0/E1 reads from the copy (section 3h) |
+| hold samples | `{mode, 5A}`; mode: bit 7 ROM image valid, 6 copy busy, 5 core held, 4 fast, 3 card memory, 2 cxrom, 1 E0/E1 reads from the copy (section 3h), 0 the machine's ROM read as a ROM 3's (section 3p) |
 
 `gs trace` prints 64 lines; here line *n* is telemetry word *n* (read
 `bank:addr data` as one 32-bit number): 0 core steps, 1 socket cycles for
 the core, 2 posted writes, 3 clks waited for the write buffer, 4 local
 reads in place, 5 local reads that waited, 6 `{verify count, 00, mode}`,
-7 address of the last verify mismatch, 8 `{copies, 00, sum of the image's
-bytes mod 65536}`, 9 `{shadow, CYAREG, SLTROMSEL, STATEREG}`, 10 the other
+7 address of the last verify mismatch, 8 `{copies, the byte read at FF/FB59
+(section 3p; 00 before 2026-12-26), sum of the image's bytes mod 65536}`, 9 `{shadow, CYAREG, SLTROMSEL, STATEREG}`, 10 the other
 switches, 11 PHY bus cycles; with section 3h's build 13 `{E0/E1 verify
 count, 00, 0000, built with the copy, the copy whole, SLOW requested, SLOW
 in effect}` and 14 the address of the last E0/E1 mismatch. LEDs (active low): heartbeat, socket ours,
@@ -3804,6 +3804,90 @@ rules-off round with it has not been run.
 - The `rom` suite of the broker bench was not run.
 - The ESP32 firmware on the card was not updated with this flash; main's
   firmware changes of 12-19 to 12-24 are not part of this test.
+
+## 3p. Which ROM the machine has, read from the machine (2026-12-26; simulated; three placements with no violation; not flashed, no ROM 3 machine run)
+
+Until now `ROM3` was a parameter nothing set: every build was a ROM 01
+machine's. In a ROM 3 machine that card would boot and compute, with two
+faults and one loss: writes to text page 2 (`$0800-$0BFF` of banks 00/01,
+shadowed by a ROM 3 under SHADOW bit 5) stayed in the card's memory and
+never reached the Mega II, so the page did not display; any access to
+`$C028` set the replica's ROMBANK, a switch a ROM 3 does not have, and
+turned the ROM windows of banks 00/01 into socket cycles until the next
+one; and banks FC/FD ran from the machine at the machine's pace.
+
+**The signature.** The two images compared (`342-0077-B`; `341-0728` with
+`341-0748`, whose two 64 KB halves are stored FF first): 114,142 of the
+131,072 bytes of banks FE/FF differ, and `FF/D000-F7FF` not at all. The
+byte to read is the one Apple's own identification routine returns in Y:
+`FF/FE1F` is `LDA $FB55, LDX $FB57, LDY $FB59` in both ROMs, and
+**`FF/FB59` is `01` in a ROM 01 and `03` in a ROM 3**. `FF/FBB3 = 06` and
+`FF/FBC0 = E0`, the Apple II family's identification bytes, are the same
+in both. No ROM 00 image was at hand; it is a 128 KB ROM and is expected
+to read `00`.
+
+**The rule** (`gs_accel_romcopy`). Every ROM copy starts, while the core
+is held, with one read of `FF0000` that is not used and then three idle
+reads, `FF/FBB3`, `FF/FBC0`, `FF/FB59`. (The unused read is for the PHY:
+an idle cycle that RDY stalled as the hold began is repeated with the
+address's low sixteen bits as the hold has them, and they must be the
+park address's. The old copy's first read was of `FE0000` and had that
+by accident; the bench's `recopy_hs` runs found it.) After the image the
+reads go on, unused, at `FE0000` while the near memory is emptied, as
+before. `rom3_o`
+is 1 for a version of `03` between `06` and `E0`, and 0 for anything
+else: the card is then what it was before it could tell, a ROM 01
+machine's. It moves only in a hold, with the whole of the copy and of the
+near memory's emptying still to come. The byte read is in telemetry word
+8 and `rom3_o` is bit 0 of the mode byte; the firmware's `ACCEL: ROM
+IMAGE VALID` line and `gs accel` print both.
+
+**What follows it.** `gs_mmu_replica` takes `rom3_i` (its `ROM3`
+parameter is still there, for the benches): the text page 2 shadow, the
+`$C028` toggle and the near memory's write exclusion of `$0800-$0BFF`
+follow the register in every build. Banks FC/FD are another matter: they
+are the card's only where the image's memory has room for them
+(`gs_mmu_decode rom_lo`, a constant of the build: `gs_accel ROM3`, now
+"sixteen blocks a word for the image", or the image in the memory at the
+`m_*` port). There the copy is 256 KB from `FC0000` for a ROM 3, about
+92 ms, and the 128 KB from `FE0000` otherwise, as before. Elsewhere a
+ROM 3's FC/FD are socket cycles: right, at the machine's pace.
+
+**The builds of record keep the image in block RAM** (`a2mega_138B.gprj`
+is `A2MEGA_GS_ACCEL_FAR_BRAM`: 64 blocks, 128 KB; the `ROM_BRAM` variant
+the same), so in them a ROM 3 machine gets the two faults fixed and not
+the speed of FC/FD. That needs either the image's 128 blocks (`ROM3` =
+1) or the image in the far memory, and a closure of its own. Not
+decided.
+
+**Simulated.** `hdl/twgs/sim/romcopy` (new): a ROM 01, a ROM 3, a ROM 01
+after a ROM 3, a version of `00`, `03` with either identification byte
+wrong, a floating bus, a version of `04`; with and without room for
+FC/FD; every image byte against the machine's at the address it was read
+from, the count and first address of the reads, `rom3_o` never moving
+outside a hold. `sim/mmu`: the replica's ROM 01 build told at run time
+that the machine is a ROM 3 gives the reference model's ROM 3 decode and
+switches in 6,000,003 checks, as the `ROM3 = 1` build does. The broker
+suite expects the four reads at the head of every copy and a test ROM
+never read as a ROM 3's: 296 runs of 296; its `rom` suite with the ROM
+01 image, 3,000,000 steps a run, 20 of 20 (the image read as a ROM 01's
+in the two that copy it). The trace bench passes. The keyboard bench
+fails in fast mode here and on the commit before this change alike
+(`pass-through read 0 = 00, the socket's byte is 41`): not looked into.
+
+**Built.** `a2mega_138B.gprj`, three placements (`tools/roll_farm.sh`,
+seeds `20261226221406` to `08`), sources = commit `dbe1f5e1` with this
+change uncommitted, GowinIDE V1.9.12.04-1: no setup or hold violation in
+any; the worst reported slack across the three is +0.076 on `clk_gs`
+(a multicycle path's) and +0.113 on `clk_sym`; 250 of 340 block RAMs.
+Bitstream sha256 `b60586c3...`, `000526f1afb9fe59...`, `02159c7b...`.
+None kept as a build of record, none flashed. The firmware's two prints
+were not compiled (no ESP32 platform in this machine's `arduino-cli`).
+
+**Not done.** No ROM 3 machine has run any accelerator build. The broker
+suite has no ROM 3 machine model (its test ROM is 128 KB), so the step
+sequence with `rom3_i` = 1 is covered by the replica's bench alone. A
+ROM 00 was not read.
 
 ## 4. What is verified, and what is not
 

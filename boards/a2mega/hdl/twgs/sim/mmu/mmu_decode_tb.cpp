@@ -42,6 +42,7 @@ static void apply(const In& s, Dut& d)
     dut->we         = s.we;
     dut->vpb_n      = s.vpb_n;
     dut->rom_select = s.rom_select;
+    dut->rom_lo     = 1;              // (the image holds banks FC/FD: what the reference model has)
     dut->LCRAM2     = s.LCRAM2;
     dut->RDROM      = s.RDROM;
     dut->LC_WE      = s.LC_WE;
