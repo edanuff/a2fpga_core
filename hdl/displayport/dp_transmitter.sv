@@ -59,7 +59,7 @@ module dp_transmitter #(
     // Bits per pixel on the main link: 24 (RGB 8 bpc, the default) or 18
     // (RGB 6 bpc, DP 1.2 section 2.2.1.3.2). 18 carries 3/4 of the bytes, which
     // is what lets 1080p with reduced blanking fit RBR x 2 (135 MHz pixel
-    // clock = 93.75 % of the link). The 6 bpc bit-packing is a 4-word to
+    // clock = 93.75 % of the link; 138.857 MHz = 96.4 %). The 6 bpc bit-packing is a 4-word to
     // 3-word gearbox on the pixel-clock side of the CDC FIFO, so the FIFO
     // and the symbol-clock packer carry ready-made link bytes and are
     // unchanged: the packer is simply given a 3/4-width line. Needs
@@ -271,8 +271,11 @@ module dp_transmitter #(
     // link's data capacity with margin for blanking overhead + SDPs.
     // Payload bytes/s = Fpix * WIRE_BPP/8; capacity = LANE_COUNT * rate/10
     // bytes/s. Using the 0.9 factor from the plan at 24 bpp. The 18 bpp
-    // mode exists to run closer to the limit: 15/16 (60 data symbols per
-    // 64-symbol transfer unit), which still leaves FS/FE fill in every TU.
+    // mode exists to run closer to the limit: up to 62/64, i.e. at most
+    // TU_SIZE - 2 data symbols per 64-symbol transfer unit, which still
+    // leaves the FS and FE fill symbols in every TU. (Whether the line
+    // also leaves room for audio packets depends on the blanking: see the
+    // packer's GAP_START/GAP_END.)
     // ------------------------------------------------------------------
     localparam longint F_SYMBOL_HZ = longint'(LINK_RATE_MBPS) * 1_000_000 / 20; // 73-bit word clock
     localparam longint F_PIXEL_HZ  = F_SYMBOL_HZ * PIXEL_CLK_MULT / PIXEL_CLK_DIV;
@@ -282,8 +285,8 @@ module dp_transmitter #(
             $error("dp_transmitter: video bandwidth (%0d B/s) exceeds 90%% of %0dx RBR/HBR lane capacity",
                    F_PIXEL_HZ * 3, LANE_COUNT);
         if (WIRE_BPP == 18 &&
-            F_PIXEL_HZ * 9 * 16 > longint'(LANE_COUNT) * LINK_RATE_MBPS * 100_000 * 4 * 15)
-            $error("dp_transmitter: 18 bpp video bandwidth (%0d B/s) exceeds 15/16 of %0dx RBR/HBR lane capacity",
+            F_PIXEL_HZ * 9 * 64 > longint'(LANE_COUNT) * LINK_RATE_MBPS * 100_000 * 4 * 62)
+            $error("dp_transmitter: 18 bpp video bandwidth (%0d B/s) exceeds 62/64 of %0dx RBR/HBR lane capacity",
                    F_PIXEL_HZ * 9 / 4, LANE_COUNT);
         if (WIRE_BPP != 24 && WIRE_BPP != 18)
             $error("dp_transmitter: WIRE_BPP must be 24 or 18");

@@ -24,14 +24,22 @@
 //     auxch/*.v core/*.v gowin/afe_adjust_seq.v && /tmp/tb_wire18/Vtb_wire18
 `timescale 1ns / 1ps
 
-module tb_wire18;
+// Second timing (2088 total, 138.857 MHz = 81 MHz x 12/7, 96.4 % of the link,
+// 61/62 data symbols per TU): add  -GH_TOT=2088 -GPIX_MULT=12 -GPIX_DIV=7
+module tb_wire18 #(
+    parameter int H_TOT    = 2080,
+    parameter int PIX_MULT = 5,         // pixel clock = 81 MHz * PIX_MULT / PIX_DIV
+    parameter int PIX_DIV  = 3
+);
 
-    localparam int H_VIS = 1920, H_TOT = 2080, V_VIS = 1080, V_TOT = 1111;
+    localparam int H_VIS = 1920, V_VIS = 1080, V_TOT = 1111;
     localparam int FRAMES = 2;          // full frames checked (frame wrap included)
 
+    // symbol half-period PIX_MULT, pixel half-period PIX_DIV: the period
+    // ratio is exactly PIX_MULT : PIX_DIV
     logic clk_sym = 0, clk_pix = 0, clk100 = 0;
-    always #5  clk_sym = ~clk_sym;      // 3 : 5 period ratio = 81 : 135 MHz
-    always #3  clk_pix = ~clk_pix;
+    always #(PIX_MULT) clk_sym = ~clk_sym;
+    always #(PIX_DIV)  clk_pix = ~clk_pix;
     always #7  clk100  = ~clk100;
 
     logic reset = 1;
@@ -82,7 +90,7 @@ module tb_wire18;
         .V_VISIBLE (V_VIS), .V_TOTAL (V_TOT), .V_SYNC_WIDTH (5),  .V_START (28),
         .V_SYNC_ACTIVE_HIGH (1'b0),
         .WIRE_BPP (18),
-        .PIXEL_CLK_MULT (5), .PIXEL_CLK_DIV (3)
+        .PIXEL_CLK_MULT (PIX_MULT), .PIXEL_CLK_DIV (PIX_DIV)
     ) dut (
         .clk100 (clk100), .refclk0 (1'b0), .refclk1 (1'b0),
         .sim_clk_pixel (clk_pix), .reset (reset),
@@ -193,7 +201,7 @@ module tb_wire18;
     end
 
     initial begin
-        #400_000_000;
+        #1_200_000_000;
         $display("FAIL: tb_wire18 timeout (frames %0d/%0d, lines %0d/%0d, errors %0d)",
                  frame_no[0], frame_no[1], line_no[0], line_no[1], errors);
         $finish;

@@ -82,7 +82,16 @@ module framebuffer_1080p #(
     // Videx 80x24) at x5 fills all 1080 lines, v_border is 0 and the picture
     // never opened. At x4 it is 864 lines with 108-line borders. 0 (default)
     // keeps the fixed x5 scan-out: the logic below reduces to constants.
-    parameter bit TALL_VSCALE4 = 1'b0
+    parameter bit TALL_VSCALE4 = 1'b0,
+    // Raster totals of the transmitter this module scans out for (hdmi_cx
+    // wraps at HDMI_H_TOTAL, hdmi_cy at HDMI_V_TOTAL). Defaults = CEA
+    // 1080p60 (a2mega). TRK_ADVANCE_X is where the vertical tracker steps
+    // to the next line (see cy_trk_r): past the last active read address
+    // (cx ~1910) and at least ~20 cycles before the earliest trigger
+    // (HDMI_H_TOTAL - H_TRIGGER_LEAD for a borderless source).
+    parameter int HDMI_H_TOTAL  = 2200,
+    parameter int HDMI_V_TOTAL  = 1125,
+    parameter int TRK_ADVANCE_X = 2048
 ) (
     // Clocks and reset
     input  logic        clk,             // 54 MHz logic clock
@@ -154,7 +163,6 @@ module framebuffer_1080p #(
     // =========================================================================
 
     localparam HDMI_WIDTH  = 1920;
-    localparam HDMI_H_TOTAL = 2200;  // raster line length incl. blanking (cx wraps here)
     localparam H_TRIGGER_LEAD = 12;  // see the h_trigger block in the output path
     localparam HDMI_HEIGHT = 1080;
     localparam H_SCALE     = 3;    // 560->1680 / 640->1920
@@ -577,8 +585,6 @@ module framebuffer_1080p #(
     // lines, the == form of the border/lead flags, the cy==0 reset) is
     // unchanged — the whole tracker just runs (2200 - TRK_ADVANCE_X)
     // cycles early, and the fetch pacing CDC with it.
-    localparam integer HDMI_V_TOTAL  = 1125;
-    localparam integer TRK_ADVANCE_X = 2048;
     reg [10:0] cy_nxt_r  = 11'd0;
     reg        trk_adv_r = 1'b0;
     reg [10:0] cy_trk_r  = 11'd0;
