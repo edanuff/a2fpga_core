@@ -68,6 +68,7 @@ void settings_reset_defaults(void)
     s_cfg.size        = sizeof(s_cfg);
     s_cfg.boot_pref   = BOOT_PREF_AUTO;
     s_cfg.dhcp_enable = 1;
+    s_cfg.ble_off     = 1;      /* new card: Bluetooth off until turned on (Ed, 2026-12-26) */
     memset(s_cfg.slot_cards, 0xFF, sizeof(s_cfg.slot_cards));  /* hw default */
 }
 

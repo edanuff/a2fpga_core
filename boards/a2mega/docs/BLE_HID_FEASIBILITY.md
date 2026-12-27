@@ -69,6 +69,8 @@ no media). Changes in the follow-up build the same evening:
   stick's enumeration takes its internal-RAM allocations first;
 - BLUETOOTH → `BLUETOOTH RADIO ON/OFF` (setting `ble_off`, console `ble radio
   on|off`): OFF skips the host at boot, for A/B tests without reflashing
+  (OFF is the default for a card with no saved settings since 2026-12-26;
+  cards with saved settings keep theirs)
   (from 2026-12-26 OFF also takes effect live: `ble_hid_stop()` runs
   `nimble_port_stop()` + `nimble_port_deinit()`, which deinits the
   controller too. Run on an a2p25 displayport2 card 2026-12-26, no device

@@ -94,8 +94,10 @@ typedef struct {
      * reset release and live from SETTINGS. */
     uint8_t  mb_volume;
 
-    /* BLE HID host (ble_hid.c): 0 = radio on (default), 1 = never start it.
-     * Took one reserved byte (0 = on) so saved v4 blobs load unchanged.
+    /* BLE HID host (ble_hid.c): 0 = radio on, 1 = never start it. A card
+     * with no saved settings (and RESET TO DEFAULTS) gets 1 = off since
+     * 2026-12-26; a saved blob keeps what it has, so cards set up before
+     * then stay on (the byte was reserved = 0 when it was added).
      * Live both ways: on starts the host at once, off shuts the host and
      * the controller down (ble_hid_stop). */
     uint8_t  ble_off;
