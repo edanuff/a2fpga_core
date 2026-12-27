@@ -55,6 +55,7 @@ bool            ble_hid_stop(void);
 void            ble_hid_poll(void);
 
 bool            ble_hid_available(void);     /* stack up and synced */
+bool            ble_hid_radio_on(void);      /* host + controller up (start .. stop), synced or not */
 ble_hid_state_t ble_hid_state(void);
 const char     *ble_hid_state_str(void);     /* <= 12 chars, menu value column */
 const char     *ble_hid_message(void);       /* last event, one line, "" if none */

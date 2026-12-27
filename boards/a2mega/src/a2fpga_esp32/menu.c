@@ -806,13 +806,21 @@ static void net_radio_change(int id, int dir)
     screen_refresh();
 }
 
-/* value column for the WIFI status rows */
+/* value column for the WIFI status rows. "OFF" is WiFi only: the 2.4 GHz
+ * radio is shared with Bluetooth, see radio_status_str(). */
 static const char *wifi_status_str(void)
 {
     if (net_connected()) return "CONNECTED";
     if (!net_uplink_wifi_wanted() || (wifi_bridge_started() && !wifi_bridge_radio_on()))
-        return "RADIO OFF";
+        return "OFF";
     return "OFFLINE";
+}
+
+/* The shared radio itself (SYSTEM STATUS only): on while WiFi is started
+ * or the Bluetooth controller is up, off only when both are down. */
+static const char *radio_status_str(void)
+{
+    return (wifi_bridge_radio_on() || ble_hid_radio_on()) ? "ON" : "OFF";
 }
 
 static void net_edit(int id)
@@ -971,6 +979,7 @@ static void status_build(void)
         mi_add(MI_INFO, "BLUETOOTH", ble_hid_state_str());
     }
     mi_add(MI_INFO, "WIFI", wifi_status_str());
+    mi_add(MI_INFO, "RADIO (WIFI + BLUETOOTH)", radio_status_str());
     mi_add(MI_INFO, "", "");
 
     disk_info_t di;

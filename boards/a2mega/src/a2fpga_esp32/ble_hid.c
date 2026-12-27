@@ -878,6 +878,7 @@ void ble_hid_poll(void)
 }
 
 bool            ble_hid_available(void) { return s_ready; }
+bool            ble_hid_radio_on(void)  { return s_started; }
 ble_hid_state_t ble_hid_state(void)     { return s_state; }
 bool            ble_hid_connected(void) { return s_state == BLEH_CONNECTED; }
 uint16_t        ble_hid_buttons(void)   { return s_state == BLEH_CONNECTED ? s_buttons : 0; }
@@ -1136,6 +1137,7 @@ void            ble_hid_start(void) {}
 bool            ble_hid_stop(void) { return true; }
 void            ble_hid_poll(void) {}
 bool            ble_hid_available(void) { return false; }
+bool            ble_hid_radio_on(void) { return false; }
 ble_hid_state_t ble_hid_state(void) { return BLEH_OFF; }
 const char     *ble_hid_state_str(void) { return "OFF"; }
 const char     *ble_hid_message(void) { return ""; }
