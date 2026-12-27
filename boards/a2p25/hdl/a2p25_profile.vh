@@ -29,6 +29,19 @@
 `define A2_FEATURE_VIDEX_PSRAM    0   // Videx 2 KB VRAM in the HyperRAM instead of block RAM: saves 2 BSRAM for ~830 LUT and a tight CPU read-back; off (the Uthernet move made the room)
 `define A2_FEATURE_U2_BUF_PSRAM   0   // Uthernet II 16 KB packet buffers in the HyperRAM instead of 8 BSRAM (II variant; not yet on hardware)
 
+// ---- DisplayPort raster (RBR x 2 lanes, RGB 6 bpc on the wire) ----
+// Horizontal total of the 1920x1080 raster; the vertical total is 1111
+// (CVT-RB). The symbol clock fixes which pixel clocks are exact:
+//   2080 = 135.000 MHz (81 MHz x 5/3),  58.42 Hz, 160-px blank, 93.75 % of
+//          the link. Verified on dp_test 2026-12-27 (three sinks, audio).
+//   2088 = 138.857 MHz (81 MHz x 12/7), 59.86 Hz, 168-px blank, 96.4 % of
+//          the link. Next to the Apple's ~59.92 Hz, so the single-buffered
+//          scan-out tears about as rarely as the old 60.00 Hz mode did.
+//          On the card (flash) since 2026-12-27.
+// The horizontal blank must stay >= 160 px: 105 px gave chirping audio
+// behind HDMI converters.
+`define A2_DP_H_TOTAL             2088
+
 // ---- slot clock recovery ----
 // 1 = PHI1/Q3/7M through cdc_denoise (three equal samples), 0 = plain cdc.
 // An Apple II+ has multi-crossing PHI1 edges; plain cdc turned them into

@@ -12,8 +12,8 @@ The A2P25 is the A2FPGA Apple II card built around the
 [Tang Primer 25K](https://wiki.sipeed.com/hardware/en/tang/tang-primer-25k/primer-25k.html)
 SOM (Gowin GW5A-LV25MG121). Board revision **displayport2** has a 64 Mbit HyperBus PSRAM
 (Infineon S27KL0642), an ESP32-S3 coprocessor on an 8-bit OSPI link, and a USB-C DisplayPort
-Alt Mode output driven from the GW5A's hardened MIPI D-PHY used as a raw serializer (4 lanes,
-RBR, 1080p) through an SN75DP130 retimer. Against displayport1 it adds a slot-power sense with
+Alt Mode output driven from the GW5A's hardened MIPI D-PHY used as a raw serializer (2 lanes,
+RBR, 1080p at 6 bits per colour on the wire) through an SN75DP130 retimer. Against displayport1 it adds a slot-power sense with
 a hardware interlock on the bus drivers' output enable (the drivers cannot turn on with the
 Apple off), a dedicated UART between the FPGA and the ESP32, a full-speed USB PHY (TUSB1106)
 for the ESP32 on the DisplayPort receptacle, and a WS2812 status LED. It is unreleased.

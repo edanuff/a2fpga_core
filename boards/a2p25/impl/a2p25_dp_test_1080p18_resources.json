@@ -1,0 +1,366 @@
+{
+"board": "a2p25",
+"modules": {
+"a2p25_dp_test_top": {
+"alu": 261,
+"bsram": 0,
+"dsp": 0,
+"lut": 8886,
+"reg": 4255,
+"rom16": 0,
+"ssram": 0
+},
+"a2p25_dp_test_top/g_chain.e0": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 0,
+"reg": 0,
+"rom16": 0,
+"ssram": 0
+},
+"a2p25_dp_test_top/g_enc[0].u_enc": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 36,
+"reg": 39,
+"rom16": 0,
+"ssram": 0
+},
+"a2p25_dp_test_top/g_enc[1].u_enc": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 34,
+"reg": 39,
+"rom16": 0,
+"ssram": 0
+},
+"a2p25_dp_test_top/g_enc[2].u_enc": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 34,
+"reg": 21,
+"rom16": 0,
+"ssram": 0
+},
+"a2p25_dp_test_top/g_enc[3].u_enc": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 34,
+"reg": 40,
+"rom16": 0,
+"ssram": 0
+},
+"a2p25_dp_test_top/g_msa2.i_msa": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 81,
+"reg": 41,
+"rom16": 0,
+"ssram": 0
+},
+"a2p25_dp_test_top/i_audio_sample_buffer": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 11,
+"reg": 74,
+"rom16": 0,
+"ssram": 0
+},
+"a2p25_dp_test_top/i_aux_channel": {
+"alu": 130,
+"bsram": 0,
+"dsp": 0,
+"lut": 741,
+"reg": 506,
+"rom16": 0,
+"ssram": 0
+},
+"a2p25_dp_test_top/i_aux_interface": {
+"alu": 42,
+"bsram": 0,
+"dsp": 0,
+"lut": 519,
+"reg": 693,
+"rom16": 0,
+"ssram": 0
+},
+"a2p25_dp_test_top/i_aux_messages": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 112,
+"reg": 72,
+"rom16": 0,
+"ssram": 0
+},
+"a2p25_dp_test_top/i_aux_pad": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 17,
+"reg": 11,
+"rom16": 0,
+"ssram": 0
+},
+"a2p25_dp_test_top/i_benz": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 28,
+"reg": 0,
+"rom16": 0,
+"ssram": 0
+},
+"a2p25_dp_test_top/i_channel_management": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 56,
+"reg": 87,
+"rom16": 0,
+"ssram": 0
+},
+"a2p25_dp_test_top/i_dp": {
+"alu": 7,
+"bsram": 0,
+"dsp": 0,
+"lut": 121,
+"reg": 84,
+"rom16": 0,
+"ssram": 0
+},
+"a2p25_dp_test_top/i_dp_reg_decode": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 13,
+"reg": 11,
+"rom16": 0,
+"ssram": 0
+},
+"a2p25_dp_test_top/i_dp_video_timing": {
+"alu": 11,
+"bsram": 0,
+"dsp": 0,
+"lut": 47,
+"reg": 63,
+"rom16": 0,
+"ssram": 0
+},
+"a2p25_dp_test_top/i_hotplug_decode": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 46,
+"reg": 21,
+"rom16": 0,
+"ssram": 0
+},
+"a2p25_dp_test_top/i_idle_pattern_inserter": {
+"alu": 16,
+"bsram": 0,
+"dsp": 0,
+"lut": 81,
+"reg": 84,
+"rom16": 0,
+"ssram": 0
+},
+"a2p25_dp_test_top/i_insert_training_pattern": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 62,
+"reg": 332,
+"rom16": 0,
+"ssram": 0
+},
+"a2p25_dp_test_top/i_link_signal_mgmt": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 53,
+"reg": 48,
+"rom16": 0,
+"ssram": 0
+},
+"a2p25_dp_test_top/i_main_stream_processing": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 0,
+"reg": 0,
+"rom16": 0,
+"ssram": 0
+},
+"a2p25_dp_test_top/i_maud_measure": {
+"alu": 70,
+"bsram": 0,
+"dsp": 0,
+"lut": 11,
+"reg": 72,
+"rom16": 0,
+"ssram": 0
+},
+"a2p25_dp_test_top/i_phy": {
+"alu": 20,
+"bsram": 0,
+"dsp": 0,
+"lut": 64,
+"reg": 88,
+"rom16": 0,
+"ssram": 0
+},
+"a2p25_dp_test_top/i_pixel_cdc_fifo": {
+"alu": 76,
+"bsram": 13,
+"dsp": 0,
+"lut": 150,
+"reg": 235,
+"rom16": 0,
+"ssram": 0
+},
+"a2p25_dp_test_top/i_pixel_pll": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 0,
+"reg": 0,
+"rom16": 0,
+"ssram": 0
+},
+"a2p25_dp_test_top/i_scrambler": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 81,
+"reg": 68,
+"rom16": 0,
+"ssram": 0
+},
+"a2p25_dp_test_top/i_scrambler_reset_inserter": {
+"alu": 8,
+"bsram": 0,
+"dsp": 0,
+"lut": 23,
+"reg": 54,
+"rom16": 0,
+"ssram": 0
+},
+"a2p25_dp_test_top/i_sdp_engine": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 710,
+"reg": 439,
+"rom16": 0,
+"ssram": 0
+},
+"a2p25_dp_test_top/i_skew_channels": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 0,
+"reg": 75,
+"rom16": 0,
+"ssram": 0
+},
+"a2p25_dp_test_top/i_sys_pll": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 0,
+"reg": 0,
+"rom16": 0,
+"ssram": 0
+},
+"a2p25_dp_test_top/i_video_stream_packer": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 409,
+"reg": 168,
+"rom16": 0,
+"ssram": 0
+},
+"a2p25_dp_test_top/u_dphy": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 0,
+"reg": 0,
+"rom16": 0,
+"ssram": 0
+},
+"a2p25_dp_test_top/u_fifo_mem": {
+"alu": 0,
+"bsram": 5,
+"dsp": 0,
+"lut": 0,
+"reg": 0,
+"rom16": 0,
+"ssram": 0
+},
+"a2p25_dp_test_top/u_mipi_dphy": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 1,
+"reg": 0,
+"rom16": 0,
+"ssram": 0
+},
+"a2p25_dp_test_top/u_pll": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 0,
+"reg": 0,
+"rom16": 0,
+"ssram": 0
+},
+"a2p25_dp_test_top/u_pll_init": {
+"alu": 18,
+"bsram": 0,
+"dsp": 0,
+"lut": 170,
+"reg": 104,
+"rom16": 0,
+"ssram": 0
+},
+"a2p25_dp_test_top/u_shim": {
+"alu": 8,
+"bsram": 0,
+"dsp": 0,
+"lut": 419,
+"reg": 176,
+"rom16": 0,
+"ssram": 0
+}
+},
+"pnr_totals": {
+"BSRAM": [
+18,
+56
+],
+"CLS": [
+10117,
+11520
+],
+"Logic": [
+14010,
+23040
+],
+"Register": [
+8107,
+23280
+]
+},
+"project": "a2p25_dp_test_1080p18"
+}

@@ -159,7 +159,7 @@ module top #(
     // its 90-degree copy). ALL core logic runs on the HyperRAM PLL's 54 MHz
     // so the memory clients, the arbiter and the controller share one
     // clock (no CDC in the memory path). The DP management clock (100 MHz)
-    // and the pixel clock (148.5 MHz, from the 81 MHz D-PHY symbol clock)
+    // and the pixel clock (135 or 138.857 MHz, from the 81 MHz D-PHY symbol clock)
     // are made in the DP section. PLLA budget: 5 of 6.
     wire clk54_pll_w;
     wire clk54_lock_w;
@@ -182,6 +182,12 @@ module top #(
     wire clk_logic_w = clk_logic_pll_w;
     wire clk_lock_w  = clk54_lock_w & hr_pll_lock_w;
     wire clk_pixel_w;               // video pixel clock (from dp_transmitter)
+    // DisplayPort raster (a2p25_profile.vh, A2_DP_H_TOTAL)
+    localparam int DP_H_TOTAL = `A2_DP_H_TOTAL;
+    localparam int DP_V_TOTAL = 1111;
+    localparam bit DP_H2088   = (DP_H_TOTAL == 2088);
+    initial if (DP_H_TOTAL != 2080 && DP_H_TOTAL != 2088)
+        $error("a2p25: A2_DP_H_TOTAL must be 2080 or 2088");
 
     // LED blinking logic with ES5503 counter indication
     reg led_r = 1'b0;
@@ -1765,7 +1771,10 @@ module top #(
         .FB_READ_BURST_WORDS(8),
         .LINE_BANKS(4),            // 4 BSRAM blocks, not 8 (RESOURCE_AUDIT B3)
         .TEST_PATTERN(0),
-        .TALL_VSCALE4(VIDEX_ENABLE) // the 216-line Videx plane scans out x4 (864 lines)
+        .TALL_VSCALE4(VIDEX_ENABLE), // the 216-line Videx plane scans out x4 (864 lines)
+        .HDMI_H_TOTAL(DP_H_TOTAL),
+        .HDMI_V_TOTAL(DP_V_TOTAL),
+        .TRK_ADVANCE_X(1984)       // 74 past the last read address, 84+ before the earliest trigger
     ) u_framebuffer (
         .clk              (clk_logic_w),
         .clk_pixel        (clk_pixel_w),
@@ -1824,22 +1833,24 @@ module top #(
     // -----------------------------------------------------------------
 
     // AUDIO_RATE is declared with the filter stage above (48 kHz).
-    // 48 kHz strobe from the 148.5 MHz pixel clock via a sign-bit phase
-    // accumulator (exact for any ratio; 148.5M/48k = 3093.75 is not an
-    // integer, so the old divider+frac scheme no longer applies). The
-    // constants are reduced by their GCD (12,000): +4 / -12,375 in 15 bits
-    // makes the identical sign-test sequence as +48,000 / -148,500,000 in
-    // 29 bits, and the 29-bit carry chain was this core's worst clk_pix
-    // path (+0.33 ns, 9 logic levels, 2026-11-15) — same form as the a2mega.
+    // 48 kHz strobe from the pixel clock via a sign-bit phase accumulator
+    // (exact for any ratio; neither pixel clock is an integer multiple of
+    // 48 kHz). The constants are the ratio in lowest terms — 135 MHz / 48 kHz
+    // = 5625 / 2, 138.857 MHz / 48 kHz = 20250 / 7 — which makes the same
+    // sign-test sequence as +48,000 / -f_pixel in 29 bits; the 29-bit carry
+    // chain was this core's worst clk_pix path (+0.33 ns, 9 logic levels,
+    // 2026-11-15) — same form as the a2mega.
+    localparam logic signed [15:0] AUD_ACC_INC = DP_H2088 ? 16'sd7      : 16'sd2;
+    localparam logic signed [15:0] AUD_ACC_DEC = DP_H2088 ? 16'sd20_250 : 16'sd5_625;
     logic clk_audio_gen = 1'b0;
-    logic signed [14:0] aud_acc = -15'sd12_375;
+    logic signed [15:0] aud_acc = -AUD_ACC_DEC;
     always_ff @(posedge clk_pixel_w) begin
         clk_audio_gen <= 1'b0;
-        if (!aud_acc[14]) begin
-            aud_acc       <= aud_acc + 15'sd4 - 15'sd12_375;
+        if (!aud_acc[15]) begin
+            aud_acc       <= aud_acc + AUD_ACC_INC - AUD_ACC_DEC;
             clk_audio_gen <= 1'b1;
         end else begin
-            aud_acc <= aud_acc + 15'sd4;
+            aud_acc <= aud_acc + AUD_ACC_INC;
         end
     end
     // Strobe relay (2026-12-11). The strobe is one flop next to the
@@ -1897,8 +1908,8 @@ module top #(
     // DebugOverlay connect unchanged. 1080p CEA timing; the x3/x5
     // scan-out scaler lives in framebuffer_1080p's read side.
 
-    wire [11:0] dp_cx_raw_w;        // $clog2(2200)
-    wire [10:0] dp_cy_raw_w;        // $clog2(1125)
+    wire [11:0] dp_cx_raw_w;        // $clog2(DP_H_TOTAL)
+    wire [10:0] dp_cy_raw_w;        // $clog2(DP_V_TOTAL)
     reg  [23:0] dp_rgb_r;
 
     assign hdmi_cx_w = dp_cx_raw_w;
@@ -1949,21 +1960,25 @@ module top #(
     wire        dp_drp_clk_w;   // cm_life/DRP clock tap (freq-meter diag)
     wire [7:0]  dp_serdes_status_w;
 
-    // DisplayPort over the GW5A-25 hardened D-PHY (raw serializer): 4 lanes
-    // RBR, 1080p60, pixel clock 148.5 MHz = 81 MHz symbol clock x 11 / 6.
-    // Policies as proven on the a2p25_dp_test_4l bench (10-11).
+    // DisplayPort over the GW5A-25 hardened D-PHY (raw serializer): 2 lanes
+    // RBR, 1920x1080 at RGB 6 bpc on the wire (WIRE_BPP 18; the framebuffer
+    // is RGB565, so nothing is lost), CVT-RB blanking, raster and pixel
+    // clock from DP_H_TOTAL above. Two lanes reach every sink path, the
+    // 2-lane hub converters included; 4-lane sinks train on two. Proven on
+    // a2p25_dp_test_1080p18 (12-27). Link policies as on the dp_test bench.
     wire        dp_clk_sym_w;
     wire [3:0]  dp_tx_running_w, dp_powerup_channel_w;
     wire [79:0] dp_tx_symbols_w;
     wire        dp_hpd_present_w;
     wire [7:0]  dp_underrun_cnt_w;    // pixel FIFO underruns (OSD hex 5)
     dp_transmitter #(
-        .LANE_COUNT       (4),
+        .LANE_COUNT       (2),
         .LINK_RATE_MBPS   (1620),
+        .WIRE_BPP         (18),
         .RGB_LATENCY      (2),
-        .FIFO_LINES       (1),       // 512 words (was 11 lines); level swings +-60 at prefill
-        .PIXEL_BITS       (16),      // RGB565 through the CDC FIFO: 512 x 65 = 4 blocks, not 6 (B4)
-        .PREFILL_WORDS    (256),     // half a line
+        .FIFO_LINES       (1),       // 720 link words a line -> 1024 x 49 bits = 3 blocks
+        .PIXEL_BITS       (24),      // the FIFO carries packed link bytes at 18 bpp
+        .PREFILL_WORDS    (360),     // half a line
         .MGMT_DIV_LOG2    (DP_MGMT_DIV_LOG2),
         .BLIND_SINK       (0),
         .HPD_DISCONNECT_RESETS(1),
@@ -1980,13 +1995,14 @@ module top #(
         .LINK_CHECK_CLKS  (27'd19999999),   // 200 ms
         .ECHO_SINK_ADJUST (1),
         .TX_PROBE         (0),
-        .H_VISIBLE (1920), .H_TOTAL (2200), .H_SYNC_WIDTH (44), .H_START (192),
-        .V_VISIBLE (1080), .V_TOTAL (1125), .V_SYNC_WIDTH (5),  .V_START (41),
-        .PIXEL_CLK_MULT   (11),
-        .PIXEL_CLK_DIV    (6),
+        .H_VISIBLE (1920), .H_TOTAL (DP_H_TOTAL), .H_SYNC_WIDTH (32), .H_START (112),
+        .V_VISIBLE (1080), .V_TOTAL (DP_V_TOTAL), .V_SYNC_WIDTH (5),  .V_START (28),
+        .V_SYNC_ACTIVE_HIGH (1'b0),
+        .PIXEL_CLK_MULT   (DP_H2088 ? 12 : 5),
+        .PIXEL_CLK_DIV    (DP_H2088 ? 7  : 3),
         .PIXEL_PLL_IDIV   (1),
-        .PIXEL_PLL_MDIV   (11),
-        .PIXEL_PLL_ODIV0  (6),
+        .PIXEL_PLL_MDIV   (DP_H2088 ? 12 : 10),   // VCO 972 / 810 MHz
+        .PIXEL_PLL_ODIV0  (DP_H2088 ? 7  : 6),
         .PIXEL_PLL_FCLKIN ("81"),
         .AUDIO_RATE       (AUDIO_RATE),
         .AUDIO_BIT_WIDTH  (16)
@@ -2194,7 +2210,7 @@ module top #(
     // =========================================================================
     wire [23:0] scanout_rgb_w;
 
-    scanline_dim u_scanline_dim (
+    scanline_dim #(.V_TOTAL(11'(DP_V_TOTAL))) u_scanline_dim (
         .clk_i       (clk_pixel_w),
         .enable_i    (1'b1),
         .screen_x_i  (ovl_cx_q),

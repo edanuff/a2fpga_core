@@ -765,6 +765,7 @@ static void disk_remount(void)
      * wait for it, or the page (and the volume registers) go to a chip that
      * is still configuring. */
     fpga_link_wait_ready(3000);
+    fpga_link_arm_reload_sentinel();   /* this reload is accounted for */
     fpga_screen_invalidate();
     osd_console_show();
     DLOGI("DISK II: SEARCHING FOR STORAGE...");
@@ -1391,6 +1392,22 @@ void disk_poll(void)
             ftpd_storage_swap_end();
             DLOGI("STORAGE: %s", usb ? "USB STICK" : "FLASH FS");
             g_remount_req = true;
+        }
+    }
+    /* A reload this firmware did not start (a bitstream loaded over JTAG from
+     * a computer) ends in no remount request, and left the OSD page at its
+     * power-up zeros (inverse '@' in every cell not redrawn since, 2026-12-27)
+     * and the volume registers cleared. The reload sentinel catches it;
+     * treat it as any other reload. Twice a second: disk_poll must not block. */
+    if (!g_remount_req) {
+        static int64_t s_next_check_us;
+        int64_t now_us = esp_timer_get_time();
+        if (now_us >= s_next_check_us) {
+            s_next_check_us = now_us + 500000;
+            if (fpga_link_reloaded()) {
+                DLOGI("FPGA: RELOADED FROM OUTSIDE - REMOUNT");
+                g_remount_req = true;
+            }
         }
     }
     if (g_remount_req) {

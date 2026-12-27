@@ -61,6 +61,30 @@ bool fpga_link_wait_ready(uint32_t timeout_ms)
     }
 }
 
+#define RELOAD_SENTINEL 0xA5
+
+void fpga_link_arm_reload_sentinel(void)
+{
+    if (s_ok)
+        fpga_reg_write(A2REG_SCRATCH0, RELOAD_SENTINEL);
+}
+
+// Only a valid frame from a configured chip counts: while the FPGA is being
+// loaded the bus returns junk, and a junk byte is not "the marker is gone".
+// The marker must read as the power-up 0 twice, around a device-ID check.
+bool fpga_link_reloaded(void)
+{
+    uint8_t v = RELOAD_SENTINEL;
+    if (!s_ok || !fpga_reg_read_checked(A2REG_SCRATCH0, &v) || v == RELOAD_SENTINEL)
+        return false;
+    if (v != 0x00 || !fpga_link_wait_ready(0))
+        return false;
+    if (!fpga_reg_read_checked(A2REG_SCRATCH0, &v) || v != 0x00)
+        return false;
+    fpga_link_arm_reload_sentinel();
+    return true;
+}
+
 uint8_t fpga_reg_read(uint8_t reg)
 {
     uint8_t v = 0;

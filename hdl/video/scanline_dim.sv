@@ -32,11 +32,14 @@
 // line runs at H_TRIGGER in the PREVIOUS line's horizontal blanking, so
 // the dim flag is stable before pixel 0 of every line.
 //
-// Border continuity note: below the window the free-run is always seamless.
-// Above the window, the run-through from the previous frame lines up
-// whenever V_TOTAL is a multiple of the scale (1125 = 225*5 today); for a
-// future scale where it isn't, the top border re-locks at the window top —
-// in-window stripes are always source-aligned by construction.
+// Border continuity: the phase advances on active lines only and holds
+// through vertical blanking, so the stripes of one frame continue into the
+// next over V_ACTIVE lines, whatever V_TOTAL is. It used to run through
+// blanking, which was seamless only when V_TOTAL was a multiple of the scale
+// (1125 = 225*5); at the a2p25's 1111 lines the top border came out one line
+// off the grid and the lock put four bright lines in a row at the top of the
+// picture (2026-12-27). Seamless whenever the scale divides V_ACTIVE and the
+// window top (1080 and the framebuffer's centred borders: x5, x4, x2).
 //
 module scanline_dim #(
     // Phase bookkeeping runs at this x position — must sit in horizontal
@@ -45,7 +48,8 @@ module scanline_dim #(
     // itself lands 2-3 clocks into the line and displaces the stripe
     // boundary on the leftmost pixels (seen on hardware).
     parameter [11:0] H_TRIGGER = 12'd1930,
-    parameter [10:0] V_TOTAL   = 11'd1125
+    parameter [10:0] V_TOTAL   = 11'd1125,
+    parameter [10:0] V_ACTIVE  = 11'd1080
 )(
     input  wire        clk_i,
     input  wire        enable_i,
@@ -86,7 +90,12 @@ module scanline_dim #(
     reg x_trig_r = 1'b0;
     reg y_lock_r = 1'b0;
     reg [10:0] v_border_m1_r = 11'h7FF;
+    // The line being prepared is a blanking line: y_next >= V_ACTIVE, i.e.
+    // y in [V_ACTIVE-1, V_TOTAL-2]. Registered like the two terms above.
+    reg y_blank_r = 1'b0;
     always @(posedge clk_i) begin
+        y_blank_r     <= (screen_y_i >= V_ACTIVE - 11'd1) &&
+                         (screen_y_i != V_TOTAL - 11'd1);
         x_trig_r      <= (screen_x_i + 12'd1 == H_TRIGGER);
         v_border_m1_r <= v_border_i - 11'd1;
         y_lock_r      <= (screen_y_i == v_border_m1_r) ||
@@ -97,7 +106,7 @@ module scanline_dim #(
         if (x_trig_r) begin                 // screen_x_i == H_TRIGGER
             if (y_lock_r)                   // y_next_w == v_border_i
                 phase_r <= 3'd0;   // lock to the source-line grid
-            else
+            else if (!y_blank_r)            // hold through vertical blanking
                 phase_r <= (phase_r >= v_scale_i - 3'd1) ? 3'd0
                                                          : phase_r + 3'd1;
         end

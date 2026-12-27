@@ -18,8 +18,10 @@ create_clock -name clk_sym -period 12.346 -waveform {0 6.173} [get_pins {i_phy/u
 // 101.25 MHz D-PHY byte clock (16-bit gearbox), from the hard PHY
 create_clock -name clk_tx -period 9.877 -waveform {0 4.938} [get_pins {i_phy/u_dphy/u_mipi_dphy/mipi_dphy_inst/TX_CLK_O}]
 
-// 148.5 MHz pixel clock: 81 MHz * 11 / 6 (gowin_pixel_pll, VCO 891)
-create_clock -name clk_pix -period 6.734 -waveform {0 3.367} [get_pins {i_dp/i_pixel_pll/PLLA_inst/CLKOUT0}]
+// Pixel clock: 135 MHz (81 MHz * 10 / 6, VCO 810) or 138.857 MHz (81 MHz *
+// 12 / 7, VCO 972), by A2_DP_H_TOTAL in a2p25_profile.vh. Constrained at the
+// faster of the two so one file covers both builds.
+create_clock -name clk_pix -period 7.201 -waveform {0 3.600} [get_pins {i_dp/i_pixel_pll/PLLA_inst/CLKOUT0}]
 
 // All domain crossings go through gray-coded FIFOs or 2FF synchronizers.
 
