@@ -40,6 +40,13 @@
 //          On the card (flash) since 2026-12-27.
 // The horizontal blank must stay >= 160 px: 105 px gave chirping audio
 // behind HDMI converters.
+// Treat 2080 as a bench mode. At 58.42 Hz the production core lost sync
+// twice within about a minute of starting, on every monitor behind an HDMI
+// matrix fed from the 2-lane hub, with the DisplayPort link still locked
+// and its teardown counters at zero (2026-12-27). 2088 then ran for two
+// hours over several restarts with no drop. Not a controlled comparison,
+// but it matches the earlier experience that HDMI scalers lose sync when
+// the refresh rate is pulled well below 59.94 Hz.
 `define A2_DP_H_TOTAL             2088
 
 // ---- slot clock recovery ----
