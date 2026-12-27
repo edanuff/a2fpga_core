@@ -71,7 +71,10 @@ no media). Changes in the follow-up build the same evening:
   on|off`): OFF skips the host at boot, for A/B tests without reflashing
   (from 2026-12-26 OFF also takes effect live: `ble_hid_stop()` runs
   `nimble_port_stop()` + `nimble_port_deinit()`, which deinits the
-  controller too; compiled, not yet run on a card);
+  controller too. Run on an a2p25 displayport2 card 2026-12-26, no device
+  paired: three off/on cycles, internal heap 53,040 free with the host up
+  and 117,804 with it down, the same figures every cycle. Off with a device
+  connected is not yet tried);
 - first slice of the heap diet: the menu item table (9 KB), the two
   directory listings (2 × 8 KB) and the FTP sessions (5.5 KB) moved from
   `.bss` to PSRAM — ~31 KB of internal RAM back. Candidates left (DMA
