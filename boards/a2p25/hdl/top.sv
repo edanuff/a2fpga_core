@@ -111,7 +111,7 @@ module top #(
     input  a2_inh_n,
     input  a2_reset_n,
     input  a2_rdy_n,
-    output a2_irq_n,
+    inout  a2_irq_n,              // TEST BRANCH: read back for the control-line capture
     input  a2_dma_n,
     input  a2_nmi_n,
     input  a2_mb20,
@@ -272,7 +272,9 @@ module top #(
     end
 
     wire irq_n_w;
-    assign a2_irq_n = IRQ_OUT_ENABLE && !irq_n_w ? 1'b0 : 1'bz;
+    wire irq_drive_w = IRQ_OUT_ENABLE && !irq_n_w;
+    wire a2_irq_in_w;
+    IOBUF a2_irq_iobuf (.O(a2_irq_in_w), .IO(a2_irq_n), .I(1'b0), .OEN(!irq_drive_w));
 
     // No DIP switches on this board (build parameters; OSD settings later)
     wire sw_scanlines_w = SCANLINES_ENABLE;
@@ -1488,7 +1490,44 @@ module top #(
     // record byte order: latched lo, hi, pin lo, hi, flags
     wire [39:0] cap_rec1_o = {cap_rec1_r[39:32], cap_rec1_r[31:16], cap_rec1_r[15:0]};
     wire [39:0] cap_rec2_o = {cap_rec2_r[39:32], cap_rec2_r[31:16], cap_rec2_r[15:0]};
-    wire [663:0] dma_cap_w = {480'd0, 8'hD5, cap_rec2_o, cap_rec1_o,
+    // ---- control-line capture (TEST BRANCH, 12-27): the lines the Softcard
+    // listens to. /RES clears the flop that resets its Z80 asynchronously, so
+    // a pulse the 6502 never notices still restarts the Z80 (= a CP/M warm
+    // boot); /IRQ and /NMI reach the Z80 through its DIP switches. Each line
+    // has a toggle flop clocked by the pin's own falling edge (catches pulses
+    // shorter than a clk_logic period) and a count of clk_logic samples low.
+    // 8-bit saturating, cleared with the rest:
+    //  23 RES_EDGES  24 RES_LOW   25 IRQ_EDGES  26 IRQ_LOW
+    //  27 NMI_EDGES  28 NMI_LOW   29 RDY_EDGES  30 RDY_LOW
+    //  31 OWN_IRQ    clk samples with this card asserting /IRQ
+    wire [3:0] ctl_pin_w = {a2_rdy_n, a2_nmi_n, a2_irq_in_w, a2_reset_n};
+    reg  [3:0] ctl_tgl_r = 4'b0;
+    always @(negedge a2_reset_n)  ctl_tgl_r[0] <= ~ctl_tgl_r[0];
+    always @(negedge a2_irq_in_w) ctl_tgl_r[1] <= ~ctl_tgl_r[1];
+    always @(negedge a2_nmi_n)    ctl_tgl_r[2] <= ~ctl_tgl_r[2];
+    always @(negedge a2_rdy_n)    ctl_tgl_r[3] <= ~ctl_tgl_r[3];
+    reg [3:0] ctl_t1_r, ctl_t2_r, ctl_t3_r, ctl_p1_r, ctl_p2_r;
+    reg [7:0] ctl_edge_r [0:3];
+    reg [7:0] ctl_low_r  [0:3];
+    reg [7:0] ctl_own_irq_r;
+    integer ci;
+    always @(posedge clk_logic_w) begin
+        ctl_t1_r <= ctl_tgl_r; ctl_t2_r <= ctl_t1_r; ctl_t3_r <= ctl_t2_r;
+        ctl_p1_r <= ctl_pin_w; ctl_p2_r <= ctl_p1_r;
+        if (!device_reset_n_w || dma_cap_clr_w) begin
+            for (ci = 0; ci < 4; ci = ci + 1) begin ctl_edge_r[ci] <= 8'd0; ctl_low_r[ci] <= 8'd0; end
+            ctl_own_irq_r <= 8'd0;
+        end else begin
+            for (ci = 0; ci < 4; ci = ci + 1) begin
+                if ((ctl_t2_r[ci] != ctl_t3_r[ci]) && !(&ctl_edge_r[ci])) ctl_edge_r[ci] <= ctl_edge_r[ci] + 8'd1;
+                if (!ctl_p2_r[ci] && !(&ctl_low_r[ci])) ctl_low_r[ci] <= ctl_low_r[ci] + 8'd1;
+            end
+            if (irq_drive_w && !(&ctl_own_irq_r)) ctl_own_irq_r <= ctl_own_irq_r + 8'd1;
+        end
+    end
+    wire [71:0] ctl_cap_w = {ctl_own_irq_r, ctl_low_r[3], ctl_edge_r[3], ctl_low_r[2], ctl_edge_r[2],
+                             ctl_low_r[1], ctl_edge_r[1], ctl_low_r[0], ctl_edge_r[0]};
+    wire [663:0] dma_cap_w = {408'd0, ctl_cap_w, 8'hD5, cap_rec2_o, cap_rec1_o,
                               cap_drv_mis_r, cap_drv_dma_r, cap_mis_cpu_r, cap_mis_p0_dma_r, cap_mis_dma_r, cap_dma_cyc_r};
 
     // Interrupts
