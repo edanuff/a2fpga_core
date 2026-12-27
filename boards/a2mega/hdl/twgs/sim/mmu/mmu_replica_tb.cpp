@@ -10,7 +10,8 @@
 //      every cycle; after each, a random access is decoded through the
 //      replica and compared with ref_ext() on the golden state.
 //
-// Usage: Vgs_mmu_replica [+rom3]   (the binary is built once per ROM)
+// Usage: Vgs_mmu_replica [+rom3] [+rt]   (the binary is built once per ROM; +rt: the ROM 01 build
+//        told at run time, by rom3_i, that the machine is a ROM 3)
 // ============================================================================
 #include <cstdio>
 #include <cstdint>
@@ -24,7 +25,7 @@ using namespace iigs;
 
 static Vgs_mmu_replica* dut;
 static SoftSw gold;
-static bool rom3 = false;
+static bool rom3 = false, rt = false;
 static long n_tests = 0, n_fail = 0;
 
 static void tick()
@@ -237,10 +238,11 @@ static void check_decode(uint32_t r)
 int main(int argc, char** argv)
 {
     Verilated::commandArgs(argc, argv);
-    for (int i = 1; i < argc; i++) if (!strcmp(argv[i], "+rom3")) rom3 = true;
+    for (int i = 1; i < argc; i++) { if (!strcmp(argv[i], "+rom3")) rom3 = true; if (!strcmp(argv[i], "+rt")) rt = true; }
     dut = new Vgs_mmu_replica;
     dut->rst_n = 0; dut->sw_reset_i = 0; dut->cyc_stb_i = 0;
     dut->cxrom_local_i = 0; dut->exp_banks_i = 0;
+    dut->rom3_i = rt && rom3;
     dut->acc_addr_i = 0; dut->acc_we_i = 0; dut->acc_vpb_n_i = 1;
     tick();
     dut->rst_n = 1; tick();

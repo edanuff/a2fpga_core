@@ -242,7 +242,8 @@ module gs_accel_broker #(
     parameter int          NEAR_AW   = 14,           // ... its index bits (>= 14: the tag starts at A14)
     parameter int          NEAR_KW   = 10,           // ... RAM address bits above the index its tag holds (4..10;
                                                      //     10 = all 24 bits; fewer: banks out of reach are never cached)
-    parameter bit          ROM3      = 1'b0,         // 0 = ROM 01 machine, 1 = ROM 3
+    parameter bit          ROM3      = 1'b0,         // 1 = a ROM 3 machine whatever rom3_i says (benches)
+    parameter bit          ROM_LO    = 1'b1,         // the ROM image holds banks FC/FD of a ROM 3 (gs_mmu_decode rom_lo)
     parameter bit          WEN_ONE   = 1'b0,         // lm_wen_o's copies are registered again by what takes them: all from one register
     parameter bit          SOCK_PRE  = 1'b1,         // NEAR, fast mode: raise the request of a step that is certainly a
                                                      // socket cycle in its first clk (0 = at the strobe, for comparison)
@@ -270,6 +271,7 @@ module gs_accel_broker #(
     // control (quasi-static; taken at step boundaries)
     input  logic        native_i,        // 1 = PHI2-paced, every step a socket cycle (S6)
     input  logic        mem_bypass_i,    // native only: 1 = read data from the socket for everything
+    input  logic        rom3_i,          // replica: the machine is a ROM 3 (gs_accel_romcopy; changes only while the core is held)
     input  logic        cxrom_local_i,   // replica: internal $C100-$CFFF firmware served locally
     input  logic [6:0]  exp_banks_i,     // replica: expansion banks backed by the card
     input  logic        slow_local_i,    // SLOW_COPY: reads of Mega II RAM below $C000 come from the card's copy
@@ -626,8 +628,8 @@ module gs_accel_broker #(
     logic        fl_we;
     logic [7:0]  fl_data;
 
-    gs_mmu_replica #(.ROM3(ROM3)) u_replica (
-        .clk(clk), .rst_n(rst_n), .sw_reset_i(~run_c),
+    gs_mmu_replica #(.ROM3(ROM3), .ROM_LO(ROM_LO)) u_replica (
+        .clk(clk), .rst_n(rst_n), .sw_reset_i(~run_c), .rom3_i(rom3_i),
         .cxrom_local_i(cxrom_local_i), .exp_banks_i(exp_banks_i),
         .slow_copy_i(SLOW_COPY), .slow_local_i(slow_q),
         // data-late: the switches take a socket cycle's effect the clk after it completes
@@ -668,7 +670,7 @@ module gs_accel_broker #(
     logic        aq_local, aq_fwd, aq_local_we, aq_local_rom, aq_side, aq_hit, aq_sonly;
     logic [23:0] aq_phys;
     logic [17:0] aq_rom_addr;
-    logic [7:0]  cfg_q;
+    logic [8:0]  cfg_q;
     logic        sw_touch_q;
     logic        ev_hit, ev_miss, ev_pww;    // statistics events, registered
 
@@ -1403,8 +1405,8 @@ module gs_accel_broker #(
             end
             // ... and is good for the one step that follows, unless the map is touched
             // or the core did not take the step
-            cfg_q <= {cxrom_local_i, exp_banks_i};
-            if (sw_touch_q | (cfg_q != {cxrom_local_i, exp_banks_i})) pl_fresh <= 1'b0;
+            cfg_q <= {rom3_i, cxrom_local_i, exp_banks_i};
+            if (sw_touch_q | (cfg_q != {rom3_i, cxrom_local_i, exp_banks_i})) pl_fresh <= 1'b0;
             else if (pf_launch)                                     pl_fresh <= cpu_rdy_i & ~NEAR;
             else if (cpu_ce_o)                                      pl_fresh <= 1'b0;
             // (the next step's status: with ea_r, above)

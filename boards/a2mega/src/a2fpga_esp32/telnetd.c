@@ -217,12 +217,12 @@ static void gs_accel_dump(int fd)
     uint32_t w10 = gs_accel_word(10), w12 = gs_accel_word(12), w13 = gs_accel_word(13), w14 = gs_accel_word(14);
     tn_printf(fd, "%s | setting %s | delay %u ms, verify %u ms\r\n", gs_accel_state_str(),
               settings()->gs_accel_off ? "OFF" : "ON", gs_accel_get_delay_ms(), gs_accel_get_verify_ms());
-    tn_printf(fd, "mode %02X:%s%s%s%s%s%s%s\r\n", mode,
+    tn_printf(fd, "mode %02X:%s%s%s%s%s%s%s%s\r\n", mode,
               (mode & 0x80) ? " rom-image" : " no-rom-image", (mode & 0x40) ? " copying" : "", (mode & 0x20) ? " held" : "",
               (mode & 0x10) ? " FAST" : "", (mode & 0x08) ? " card-memory" : " socket-bytes",
-              (mode & 0x04) ? " cxrom" : "", (mode & 0x02) ? " e0e1-copy" : "");
-    tn_printf(fd, "rom copies %u sum %04X | verify %u (last %02X:%04X) | e0/e1 copy: %s%s verify %u (last %02X:%04X)\r\n",
-              (unsigned)(w8 >> 24), (unsigned)(w8 & 0xFFFF),
+              (mode & 0x04) ? " cxrom" : "", (mode & 0x02) ? " e0e1-copy" : "", (mode & 0x01) ? " ROM3" : "");
+    tn_printf(fd, "rom copies %u sum %04X version byte %02X | verify %u (last %02X:%04X) | e0/e1 copy: %s%s verify %u (last %02X:%04X)\r\n",
+              (unsigned)(w8 >> 24), (unsigned)(w8 & 0xFFFF), (unsigned)((w8 >> 16) & 0xFF),
               (unsigned)(w6 >> 16), (unsigned)((w7 >> 16) & 0xFF), (unsigned)(w7 & 0xFFFF),
               (w13 & 0x08) ? "built" : "not built", (w13 & 0x04) ? ", whole" : "",
               (unsigned)(w13 >> 16), (unsigned)((w14 >> 16) & 0xFF), (unsigned)(w14 & 0xFFFF));

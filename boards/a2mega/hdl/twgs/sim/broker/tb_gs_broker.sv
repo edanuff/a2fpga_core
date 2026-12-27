@@ -173,10 +173,12 @@ module tb_gs_broker #(
     logic        copy_hold, copy_held, copy_stb, copy_flush, copy_we, copy_busy, copy_valid, copy_usable;
     logic [23:0] copy_a;
     logic [7:0]  copy_d, copy_wd, copy_copies;
+    logic        copy_rom3;                    // gs_accel_romcopy: the machine's ROM read as a ROM 3's (never, here)
     logic [17:0] copy_wa;
     logic [15:0] copy_sum;
     logic [NEAR_AW-1:0] copy_fidx;
     longint      n_copy = 0, n_copy_tail = 0, n_copy_cur = 0;
+    int          n_copy_id = 0;                // reads of the ROM's identification bytes in the hold so far
     int          n_copies_want = 1;
     bit          do_recopy = 0, do_holdstall = 0, recopy_done = 0, hold_cyc_q = 0;
     int          recopy_at = 20000;       // +recopyat=N: the second copy is asked for after step N
@@ -303,7 +305,7 @@ module tb_gs_broker #(
                       .EXP_WAIT(EXP_DDR), .FAR_DDR(FAR_DDR), .ROM_BRAM(ROM_BRAM), .NEAR_SPLIT(NEAR_SPLIT), .NEAR_LINE(NEAR_LINE), .SLOW_COPY(SLOW_COPY)) u_brk (
         .clk(clk), .rst_n(rst_n),
         .native_i(native_w), .mem_bypass_i(bypass_w),
-        .cxrom_local_i(cfg_cxrom[0]), .exp_banks_i(cfg_exp[6:0]), .slow_local_i(slow_w),
+        .rom3_i(copy_rom3), .cxrom_local_i(cfg_cxrom[0]), .exp_banks_i(cfg_exp[6:0]), .slow_local_i(slow_w),
         .hold_i(copy_hold), .idle_a_i(copy_a), .held_o(copy_held), .idle_stb_o(copy_stb), .idle_d_o(copy_d),
         .nm_flush_i(copy_flush), .nm_flush_idx_i(copy_fidx),
         .phy_enabled_i(enabled), .phy_running_i(running),
@@ -373,6 +375,7 @@ module tb_gs_broker #(
             n_left = 0;
             for (int i = 0; i < (1<<NEAR_AW); i++) if (nmt[i] != NM_EMPTY) n_left++;
             if (n_left != 0) begin $display("ERROR: %0d near memory entries left after a ROM copy", n_left); $finish; end
+            if (copy_rom3) begin $display("ERROR: the test ROM was read as a ROM 3's"); $finish; end
         end
     end
     gs_accel_romcopy #(.NEAR_AW(NEAR_AW), .SIM_PRESET(ROM_PRESET)) u_copy (
@@ -382,7 +385,8 @@ module tb_gs_broker #(
         .wbusy_i(ROM_DDR & xq_wbusy),
         .nm_flush_o(copy_flush), .nm_flush_idx_o(copy_fidx),
         .rom_we_o(copy_we), .rom_wa_o(copy_wa), .rom_wd_o(copy_wd),
-        .busy_o(copy_busy), .valid_o(copy_valid), .usable_o(copy_usable), .sum_o(copy_sum), .copies_o(copy_copies)
+        .busy_o(copy_busy), .valid_o(copy_valid), .usable_o(copy_usable), .sum_o(copy_sum), .copies_o(copy_copies),
+        .rom3_o(copy_rom3), .ver_o(), .id_ok_o()
     );
 
     //---------------------------------------------------------------- expansion memory of varying latency (EXP_DDR)
@@ -1239,12 +1243,18 @@ module tb_gs_broker #(
             if (done) begin
                 // ---- is this the cycle the program is owed, or an idle one?
                 in_run = 1;
-                if (iss_hold && !hold_cyc_q) n_copy_cur = 0;      // the first cycle of a hold: a new copy
+                if (iss_hold && !hold_cyc_q) begin n_copy_cur = 0; n_copy_id = 0; end      // the first cycle of a hold: a new copy
                 hold_cyc_q = iss_hold;
                 if (iss_hold) begin
                     // the ROM copy: reads of the image's addresses, in order, nothing else
                     // (and while the near memory is emptied afterwards: reads of its first byte again)
-                    if (n_copy_cur >= (1 << 17)) begin
+                    // (first a read of the park address, then the three bytes that say which ROM it
+                    // is: FF/FBB3, FF/FBC0, FF/FB59)
+                    if (n_copy_id < 4) begin
+                        if (!rw_l || a24 != (n_copy_id == 0 ? PARK : n_copy_id == 1 ? 24'hFFFBB3 : n_copy_id == 2 ? 24'hFFFBC0 : 24'hFFFB59))
+                            err($sformatf("held: socket cycle %s %06h is not the ROM's identification byte %0d", rw_l ? "R" : "W", a24, n_copy_id));
+                        n_copy_id++;
+                    end else if (n_copy_cur >= (1 << 17)) begin
                         if (!rw_l || a24 != 24'hFE0000)
                             err($sformatf("held after the copy: socket cycle %s %06h", rw_l ? "R" : "W", a24));
                         n_copy_tail++;
