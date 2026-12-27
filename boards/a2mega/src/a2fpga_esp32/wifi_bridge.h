@@ -66,8 +66,16 @@ void wifi_bridge_set_apple_mac(const uint8_t mac[6]);
 /* Whether received frames are copied towards the Apple II (default on;
  * net_uplink.c turns it off while the USB-Ethernet uplink is active). */
 void wifi_bridge_set_bridging(bool on);
-/* true once wifi_bridge_init() succeeded */
+/* true once wifi_bridge_init() succeeded (the driver exists; the radio may
+ * since have been stopped) */
 bool wifi_bridge_started(void);
+/* Stop / restart the radio of a started bridge (esp_wifi_stop / _start).
+ * Off drops the association and the ESP32's WiFi address; on rejoins the
+ * same network. Call from the main loop task (net_uplink.c does). Returns
+ * false before wifi_bridge_init() or when the driver refuses. */
+bool wifi_bridge_set_radio(bool on);
+/* started and not stopped */
+bool wifi_bridge_radio_on(void);
 /* Frames bridged for the Apple II over WiFi (rx = air -> Apple II, tx = Apple II -> air) */
 void wifi_bridge_apple_counts(uint32_t *rx, uint32_t *tx);
 

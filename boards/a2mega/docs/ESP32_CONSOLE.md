@@ -130,8 +130,10 @@ ble [pair|cancel|list|connect <n>|forget|radio on|off|map|raw on|off]
                              Bluetooth HID device (ble_hid.c): status, start
                              the 60 s pairing scan, list what it found, connect
                              to entry n (-1/none = strongest), drop the bond;
-                             `radio off` keeps the BLE host from starting at
-                             the next boot (`radio on` starts it at once).
+                             `radio off` shuts the BLE host and controller
+                             down at once (saved; the host is not started at
+                             the next boot either), `radio on` starts it at
+                             once. The paired device is kept.
                              `map` dumps the parsed report map (fields + input
                              characteristics); `raw on` logs every input report
                              as `RX<rid> <bytes> ><bits>` (pointer reports only
@@ -163,6 +165,13 @@ usb probe <lba> [read]       storage sector test at <lba>: READ(10) of one
                              (address, VID:PID, kind, speed, product string,
                              [in use] when this firmware claimed it); hubs and
                              unclaimed devices included. Device mode = nothing.
+wifi radio [auto|on|off]     the WiFi radio (setting `wifi_mode`, also NETWORK →
+                             WIFI RADIO; from 2026-12-26). `auto` (default)
+                             stops the radio once a USB-Ethernet adapter has
+                             had link and an address for 5 s and restarts it
+                             3 s after the wire is lost; `on` is the old
+                             always-on behaviour; `off` never runs it. Live,
+                             saved. Over WiFi, `off` ends the telnet session.
 net                          Uthernet II uplink (WiFi / USB-Ethernet), the
                              adapter status line (mode, MAC, link, wired IP,
                              frame counters) and a diagnostic block: the
@@ -227,7 +236,7 @@ leave it. Line commands, from `help`:
 | `viddbg` | the same 0x70–0x77 debug block as telnet `z` |
 | `spir <space> <addr> <len> [inc]`, `spiw <space> <addr> <inc> <b0> …` | raw OSPI space read/write |
 | `meminfo`, `pins` | ESP32 heap, pin map |
-| `wifi [<ssid> [psk]]`, `net` | WiFi credentials in NVS; `net` = Uthernet uplink (WiFi / USB-Ethernet), adapter state and diagnostics, IP status (also in the telnet line mode) |
+| `wifi [<ssid> [psk]]`, `wifi radio [auto\|on\|off]`, `net` | WiFi credentials in NVS; `wifi radio` as in the telnet line mode; `net` = Uthernet uplink (WiFi / USB-Ethernet), adapter state and diagnostics, IP status (also in the telnet line mode) |
 | `ble [pair\|cancel\|list\|connect <n>\|forget\|radio on\|off\|map\|raw on\|off]` | Bluetooth HID remote/keyboard/gamepad: status, pairing scan, candidates, connect, forget, radio on/off; `map` = parsed report map, `raw on` = log every input report with its decoded bits (2026-11-19) |
 | `usb` | enumerated USB devices on USB1 (host mode only; in device mode the Mac is on that port, so there is nothing to list) |
 | `pd`, `i2cscan` | PD status, DP I2C scan (PD boards) |

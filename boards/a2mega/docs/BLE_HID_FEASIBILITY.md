@@ -68,7 +68,10 @@ no media). Changes in the follow-up build the same evening:
   released the Apple II reset (media mounted or its 10 s deadline), so the
   stick's enumeration takes its internal-RAM allocations first;
 - BLUETOOTH → `BLUETOOTH RADIO ON/OFF` (setting `ble_off`, console `ble radio
-  on|off`): OFF skips the host at boot, for A/B tests without reflashing;
+  on|off`): OFF skips the host at boot, for A/B tests without reflashing
+  (from 2026-12-26 OFF also takes effect live: `ble_hid_stop()` runs
+  `nimble_port_stop()` + `nimble_port_deinit()`, which deinits the
+  controller too; compiled, not yet run on a card);
 - first slice of the heap diet: the menu item table (9 KB), the two
   directory listings (2 × 8 KB) and the FTP sessions (5.5 KB) moved from
   `.bss` to PSRAM — ~31 KB of internal RAM back. Candidates left (DMA
