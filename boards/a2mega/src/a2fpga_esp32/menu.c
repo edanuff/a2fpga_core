@@ -796,6 +796,33 @@ static void net_change(int id, int dir)
     screen_refresh();
 }
 
+static void net_radio_change(int id, int dir)
+{
+    (void)id;
+    int m = settings()->wifi_mode < 3 ? settings()->wifi_mode : 0;
+    m = (m + (dir < 0 ? 2 : 1)) % 3;
+    settings()->wifi_mode = (uint8_t)m;     /* net_uplink_poll() enacts it */
+    save_settings_status();
+    screen_refresh();
+}
+
+/* value column for the WIFI status rows. "OFF" is WiFi only: the 2.4 GHz
+ * radio is shared with Bluetooth, see radio_status_str(). */
+static const char *wifi_status_str(void)
+{
+    if (net_connected()) return "CONNECTED";
+    if (!net_uplink_wifi_wanted() || (wifi_bridge_started() && !wifi_bridge_radio_on()))
+        return "OFF";
+    return "OFFLINE";
+}
+
+/* The shared radio itself (SYSTEM STATUS only): on while WiFi is started
+ * or the Bluetooth controller is up, off only when both are down. */
+static const char *radio_status_str(void)
+{
+    return (wifi_bridge_radio_on() || ble_hid_radio_on()) ? "ON" : "OFF";
+}
+
 static void net_edit(int id)
 {
     switch (id) {
@@ -857,8 +884,17 @@ static void net_build(void)
     r->action = status_refresh;
     mi_add(MI_INFO, "", "");
 
-    /* WiFi STA status (read-only; SSID/password come from wifi.txt / CLI) */
-    mi_add(MI_INFO, "WIFI", net_connected() ? "CONNECTED" : "OFFLINE");
+    /* WiFi STA status (SSID/password come from wifi.txt / CLI) */
+    {
+        menu_item_t *w = mi_add(MI_CHOICE, "WIFI RADIO", net_uplink_wifi_mode_name());
+        w->on_change = net_radio_change;
+        switch (settings()->wifi_mode) {
+        case A2_WIFI_ON:  mi_add(MI_INFO, "ALWAYS ON", ""); break;
+        case A2_WIFI_OFF: mi_add(MI_INFO, "ALWAYS OFF (USB ETHERNET ONLY)", ""); break;
+        default:          mi_add(MI_INFO, "OFF WHILE USB ETHERNET IS CONNECTED", ""); break;
+        }
+    }
+    mi_add(MI_INFO, "WIFI", wifi_status_str());
     {
         const char *ssid = net_ssid();
         char l[MENU_LABEL_LEN + 1];
@@ -942,7 +978,8 @@ static void status_build(void)
         mi_add(MI_INFO, "USB PORT", usbhost_status_str());
         mi_add(MI_INFO, "BLUETOOTH", ble_hid_state_str());
     }
-    mi_add(MI_INFO, "WIFI", net_connected() ? "CONNECTED" : "OFFLINE");
+    mi_add(MI_INFO, "WIFI", wifi_status_str());
+    mi_add(MI_INFO, "RADIO (WIFI + BLUETOOTH)", radio_status_str());
     mi_add(MI_INFO, "", "");
 
     disk_info_t di;
@@ -1348,11 +1385,12 @@ static void ble_radio_change(int id, int dir)
     (void)id; (void)dir;
     settings()->ble_off = !settings()->ble_off;
     save_settings_status();
-    if (!settings()->ble_off && !ble_hid_available()) {
-        ble_hid_start();                  /* late start is fine */
+    if (!settings()->ble_off) {
+        ble_hid_start();                  /* late start is fine; no-op while up */
         set_status(" BLUETOOTH STARTING");
-    } else if (settings()->ble_off) {
-        set_status(" RADIO STAYS UP UNTIL THE NEXT BOOT");
+    } else {
+        /* a BLE remote that pressed this goes dead here: by design */
+        set_status(ble_hid_stop() ? " BLUETOOTH RADIO OFF" : " BLUETOOTH DID NOT STOP");
     }
     screen_refresh();
 }

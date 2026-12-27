@@ -225,6 +225,26 @@ static void start_network_services() {
     telnetd_init();     /* remote console/menu mirror on port 23 */
     fpgastream_start(); /* network bitstream flashing (port 2323, bench) */
 }
+// Start the WiFi bridge from the saved settings. Boot calls it unless WIFI
+// RADIO is OFF; loop() calls it when the radio is wanted and the bridge
+// was never started (booted with the radio off, or credentials just set).
+static bool wifi_bring_up() {
+    a2_settings_t *s = settings();
+    if (!s->wifi_ssid[0])
+        return false;
+    wifi_bridge_config_ip(s->dhcp_enable != 0, s->static_ip,
+                          s->static_mask, s->static_gw);
+    if (!wifi_bridge_init(s->wifi_ssid, s->wifi_psk)) {
+        osd_log("WIFI: INIT FAILED");
+        return false;
+    }
+    osd_log("WIFI: JOINING %s (%s)", s->wifi_ssid,
+            s->dhcp_enable ? "DHCP" : "STATIC IP");
+    /* Must NOT be FPGA-link-gated (bring-up bitstreams have no
+     * OSPI link) but MUST be behind wifi_bridge_init (lwIP exists). */
+    start_network_services();
+    return true;
+}
 static bool network_up = false;
 static TaskHandle_t disk_task_h = NULL;
 static TaskHandle_t menu_task_h = NULL;
@@ -495,14 +515,23 @@ static void cmd_process(String cmd) {
         // (no SD card, so no wifi.txt); also handy on older boards.
         String toks[3];
         int nt = split_ws(cmd, toks, 3);
-        if (nt < 2) {
+        auto line = [](void *, const char *l) { Serial.println(l); };
+        if (nt >= 2 && toks[1] == "radio" &&
+            (nt == 2 || toks[2] == "auto" || toks[2] == "on" || toks[2] == "off")) {
+            // (a network really called "radio" needs wifi.txt)
+            net_uplink_wifi_radio_console(nt >= 3 ? toks[2].c_str() : "", line, nullptr);
+        } else if (nt < 2) {
             a2_settings_t *s = settings();
             Serial.printf("wifi: ssid '%s' (%s)\n",
                           s->wifi_ssid[0] ? s->wifi_ssid : "(unset)",
                           net_connected() ? "connected" :
+                          wifi_bridge_started() && !wifi_bridge_radio_on() ? "radio off" :
                           net_ssid()[0]   ? "joining"   : "not started");
+            net_uplink_wifi_radio_console("", line, nullptr);
             Serial.println("Usage: wifi <ssid> [psk]   (no spaces in ssid;"
                            " omit psk for open networks)");
+            Serial.println("       wifi radio auto|on|off   (auto = off while"
+                           " USB Ethernet is up)");
         } else {
             a2_settings_t *s = settings();
             strlcpy(s->wifi_ssid, toks[1].c_str(), sizeof(s->wifi_ssid));
@@ -511,15 +540,13 @@ static void cmd_process(String cmd) {
             bool saved = settings_save();
             Serial.printf("wifi: ssid '%s' %s\n", s->wifi_ssid,
                           saved ? "saved" : "SAVE FAILED");
-            if (!net_ssid()[0]) {
-                // Bridge never started (booted unconfigured): start it now.
-                if (wifi_bridge_init(s->wifi_ssid, s->wifi_psk)) {
-                    osd_log("WIFI: JOINING %s (%s)", s->wifi_ssid,
-                            s->dhcp_enable ? "DHCP" : "STATIC IP");
-                    start_network_services();
-                } else {
+            if (!wifi_bridge_started()) {
+                // Bridge never started (booted unconfigured): start it now,
+                // unless the radio is not wanted (loop() starts it later).
+                if (!net_uplink_wifi_wanted())
+                    Serial.println("wifi: saved; the radio is off (wifi radio auto|on)");
+                else if (!wifi_bring_up())
                     Serial.println("wifi: bridge init failed");
-                }
             } else {
                 Serial.println("wifi: saved; 'restart' to apply the new network");
             }
@@ -963,6 +990,7 @@ static void cmd_process(String cmd) {
         Serial.println("  meminfo   - Show memory usage");
         Serial.println("  pins      - Show pin assignments");
         Serial.println("  wifi [<ssid> [psk]] - Show/set WiFi credentials (NVS)");
+        Serial.println("  wifi radio [auto|on|off] - WiFi radio (auto = off while USB Ethernet is up)");
         Serial.println("  net       - Show uplink (WiFi / USB-Ethernet) and IP status");
         Serial.println("  usb       - List enumerated USB devices (host mode only)");
         Serial.println("  ble [pair|cancel|list|connect <n>|forget|radio on|off|map|raw on|off] - Bluetooth HID device");
@@ -1243,18 +1271,12 @@ static void start_network() {
     if (sd_mounted)
         load_wifi_credentials();
     a2_settings_t *s = settings();
-    if (s->wifi_ssid[0]) {
-        wifi_bridge_config_ip(s->dhcp_enable != 0, s->static_ip,
-                              s->static_mask, s->static_gw);
-        if (wifi_bridge_init(s->wifi_ssid, s->wifi_psk)) {
-            osd_log("WIFI: JOINING %s (%s)", s->wifi_ssid,
-                    s->dhcp_enable ? "DHCP" : "STATIC IP");
-            /* Must NOT be FPGA-link-gated (bring-up bitstreams have no
-             * OSPI link) but MUST be behind wifi_bridge_init (lwIP exists). */
-            start_network_services();
-        } else {
-            osd_log("WIFI: INIT FAILED");
-        }
+    if (s->wifi_ssid[0] && s->wifi_mode == A2_WIFI_OFF) {
+        /* the driver is not even initialised; loop() starts it if the
+         * setting changes */
+        osd_log("WIFI: RADIO OFF (SETTINGS)");
+    } else if (s->wifi_ssid[0]) {
+        wifi_bring_up();
     } else {
 #if A2MEGA_HAS_SD
         osd_log("WIFI: NOT CONFIGURED (WIFI.TXT)");
@@ -1592,6 +1614,16 @@ void loop() {
         // uplinks), same task.
         w5100_poll();
         net_uplink_poll();
+
+        // The radio is wanted but the bridge was never started (booted
+        // with WIFI RADIO OFF, now ON/AUTO): start it, once per request.
+        static bool wifi_late_tried = false;
+        if (!net_uplink_wifi_wanted())
+            wifi_late_tried = false;
+        else if (!wifi_bridge_started() && !wifi_late_tried && settings()->wifi_ssid[0]) {
+            wifi_late_tried = true;
+            wifi_bring_up();
+        }
     }
 
     // A USB-Ethernet adapter brought up the IP stack on its own (no WiFi

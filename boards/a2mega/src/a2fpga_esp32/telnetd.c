@@ -567,7 +567,7 @@ static void tn_exec_line(int fd, char *line)
     if (nt == 0)
         return;
     if (!strcmp(tok[0], "help") || !strcmp(tok[0], "?")) {
-        tn_puts(fd, "spireg <reg> [val] | screen | slotcap [clear | m2b0 q3|<n> | rec posted|any|notseen|anyns] | gs | gs set <idx> <val> | gs arm|listen|off|auto|mode <0-3>|hold <ms>|autotrig on|off|clear|freeze|run|trig|untrig | gs trace | gs events|evclear | gs type [-p <ms>] <text> | gs kbd [flush] | ble [pair|cancel|list|connect <n>|forget|radio on|off] | usb [retry on|off | port auto|usb1|video | probe <lba> [read]] | restart | hdd [trace] | net | meminfo | crash | tasks | fusb [reg [val]]\r\n");
+        tn_puts(fd, "spireg <reg> [val] | screen | slotcap [clear | m2b0 q3|<n> | rec posted|any|notseen|anyns] | gs | gs set <idx> <val> | gs arm|listen|off|auto|mode <0-3>|hold <ms>|autotrig on|off|clear|freeze|run|trig|untrig | gs trace | gs events|evclear | gs type [-p <ms>] <text> | gs kbd [flush] | ble [pair|cancel|list|connect <n>|forget|radio on|off] | usb [retry on|off | port auto|usb1|video | probe <lba> [read]] | restart | hdd [trace] | net | wifi radio [auto|on|off] | meminfo | crash | tasks | fusb [reg [val]]\r\n");
         return;
     }
     if (!strcmp(tok[0], "fusb")) {     /* raw FUSB302B register access (bench) */
@@ -637,6 +637,15 @@ static void tn_exec_line(int fd, char *line)
         }
         snprintf(b, sizeof(b), "answered too late: %lu", (unsigned long)disk_hdd_late_count());
         tn_console_line(&fd, b);
+        return;
+    }
+    if (!strcmp(tok[0], "wifi")) {
+        /* only the radio switch: credentials stay on the serial CLI. Over
+         * WiFi, `wifi radio off` ends this session. */
+        if (nt >= 2 && !strcmp(tok[1], "radio"))
+            net_uplink_wifi_radio_console(nt >= 3 ? tok[2] : "", tn_console_line, &fd);
+        else
+            tn_puts(fd, "wifi radio [auto|on|off]\r\n");
         return;
     }
     if (!strcmp(tok[0], "net")) {

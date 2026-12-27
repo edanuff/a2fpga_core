@@ -29,7 +29,8 @@
 static const char *TAG = "wifi_br";
 
 /* ---- bridge state ---- */
-static bool         s_started;          /* esp_wifi_start succeeded */
+static bool         s_started;          /* driver initialised (wifi_bridge_init succeeded) */
+static volatile bool s_radio_on;        /* esp_wifi_start in effect (wifi_bridge_set_radio) */
 static volatile bool s_link_up;         /* associated (L2 usable for raw TX) */
 static volatile bool s_got_ip;          /* ESP32's own DHCP lease obtained */
 static volatile bool s_bridging = true; /* copy frames towards the Apple II (net_uplink.c) */
@@ -284,6 +285,7 @@ void wifi_bridge_set_apple_mac(const uint8_t mac[6])
 }
 
 bool wifi_bridge_started(void) { return s_started; }
+bool wifi_bridge_radio_on(void) { return s_started && s_radio_on; }
 void wifi_bridge_set_bridging(bool on) { s_bridging = on; }
 
 /* =========================================================================
@@ -313,7 +315,8 @@ static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *da
         s_link_up = false;
         s_got_ip = false;
         s_ip = 0;
-        esp_wifi_connect();   /* keep retrying */
+        if (s_radio_on)
+            esp_wifi_connect();   /* keep retrying; not after a deliberate stop */
         break;
     }
     default:
@@ -461,10 +464,41 @@ bool wifi_bridge_init(const char *ssid, const char *psk)
     }
     esp_wifi_get_mac(WIFI_IF_STA, s_sta_mac);
     s_started = true;
+    s_radio_on = true;
 
     ESP_LOGI(TAG, "STA started, mac %02x:%02x:%02x:%02x:%02x:%02x, ssid '%s'",
              s_sta_mac[0], s_sta_mac[1], s_sta_mac[2],
              s_sta_mac[3], s_sta_mac[4], s_sta_mac[5], s_ssid);
+    return true;
+}
+
+/* Radio off = esp_wifi_stop(): the driver, netif and settings stay, the
+ * RF and PHY power down (the PHY fully only when BLE is stopped as well).
+ * Radio on = esp_wifi_start(): WIFI_EVENT_STA_START reconnects as at boot. */
+bool wifi_bridge_set_radio(bool on)
+{
+    if (!s_started) return false;
+    if (on == s_radio_on) return true;
+    esp_err_t err;
+    if (on) {
+        s_radio_on = true;
+        err = esp_wifi_start();
+        esp_wifi_set_ps(WIFI_PS_NONE);     /* see wifi_bridge_init */
+        if (err != ESP_OK) s_radio_on = false;
+        else apply_ip_config();            /* static address back in s_ip / DHCP client running */
+    } else {
+        s_radio_on = false;                /* before the stop: gates the reconnect */
+        err = esp_wifi_stop();
+        s_link_up = false;
+        s_got_ip = false;
+        s_ip = 0;
+        if (err != ESP_OK) s_radio_on = true;
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "esp_wifi_%s: %s", on ? "start" : "stop", esp_err_to_name(err));
+        return false;
+    }
+    ESP_LOGI(TAG, "radio %s", on ? "on" : "off");
     return true;
 }
 

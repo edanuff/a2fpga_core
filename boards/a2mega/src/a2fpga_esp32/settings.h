@@ -34,6 +34,13 @@ enum {
     BOOT_PREF_SD   = 2,   /* SD card only */
 };
 
+/* wifi_mode */
+enum {
+    A2_WIFI_AUTO = 0,     /* off while USB Ethernet carries the network */
+    A2_WIFI_ON   = 1,
+    A2_WIFI_OFF  = 2,
+};
+
 #define SETTINGS_NDRV 2
 #define SETTINGS_NHDD 2
 #define SETTINGS_NHDD_X 2  /* HDD units 3 and 4 (four-unit HDD card) */
@@ -87,10 +94,12 @@ typedef struct {
      * reset release and live from SETTINGS. */
     uint8_t  mb_volume;
 
-    /* BLE HID host (ble_hid.c): 0 = radio on (default), 1 = never start it.
-     * Took one reserved byte (0 = on) so saved v4 blobs load unchanged.
-     * Turning it on from the menu starts the host at once; turning it off
-     * takes effect at the next boot. */
+    /* BLE HID host (ble_hid.c): 0 = radio on, 1 = never start it. A card
+     * with no saved settings (and RESET TO DEFAULTS) gets 1 = off since
+     * 2026-12-26; a saved blob keeps what it has, so cards set up before
+     * then stay on (the byte was reserved = 0 when it was added).
+     * Live both ways: on starts the host at once, off shuts the host and
+     * the controller down (ble_hid_stop). */
     uint8_t  ble_off;
 
     /* USB hub-port enumeration retry (usbhost.cpp / usbhub_retry.c): when a
@@ -123,7 +132,17 @@ typedef struct {
      * One more reserved byte (0 = auto) so saved blobs load unchanged.
      * SETTINGS -> USB HOST PORT, console `usb port auto|usb1|video`. */
     uint8_t  usb_host_port;
-    uint8_t  reserved[9];               /* future fields (shrink as used) */
+
+    /* WiFi radio (wifi_policy.c, enacted by net_uplink.c): A2_WIFI_*.
+     * 0 = auto (default): on, except while a USB-Ethernet adapter has link
+     *     and an address; then the radio is stopped (less heat) and comes
+     *     back by itself when the wire goes away.
+     * 1 = always on (the behaviour before the setting existed).
+     * 2 = always off; with no wire the card is then off the network.
+     * One more reserved byte (0 = auto) so saved blobs load unchanged.
+     * NETWORK -> WIFI RADIO, console `wifi radio auto|on|off`. Live. */
+    uint8_t  wifi_mode;
+    uint8_t  reserved[8];               /* future fields (shrink as used) */
 
     /* Image overrides for HDD units 3 and 4 (new in v5; hdd_img above keeps
      * units 1 and 2 where a v4 blob has them). Use settings_hdd_img(). */
