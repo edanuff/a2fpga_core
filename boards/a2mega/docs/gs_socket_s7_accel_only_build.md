@@ -3987,6 +3987,77 @@ real image the split's read path is exercised by the test program alone.
 A ROM 00 was not read. The keyboard bench's fast-mode failure (3p) was
 not looked into.
 
+## 3r. What a ROM 3's banks FC/FD hold, and what GS/OS leaves of them (2026-12-27; read from the ROM image, the System 6.0.1 disk and a MAME boot; nothing measured on a card)
+
+Why the speed of FC/FD matters (3q), from the image itself
+(`APPLE2GS.ROM2`, 256 KB) and one system disk (`SYSTEM6.2MG`, which
+names itself System 6.0.1). Neither file is in the repository.
+
+**The ROM's tool table** is at `FE/0139`: a count of 49 and a pointer for
+each tool set to its table of calls, unused sets pointing at an empty
+table at `FE/0265`. Twenty-one sets are in ROM, 951 calls. By the bank
+their code is in:
+
+| Bank | Tool sets (calls) | Calls |
+|---|---|---|
+| FC | Memory Manager (47), Sound (24), ADB (22), RAM Disk (15), LineEdit (36), Dialog (58), Scrap (19), Font (28), List (22); Scheduler 8 of 10, SANE 7 of 11, Misc Tools 4 | 290 |
+| FD | Window (98), Menu (70), Control (55); Tool Locator 8 of 25, Misc Tools 2 | 233 |
+| FE | QuickDraw II (212 of 217, the other five in bank E0), Desk (34), Event (28), Integer Math (42), Text Tools (36); most of Tool Locator and Misc Tools | 423 |
+
+Each of FC and FD has under 10 KB of `00`/`FF` filler. The lower half
+holds more of the toolbox's calls than the upper, and all of the
+desktop's Window, Menu and Control Managers.
+
+**What System 6.0.1 does to them, from the disk.** The ROM 3 patch file
+is `System/System.Setup/TS3`, 41,700 bytes (`TS2`, a ROM 01's, is
+36,665). It has a list of the seventeen sets it touches, eight bytes
+each. For four of them, LineEdit, Scrap, Font and List, the entry is the
+ROM's empty table: the set is taken out, and the disk's whole one
+(`System/Tools/Tool020`, `022`, `027`, `028`, versions 3.2 to 3.4
+against the ROM's 3.0) is loaded in its place. The other thirteen are
+patched by code. `TS3` has long jumps to 108 distinct addresses in bank
+FD (about 90 in the Menu Manager, 22 in the Control Manager, 12 in the
+Window Manager) and 13 in FC, most of them not a call's entry: patches
+that do something in RAM and go on in the ROM's routine.
+
+**The same, from a running system.** MAME 0.289, `apple2gs` (a ROM 3),
+the disk on a CFFA in slot 7, no video or sound; the system tool table
+(`E1/03C0`) read from the machine's memory by a script, 8 and 200
+emulated seconds after power-up. At 8 seconds every one of the 290 calls
+of FC, and 231 of FD's 233, is the ROM's own entry. At 200, with super
+hi-res on and QuickDraw Auxiliary, the Resource Manager and TextEdit
+loaded:
+
+| Bank | Calls in ROM | Still the ROM's entry | Now in RAM |
+|---|---|---|---|
+| FC | 290 | 162 | 128 |
+| FD | 233 | 172 | 61 |
+| FC and FD | 523 | 334 (64 %) | 189 (36 %) |
+| FE | 423 | 366 | 57 |
+
+Of the 189, 105 are the four sets replaced whole, all of them FC's. The
+other 84 are single calls: in FD the Menu Manager's 27 of 70, the Window
+Manager's 18 of 98, the Control Manager's 10 of 55 and 6 of the Tool
+Locator's; in FC the Dialog Manager's 8 of 58, the Memory Manager's 7 of
+47, Sound's 6 of 24 and 2 of SANE's. Scheduler, ADB and RAM Disk are
+untouched. No call was moved to another address in ROM.
+
+**What that says, and does not.** Under GS/OS the Window, Menu and
+Control Managers still run mostly from FD, and FC still has the Memory
+Manager, the Dialog Manager, Sound and ADB: the split of 3q is not
+serving code the system has already replaced. Three limits:
+
+- a call now in RAM is not ROM code gone: the jumps above say many of
+  FD's 61 return to the ROM's routine, so 36 % is the most GS/OS takes;
+- these are counts of calls, not of time: how often each is made and how
+  long it runs was not measured, here or on a card;
+- one system version, and the desktop was not seen (the run had no
+  video): "the Finder is up" is taken from the video mode and the sets
+  loaded.
+
+The ROM 3 boot in the bench (3q) reads nothing in FC/FD in its first
+3,000,000 steps: nothing that early calls these sets.
+
 ## 4. What is verified, and what is not
 
 Verified in simulation (the broker suite, `hdl/twgs/sim/broker`):
