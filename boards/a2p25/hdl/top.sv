@@ -517,7 +517,12 @@ module top #(
     //   the display it stops standing aside for the pixel-write FIFO and
     //   u_hr_ports picks the FB read ahead of the FB write.
     // Bench: P25=1 boards/a2mega/hdl/memory/sim/run_fb_starve_sim.sh.
-    localparam FB_URGENT_LEAD    = 2;
+    // Only with Super Hi-Res (the IIgs variant): the II variant has no
+    // accelerated full-rate screen writes, sits at 99 % of the device's
+    // slices, and with this logic one placement of three failed clk_tx in
+    // the DisplayPort PHY (-2.149 ns, 75 endpoints, 2026-12-28).
+    localparam FB_URGENT_LEAD    = SHR_ENABLE ? 2 : 0;
+    localparam FB_WIDE_MERGE     = SHR_ENABLE ? 4 : 1;
     wire fb_fetch_urgent_w;     // framebuffer_1080p fetch_urgent_o
 
     // DDR3 memory map — word address offsets (32-bit word addressing)
@@ -1731,7 +1736,7 @@ module top #(
         .PORT_BASE_ADDR   (HR_PORT_BASES_SEL[NUM_DDR3_PORTS*21-1:0]),
         .PORT_BURST_WORDS (HR_PORT_BURSTS_SEL[NUM_DDR3_PORTS*5-1:0]),
         .WIDE_WR_PORT     (FB_WRITE_PORT),
-        .WIDE_MERGE       (4),
+        .WIDE_MERGE       (FB_WIDE_MERGE),
         .BOOST_ABOVE      (FB_WRITE_PORT)
     ) u_hr_ports (
         .clk (clk_logic_w), .rst_n (hr_rst_n_w),
