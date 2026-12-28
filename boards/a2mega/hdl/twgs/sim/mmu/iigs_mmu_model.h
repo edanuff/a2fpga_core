@@ -55,6 +55,9 @@ struct In {
     uint8_t exp_banks;
     // the card's copy of Mega II RAM below $C000 (gs_mmu_decode slow_copy / slow_local)
     bool slow_copy, slow_local;
+    // the card's ROM image holds banks FE/FF only: a ROM 3's banks FC/FD are the
+    // socket's (gs_mmu_decode rom_lo, inverted so that the default is the whole image)
+    bool rom_hi_only;
 };
 
 struct Out {
@@ -234,7 +237,7 @@ static inline Ext ref_ext(const In& s, const Out& o)
     const bool mainb = (b == 0x00 || b == 0x01);
     const bool mega  = (b == 0xE0 || b == 0xE1);
     const bool iolc  = (mainb && !sh6) || mega;       // banks where I/O and the slots appear
-    const bool romb  = (b >= 0xFE) || (!rom01 && b >= 0xFC);
+    const bool romb  = (b >= 0xFE) || (!rom01 && !s.rom_hi_only && b >= 0xFC);
 
     e.rom_addr = (uint32_t)((romb ? (b & 3) : 3) << 16) | a;
 

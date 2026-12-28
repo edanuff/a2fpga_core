@@ -3857,8 +3857,9 @@ ROM 3's FC/FD are socket cycles: right, at the machine's pace.
 is `A2MEGA_GS_ACCEL_FAR_BRAM`: 64 blocks, 128 KB; the `ROM_BRAM` variant
 the same), so in them a ROM 3 machine gets the two faults fixed and not
 the speed of FC/FD. That needs either the image's 128 blocks (`ROM3` =
-1) or the image in the far memory, and a closure of its own. Not
-decided.
+1) or the image in the far memory, and a closure of its own. (Done the
+next day for `a2mega_138B.gprj`, with banks FC/FD alone in the far
+memory: section 3q.)
 
 **Simulated.** `hdl/twgs/sim/romcopy` (new): a ROM 01, a ROM 3, a ROM 01
 after a ROM 3, a version of `00`, `03` with either identification byte
@@ -3887,7 +3888,175 @@ were not compiled (no ESP32 platform in this machine's `arduino-cli`).
 **Not done.** No ROM 3 machine has run any accelerator build. The broker
 suite has no ROM 3 machine model (its test ROM is 128 KB), so the step
 sequence with `rom3_i` = 1 is covered by the replica's bench alone. A
-ROM 00 was not read.
+ROM 00 was not read. (The suite has a ROM 3 machine since 3q.)
+
+## 3q. A ROM 3's banks FC/FD in the far memory, FE/FF in block RAM (`ROM_SPLIT`; 2026-12-27; simulated with a ROM 3 machine; three placements with no violation; not flashed, no ROM 3 machine run)
+
+Section 3p left a ROM 3's banks FC/FD as socket cycles in the builds
+that keep the image in block RAM, because 64 blocks hold 128 KB. The
+memory at the `m_*` port has the room: `top.sv` gives the accelerator a
+16 MB window whatever the build, and without `FAR_DDR` the accelerator
+uses the first 8 MB of it (the Mega II copy, then banks 02-7F).
+
+**`ROM_SPLIT`** (`gs_accel`, `gs_accel_broker`; not with `FAR_DDR` or
+`ROM3`) puts the image's lower half there, at `FC0000`, the address the
+`FAR_DDR` build has it at, and leaves the upper half in its 64 blocks:
+
+- the ROM copy writes each byte where it lives: one with bit 17 of the
+  image's address clear goes to the queue, one with it set to block RAM
+  (which no longer takes the others). The copy waits for room in the
+  queue, as the `FAR_DDR` copy does;
+- a far read of the image is an expansion read, and waits for the port,
+  if bit 17 of its address is clear (`far_x`). Every read of a ROM 01's
+  image, and of the ROM windows of banks 00/01, has it set;
+- `rom_lo` is 1, so in ROM 3 mode banks FC/FD are the card's.
+
+`a2mega_138B.gprj` (`A2MEGA_GS_ACCEL_FAR_BRAM`) is built with it. The
+`ROM_BRAM` variant is not: there a ROM 3's FC/FD are still socket
+cycles. A ROM 01 machine sees no difference: the bench stops a run in
+which a ROM 01's image is read from the expansion memory. What a far
+read of FC/FD costs on the card was not measured; in the bench's memory
+it is about 27 clks, against the block memories' two, and the line it
+brings stays in the near memory.
+
+**A fault of 3p's, found with the ROM 3 machine.** The card learns which
+ROM it is at the first ROM copy. Before that it takes the machine for a
+ROM 01, so a write to text page 2 of banks 00/01 is not stored in the
+card's copy of Mega II RAM (`SLOW_COPY`), and after the copy a read of
+`E0/E1 0800-0BFF` served from that copy would have been stale. `gs_accel`
+now notes such a write (`tp2_unk`) and, if the machine turns out to be a
+ROM 3, takes the copy as not whole, exactly as after a write lost from
+the queue: no read comes from it until the machine's next reset, which
+finds the card knowing its ROM. (As with a lost write, what was written
+before that reset is not in the copy.) The real ROM 3 image writes no
+text page 2 in the 3,000 steps the bench runs before its copy; how long
+the card's own bring-up leaves it before the first copy was not looked
+at.
+
+**The bench has a ROM 3 machine now.** `broker_test.s` assembles with
+`-D ROM3` and `broker_rom3.cfg` into a 256 KB image: the same program,
+the three identification bytes, data in banks FC and FD, a routine in FC
+that sums a table in FD, and T31, which reads both banks, calls the
+routine and writes text page 2. The reference model answers for an image
+with and without room for FC/FD (`rom_hi_only`; `mmu_decode_tb` sweeps
+`rom_lo` both ways). A ROM 3 run is a `+mode=copy` run, since only a copy
+tells the card its ROM. The suite's `program` runs:
+
+- `ps_*`, `js_*`: a ROM 01 on the `ROM_SPLIT` builds, 11 runs;
+- `s3_*`: the ROM 3 on the `ROM_SPLIT` build, 12 runs: copy, a warm
+  reset, a second copy at four steps and under a stalled idle cycle,
+  reads of Mega II RAM asked from the copy (none may come from it before
+  a reset; they do after one), RDY stalls every second cycle, and a slow
+  expansion memory (23,580 of the copy's bytes read again for a full
+  queue, the image identical);
+- `f3_*`: the ROM 3 with the whole image in the expansion memory, 4 runs;
+- `k3_*`: the ROM 3 on a build whose image has no room, 3 runs: its
+  FC/FD steps are socket cycles.
+
+In every one `gs_accel` beside the hand-wired design has the same pins
+in every clk, and the image, and the expansion memory's half of it, are
+the machine's ROM byte for byte.
+
+**Results.** The broker suite, `all` with `ROM` and `ROM3` set: 361 runs of
+361. Its `program` part is 326 (the 296 of 3p, the 30 above). Its `rom`
+part boots the ROM 01 image 31 times (two of them new, on the
+`ROM_SPLIT` builds: same point and write stream as the others) and, new,
+the ROM 3 image (`ROM3=`, 256 KB, never committed) four times, 3,000,000
+steps each: with FC/FD the socket's, split, split with Mega II reads
+from the copy, and with the whole image in the expansion memory. All
+four reach the same point with an identical stream of 96,731 writes;
+the card reads each as a ROM 3's and the image is the machine's.
+`sim/mmu` passes (the decode's 1,875,164,248 cases now with `rom_lo`
+both ways; the replica's three runs of 6,000,003). `sim/romcopy` and
+`sim/trace` pass.
+
+**Built.** `a2mega_138B.gprj`, three placements (`tools/roll_farm.sh`,
+seeds `20261227154442` to `44`), sources = commit `cb099d9a` with this
+change uncommitted, GowinIDE V1.9.12.04-1: no setup or hold violation in
+any. Worst reported slack across the three: +0.042 on `clk_gs` (3p's
+three: +0.076), +0.319 on `clk_sym`, +0.670 on `clk1x`, +0.728 on
+`clk_pix`. 250 of 340 block RAMs, as before; 35,107 logic cells (3p:
+35,130). Bitstream sha256 `48c26e2b...`, `3f106d29...`, `bdf6a85b...`.
+None kept as a build of record, none flashed. No placements of the
+unchanged source were run beside them.
+
+**Not done.** No ROM 3 machine has run any accelerator build, and none
+of these bitstreams was flashed. The firmware was not touched. A real
+ROM 3's first 3,000,000 steps read nothing in banks FC/FD, so on the
+real image the split's read path is exercised by the test program alone.
+A ROM 00 was not read. The keyboard bench's fast-mode failure (3p) was
+not looked into.
+
+## 3r. What a ROM 3's banks FC/FD hold, and what GS/OS leaves of them (2026-12-27; read from the ROM image, the System 6.0.1 disk and a MAME boot; nothing measured on a card)
+
+Why the speed of FC/FD matters (3q), from the image itself
+(`APPLE2GS.ROM2`, 256 KB) and one system disk (`SYSTEM6.2MG`, which
+names itself System 6.0.1). Neither file is in the repository.
+
+**The ROM's tool table** is at `FE/0139`: a count of 49 and a pointer for
+each tool set to its table of calls, unused sets pointing at an empty
+table at `FE/0265`. Twenty-one sets are in ROM, 951 calls. By the bank
+their code is in:
+
+| Bank | Tool sets (calls) | Calls |
+|---|---|---|
+| FC | Memory Manager (47), Sound (24), ADB (22), RAM Disk (15), LineEdit (36), Dialog (58), Scrap (19), Font (28), List (22); Scheduler 8 of 10, SANE 7 of 11, Misc Tools 4 | 290 |
+| FD | Window (98), Menu (70), Control (55); Tool Locator 8 of 25, Misc Tools 2 | 233 |
+| FE | QuickDraw II (212 of 217, the other five in bank E0), Desk (34), Event (28), Integer Math (42), Text Tools (36); most of Tool Locator and Misc Tools | 423 |
+
+Each of FC and FD has under 10 KB of `00`/`FF` filler. The lower half
+holds more of the toolbox's calls than the upper, and all of the
+desktop's Window, Menu and Control Managers.
+
+**What System 6.0.1 does to them, from the disk.** The ROM 3 patch file
+is `System/System.Setup/TS3`, 41,700 bytes (`TS2`, a ROM 01's, is
+36,665). It has a list of the seventeen sets it touches, eight bytes
+each. For four of them, LineEdit, Scrap, Font and List, the entry is the
+ROM's empty table: the set is taken out, and the disk's whole one
+(`System/Tools/Tool020`, `022`, `027`, `028`, versions 3.2 to 3.4
+against the ROM's 3.0) is loaded in its place. The other thirteen are
+patched by code. `TS3` has long jumps to 108 distinct addresses in bank
+FD (about 90 in the Menu Manager, 22 in the Control Manager, 12 in the
+Window Manager) and 13 in FC, most of them not a call's entry: patches
+that do something in RAM and go on in the ROM's routine.
+
+**The same, from a running system.** MAME 0.289, `apple2gs` (a ROM 3),
+the disk on a CFFA in slot 7, no video or sound; the system tool table
+(`E1/03C0`) read from the machine's memory by a script, 8 and 200
+emulated seconds after power-up. At 8 seconds every one of the 290 calls
+of FC, and 231 of FD's 233, is the ROM's own entry. At 200, with super
+hi-res on and QuickDraw Auxiliary, the Resource Manager and TextEdit
+loaded:
+
+| Bank | Calls in ROM | Still the ROM's entry | Now in RAM |
+|---|---|---|---|
+| FC | 290 | 162 | 128 |
+| FD | 233 | 172 | 61 |
+| FC and FD | 523 | 334 (64 %) | 189 (36 %) |
+| FE | 423 | 366 | 57 |
+
+Of the 189, 105 are the four sets replaced whole, all of them FC's. The
+other 84 are single calls: in FD the Menu Manager's 27 of 70, the Window
+Manager's 18 of 98, the Control Manager's 10 of 55 and 6 of the Tool
+Locator's; in FC the Dialog Manager's 8 of 58, the Memory Manager's 7 of
+47, Sound's 6 of 24 and 2 of SANE's. Scheduler, ADB and RAM Disk are
+untouched. No call was moved to another address in ROM.
+
+**What that says, and does not.** Under GS/OS the Window, Menu and
+Control Managers still run mostly from FD, and FC still has the Memory
+Manager, the Dialog Manager, Sound and ADB: the split of 3q is not
+serving code the system has already replaced. Three limits:
+
+- a call now in RAM is not ROM code gone: the jumps above say many of
+  FD's 61 return to the ROM's routine, so 36 % is the most GS/OS takes;
+- these are counts of calls, not of time: how often each is made and how
+  long it runs was not measured, here or on a card;
+- one system version, and the desktop was not seen (the run had no
+  video): "the Finder is up" is taken from the video mode and the sets
+  loaded.
+
+The ROM 3 boot in the bench (3q) reads nothing in FC/FD in its first
+3,000,000 steps: nothing that early calls these sets.
 
 ## 4. What is verified, and what is not
 

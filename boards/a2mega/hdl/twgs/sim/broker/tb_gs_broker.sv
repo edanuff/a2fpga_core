@@ -98,6 +98,8 @@ module tb_gs_broker #(
                                        // queue at the physical address (16 MB: the Mega II copy at E00000, the ROM at FE0000)
     parameter bit ROM_BRAM  = 1'b0,    // FAR_DDR: ... except the ROM image, which stays in block RAM (the broker's and
                                        // gs_accel's ROM_BRAM): ROM reads are its block memories', banks 00/01 the queue's
+    parameter bit ROM_SPLIT = 1'b0,    // EXP_DDR, NEAR_LINE, not FAR_DDR: a ROM 3's banks FC/FD are in the expansion memory
+                                       // (at FC0000), its banks FE/FF in block RAM (the broker's and gs_accel's ROM_SPLIT)
     parameter int ACC_EXP   = 0,       // ACCEL_SHADOW: gs_accel's expansion banks; it is compared in runs with +exp= this
     parameter bit ACC_TRACE = 1'b0,    // ACCEL_SHADOW: gs_accel with its trace of the socket's cycles (gs_accel_trace);
                                        // every entry is compared with the cycle the machine saw
@@ -120,6 +122,7 @@ module tb_gs_broker #(
     import "DPI-C" function int  mach_stat(input int m, input int which);
     import "DPI-C" function void mach_sync_slow();
     import "DPI-C" function void mach_slow(input int copy, input int loc);
+    import "DPI-C" function void mach_rom_lo(input int lo);
 
     //---------------------------------------------------------------- params
     localparam real T14    = 69.841;   // 14.31818 MHz
@@ -177,7 +180,7 @@ module tb_gs_broker #(
     logic [17:0] copy_wa;
     logic [15:0] copy_sum;
     logic [NEAR_AW-1:0] copy_fidx;
-    longint      n_copy = 0, n_copy_tail = 0, n_copy_cur = 0;
+    longint      n_copy = 0, n_copy_tail = 0, n_copy_cur = 0, n_copy_rep = 0;
     int          n_copy_id = 0;                // reads of the ROM's identification bytes in the hold so far
     int          n_copies_want = 1;
     bit          do_recopy = 0, do_holdstall = 0, recopy_done = 0, hold_cyc_q = 0;
@@ -194,7 +197,11 @@ module tb_gs_broker #(
     // +slow: the request (what gs_accel is asked); it is granted where card memory is in effect
     int          cfg_slow = 0;
     logic        slow_req = 1'b0;
-    wire         slow_w   = SLOW_COPY & slow_req & ~bypass_w;
+    // (not while the copy lacks a ROM 3's text page 2: a write there before the first ROM
+    // copy, when the card took the machine for a ROM 01 - as gs_accel has it, until a reset)
+    logic        tp2_unk = 1'b0, tp2_lost = 1'b0;
+    bit          tp2_lost_ever = 0;
+    wire         slow_w   = SLOW_COPY & slow_req & ~bypass_w & ~tp2_lost;
     logic        lm_wfwd, brk_slow;
     logic [15:0] verify_scount;
     logic [23:0] verify_saddr;
@@ -255,7 +262,17 @@ module tb_gs_broker #(
     // from the register)
     logic [127:0]       far_line = '0;
     localparam bit ROM_DDR = FAR_DDR & ~ROM_BRAM;    // the ROM image is in the expansion memory
-    always_ff @(posedge clk) far_line <= ((ROM_DDR & xq_rsel) ? xq_rline : lm_risrom ? rom_line : xq_rsel ? xq_rline : ram_line) ^ {128{far_bad}};
+    localparam bit ROM_X   = ROM_DDR | ROM_SPLIT;    // ... or its banks FC/FD are
+    // The image holds a ROM 3's banks FC/FD: as gs_accel has it where gs_accel is beside the
+    // design (its block RAM is a ROM 01's); the bench's own image always has room
+`ifdef ACCEL_SHADOW
+    localparam bit ROM_LO  = ROM_X;
+`else
+    localparam bit ROM_LO  = 1'b1;
+`endif
+    bit rom3m = 0;                                   // the machine is a ROM 3 (+rom= is a 256 KB image)
+    wire copy_lo = rom3m & ROM_LO;                   // ... and a copy of its ROM is of all four banks
+    always_ff @(posedge clk) far_line <= ((ROM_X & xq_rsel) ? xq_rline : lm_risrom ? rom_line : xq_rsel ? xq_rline : ram_line) ^ {128{far_bad}};
     // expansion memory behind gs_accel_exp (EXP_DDR)
     logic               lm_rexp, xq_rwait, xq_rsel, xq_wbusy, xq_ovf, xq_req, xq_skip_w, xq_mir;
     bit                 wb_en = 0;                    // +wbforce
@@ -302,7 +319,7 @@ module tb_gs_broker #(
 
     gs_accel_broker #(.STEP_CLKS(STEP_CLKS), .ADDR_CLKS(ADDR_CLKS), .PARK_ADDR(PARK), .DATA_LATE(DATA_LATE), .RA_COPIES(RA_COPIES), .CE_COPIES(4),
                       .NEAR(NEAR), .NEAR_AW(NEAR_AW), .NEAR_KW(NEAR_KW), .SOCK_PRE(SOCK_PRE), .FAR_CLKS(FAR_CLKS),
-                      .EXP_WAIT(EXP_DDR), .FAR_DDR(FAR_DDR), .ROM_BRAM(ROM_BRAM), .NEAR_SPLIT(NEAR_SPLIT), .NEAR_LINE(NEAR_LINE), .SLOW_COPY(SLOW_COPY)) u_brk (
+                      .EXP_WAIT(EXP_DDR), .FAR_DDR(FAR_DDR), .ROM_BRAM(ROM_BRAM), .ROM_SPLIT(ROM_SPLIT), .ROM_LO(ROM_LO), .NEAR_SPLIT(NEAR_SPLIT), .NEAR_LINE(NEAR_LINE), .SLOW_COPY(SLOW_COPY)) u_brk (
         .clk(clk), .rst_n(rst_n),
         .native_i(native_w), .mem_bypass_i(bypass_w),
         .rom3_i(copy_rom3), .cxrom_local_i(cfg_cxrom[0]), .exp_banks_i(cfg_exp[6:0]), .slow_local_i(slow_w),
@@ -320,7 +337,7 @@ module tb_gs_broker #(
         .cpu_vpa_i(cpu_vpa), .cpu_vda_i(cpu_vda), .cpu_vp_n_i(cpu_vp_n), .cpu_na_i(cpu_na), .cpu_nst_i(cpu_nst), .cpu_rdy_i(cpu_rdy_out),
         .lm_ren_o(lm_ren_c), .lm_ram_ra_o(lm_ram_ra_c), .lm_rom_ra_o(lm_rom_ra_c), .lm_raddr_o(lm_raddr),
         .lm_ram_rdata_i(xq_rsel ? xq_rdata : (lm_ram_rdata ^ {8{far_bad}})),
-        .lm_rom_rdata_i((ROM_DDR & xq_rsel) ? xq_rdata : (lm_rom_rdata ^ {8{far_bad}})),
+        .lm_rom_rdata_i((ROM_X & xq_rsel) ? xq_rdata : (lm_rom_rdata ^ {8{far_bad}})),
         .lm_rexp_o(lm_rexp), .lm_rwait_i(xq_rwait), .lm_wbusy_i(xq_wbusy | wb_force),
         .nm_ren_hi_o(nm_ren_hi), .nm_ra_hi_o(nm_ra_hi),
         .nm_dwen_o(nm_dwen), .nm_lfill_o(nm_lfill), .lm_risrom_o(lm_risrom),
@@ -375,14 +392,14 @@ module tb_gs_broker #(
             n_left = 0;
             for (int i = 0; i < (1<<NEAR_AW); i++) if (nmt[i] != NM_EMPTY) n_left++;
             if (n_left != 0) begin $display("ERROR: %0d near memory entries left after a ROM copy", n_left); $finish; end
-            if (copy_rom3) begin $display("ERROR: the test ROM was read as a ROM 3's"); $finish; end
+            if (copy_rom3 != rom3m) begin $display("ERROR: the ROM was read as a ROM %0s's, the machine's is a ROM %0s", copy_rom3 ? "3" : "01", rom3m ? "3" : "01"); $finish; end
         end
     end
-    gs_accel_romcopy #(.NEAR_AW(NEAR_AW), .SIM_PRESET(ROM_PRESET)) u_copy (
+    gs_accel_romcopy #(.ROM_LO(ROM_LO), .NEAR_AW(NEAR_AW), .SIM_PRESET(ROM_PRESET)) u_copy (
         .clk(clk), .rst_n(rst_n),
         .start_i(copy_start), .ready_i(enabled & running),
         .hold_o(copy_hold), .idle_a_o(copy_a), .held_i(copy_held), .idle_stb_i(copy_stb), .idle_d_i(copy_d),
-        .wbusy_i(ROM_DDR & xq_wbusy),
+        .wbusy_i(ROM_X & xq_wbusy),
         .nm_flush_o(copy_flush), .nm_flush_idx_o(copy_fidx),
         .rom_we_o(copy_we), .rom_wa_o(copy_wa), .rom_wd_o(copy_wd),
         .busy_o(copy_busy), .valid_o(copy_valid), .usable_o(copy_usable), .sum_o(copy_sum), .copies_o(copy_copies),
@@ -397,7 +414,7 @@ module tb_gs_broker #(
     function automatic logic [7:0] xmem_ref(input logic [23:0] a);
         if (FAR_DDR) xmem_ref = (a[23:18] == 6'h3F) ? lrom[a[17:0]] : (a[23:17] == 7'h70) ? lslow[a[16:0]] :
                                 (a[23:17] == 7'd0) ? lram[a[16:0]] : lexp[23'(a - 24'h020000)];
-        else         xmem_ref = (a[23:17] == 7'd0) ? lslow[a[16:0]] : lexp[23'(a - 24'h020000)];
+        else         xmem_ref = (a[23:17] == 7'h7E) ? lrom[a[17:0]] : (a[23:17] == 7'd0) ? lslow[a[16:0]] : lexp[23'(a - 24'h020000)];
     endfunction
     logic [7:0]  xm_wdata;
     logic [(NEAR_LINE ? 128 : 8)-1:0] xm_rdata;
@@ -417,12 +434,14 @@ module tb_gs_broker #(
         // clks wide), at the image's physical address, while the core is held
         logic        copy_we_q = 1'b0;
         always_ff @(posedge clk) copy_we_q <= copy_we;
-        wire        rc_wr = ROM_DDR & copy_we & ~copy_we_q;
+        wire        rc_wr = (ROM_DDR | (ROM_SPLIT & ~copy_wa[17])) & copy_we & ~copy_we_q;
         wire        x_wr = lm_wen & (FAR_DDR | (|lm_waddr[23:17]));
         wire [23:0] x_ra = FAR_DDR ? (lm_risrom ? {6'b111111, lm_rom_ra[17:0]} : lm_raddr) :
+                           (ROM_SPLIT & lm_risrom) ? {7'b1111110, lm_rom_ra[16:0]} :
                            (SLOW_COPY & lm_raddr[23]) ? {7'd0, lm_raddr[16:0]} : {1'b0, lm_raddr[22:0]};
         wire [23:0] x_wa = FAR_DDR ? (mir_q ? {7'h70, mir_a} : rc_wr ? {6'b111111, copy_wa[17:0]} : lm_waddr) :
-                           mir_q ? {7'd0, mir_a} : (SLOW_COPY & lm_waddr[23]) ? {7'd0, lm_waddr[16:0]} : {1'b0, lm_waddr[22:0]};
+                           mir_q ? {7'd0, mir_a} : rc_wr ? {7'b1111110, copy_wa[16:0]} :
+                           (SLOW_COPY & lm_waddr[23]) ? {7'd0, lm_waddr[16:0]} : {1'b0, lm_waddr[22:0]};
         always @(posedge clk) if (rst_n && mir_q && (x_wr || rc_wr || (lm_ren & lm_rexp))) begin
             $display("ERROR: the Mega II copy's forwarded write met another request of the expansion memory"); $finish;
         end
@@ -486,6 +505,15 @@ module tb_gs_broker #(
                 if (ROM_DDR) for (int a = 0; a < (1<<18); a++) if (u_xmem.mem[24'hFC0000 + a] !== lrom[a]) k++;
                 if (k != 0) err($sformatf("the expansion memory's ROM image differs from the design's in %0d bytes", k));
             end
+            if (ROM_SPLIT && rom3m) begin
+                k = 0;
+                for (int a = 0; a < (1<<17); a++) if (u_xmem.mem[24'hFC0000 + a] !== lrom[a]) k++;
+                if (k != 0) err($sformatf("the expansion memory's banks FC/FD differ from the design's ROM image in %0d bytes", k));
+                // (and the copy wrote nothing of banks FE/FF there)
+                k = 0;
+                for (int a = 0; a < (1<<17); a++) if (u_xmem.mem[24'hFE0000 + a] !== 8'h00) k++;
+                if (k != 0) err($sformatf("ROM_SPLIT: %0d bytes written above the expansion memory's banks FC/FD", k));
+            end
         end
     end else begin : g_x
         assign {xq_rwait, xq_rsel, xq_wbusy, xq_ovf, xq_req, xq_skip_w, xq_mir} = '0;
@@ -493,6 +521,7 @@ module tb_gs_broker #(
         assign {xm_req, xm_ready, xm_we, xm_rvalid} = '0;
         assign xm_addr = '0; assign xm_wdata = '0; assign xm_rdata = '0;
     end
+    longint n_xrom = 0;                    // (ROM_SPLIT, FAR_DDR) far reads of the ROM image from the expansion memory
     longint n_xrd = 0, n_xwait = 0, n_xrep = 0, n_xrd_nat = 0, n_xbusy = 0, n_resetx = 0, n_xskip = 0;
     // clks in a row with nothing in either design's expansion queue and no write on its
     // way in (the queue's busy is a register a clk behind a write; the end-of-run checks
@@ -505,7 +534,8 @@ module tb_gs_broker #(
     always @(posedge clk) begin
         if (lm_ren && lm_rexp) n_xrd <= n_xrd + 1;
         if (lm_ren && lm_rexp && u_brk.mode_native) n_xrd_nat <= n_xrd_nat + 1;
-        if (lm_ren && lm_rexp && lm_raddr[23] && !u_brk.mode_native) n_slow_far <= n_slow_far + 1;
+        if (lm_ren && lm_rexp && lm_raddr[23] && !lm_risrom && !u_brk.mode_native) n_slow_far <= n_slow_far + 1;
+        if (lm_ren && lm_rexp && lm_risrom) n_xrom <= n_xrom + 1;
         if (xq_rwait) n_xwait <= n_xwait + 1;
         if (xq_wbusy) n_xbusy <= n_xbusy + 1;
         if (xm_rvalid && xq_skip_w) n_xskip <= n_xskip + 1;
@@ -553,6 +583,11 @@ module tb_gs_broker #(
             if (lm_wfwd)      n_slow_fwd <= n_slow_fwd + 1;
         end
         if (copy_we) lrom[copy_wa] <= copy_wd;
+        if (!cpu_rst_n) begin tp2_unk <= 1'b0; tp2_lost <= 1'b0; end
+        else begin
+            if (SLOW_COPY && lm_wen && !copy_rom3 && lm_waddr[23:17] == 7'd0 && lm_waddr[15:10] == 6'b000010) tp2_unk <= 1'b1;
+            if (copy_rom3 && tp2_unk) begin tp2_lost <= 1'b1; tp2_lost_ever = 1; end
+        end
         far_bad   <= (FAR_CLKS == 2) & lm_ren;
         lm_wen_q1 <= lm_wen; lm_wen_q2 <= lm_wen_q1;
         if (NEAR && lm_ren && (lm_wen_q1 || lm_wen_q2)) begin $display("ERROR: local memory read launched within two clks of a write"); $finish; end
@@ -1076,7 +1111,7 @@ module tb_gs_broker #(
     wire [7:0] step_bank = u_brk.ea_r[23:16];
     // (not a read of Mega II RAM below $C000 while the card serves those from its copy)
     wire sock_only_step = !u_brk.pl_int && u_brk.pl_vp_n &&
-                          (step_bank[7] ? (step_bank < 8'hFE) : (step_bank >= 8'd2 + 8'(cfg_exp))) &&
+                          (step_bank[7] ? (step_bank < ((copy_rom3 & ROM_LO) ? 8'hFC : 8'hFE)) : (step_bank >= 8'd2 + 8'(cfg_exp))) &&
                           !(brk_slow && !u_brk.pl_we && step_bank[7:1] == 7'h70 && u_brk.ea_r[15:14] != 2'b11);
     logic   rdy_c_q = 1'b1, last_step_sock = 1'b0, last_iss_idle = 1'b0;
     longint n_ss = 0, n_ss_idle = 0;
@@ -1254,12 +1289,16 @@ module tb_gs_broker #(
                         if (!rw_l || a24 != (n_copy_id == 0 ? PARK : n_copy_id == 1 ? 24'hFFFBB3 : n_copy_id == 2 ? 24'hFFFBC0 : 24'hFFFB59))
                             err($sformatf("held: socket cycle %s %06h is not the ROM's identification byte %0d", rw_l ? "R" : "W", a24, n_copy_id));
                         n_copy_id++;
-                    end else if (n_copy_cur >= (1 << 17)) begin
+                    end else if (n_copy_cur >= (copy_lo ? (1 << 18) : (1 << 17))) begin
                         if (!rw_l || a24 != 24'hFE0000)
                             err($sformatf("held after the copy: socket cycle %s %06h", rw_l ? "R" : "W", a24));
                         n_copy_tail++;
+                    end else if (ROM_X && rw_l && n_copy_cur > 0 && a24 == (copy_lo ? 24'hFC0000 : 24'hFE0000) + 24'(n_copy_cur - 1)) begin
+                        // (the image, or half of it, goes to the expansion memory's queue: a byte
+                        // read while the queue was nearly full is not taken, and is read again)
+                        n_copy_rep++;
                     end else begin
-                        if (!rw_l || a24 != 24'hFE0000 + 24'(n_copy_cur))
+                        if (!rw_l || a24 != (copy_lo ? 24'hFC0000 : 24'hFE0000) + 24'(n_copy_cur))
                             err($sformatf("held: socket cycle %s %06h is not the next byte of the ROM image (%0d read)", rw_l ? "R" : "W", a24, n_copy_cur));
                         n_copy++;
                         n_copy_cur++;
@@ -1272,7 +1311,7 @@ module tb_gs_broker #(
                     seen_real = 1;
                     last_real_a = a24; last_real_r = rw_l;
                 end else if (EXP_DDR && rw_l && last_real_r && a24 == last_real_a && u_brk.mode_native &&
-                             (FAR_DDR ||
+                             (FAR_DDR || (ROM_SPLIT && a24[23:17] == 7'h7E) ||
                               (a24[23:16] >= 8'h02 && a24[23:16] < 8'h02 + 8'(cfg_exp)) ||
                               (brk_slow && a24[23:17] == 7'h70 && a24[15:14] != 2'b11))) begin
                     // a native step waiting for its byte from the expansion memory: its
@@ -1398,7 +1437,8 @@ module tb_gs_broker #(
         if (SLOW_COPY) begin
             int n_sl;
             n_sl = 0;
-            for (a = 0; a < (1<<17); a++) if (a[15:14] != 2'b11) begin
+            // (but for a ROM 3's text page 2, if it was written before the card knew its ROM)
+            for (a = 0; a < (1<<17); a++) if (a[15:14] != 2'b11 && !(tp2_lost_ever && a[15:10] == 6'b000010)) begin
                 v = mach_get(1, 1, a);
                 if (lslow[a] != v[7:0]) begin
                     if (n_sl < 4) $display("   copy of Mega II RAM %05h = %02h, ideal %02h", a, lslow[a], v[7:0]);
@@ -1582,7 +1622,8 @@ module tb_gs_broker #(
     // inputs and the same requests.  Every output pin must equal the hand-wired design's
     // in every clk.  Its expansion memory is a build parameter (ACC_EXP banks): it is
     // compared in the runs whose +exp is that.
-    logic [7:0] rom_ref [0:(1<<17)-1];
+    logic [7:0] rom_ref [0:(1<<17)-1];             // the machine's ROM, banks FE/FF
+    logic [7:0] rom_ref_lo [0:(1<<17)-1];          // ... and a ROM 3's banks FC/FD
     bit         rom_loaded = 0;
 `ifdef ACCEL_SHADOW
     logic [7:0]  acc_d_o;
@@ -1615,6 +1656,7 @@ module tb_gs_broker #(
                     for (int a = 0; a < (1<<17); a++) if (u_amem.mem[a] !== lram[a]) k++;
                     if (ROM_DDR) for (int a = 0; a < (1<<18); a++) if (u_amem.mem[24'hFC0000 + a] !== lrom[a]) k++;
                 end
+                if (ROM_SPLIT && rom3m) for (int a = 0; a < (1<<17); a++) if (u_amem.mem[24'hFC0000 + a] !== lrom[a]) k++;
             end
             if (k != 0) err($sformatf("gs_accel's expansion memory differs from the design's in %0d bytes", k));
             if (k2 != 0) err($sformatf("gs_accel's copy of Mega II RAM differs from the design's in %0d bytes", k2));
@@ -1623,7 +1665,7 @@ module tb_gs_broker #(
         assign {am_ready, am_rvalid} = '0; assign am_rdata = '0;
         assign am_busy_w = 1'b0;
     end
-    gs_accel #(.NEAR_KW(NEAR_KW), .EXP_BANKS(ACC_EXP), .EXP_DDR(EXP_DDR), .NEAR_SPLIT(NEAR_SPLIT), .NEAR_LINE(NEAR_LINE), .SLOW_COPY(SLOW_COPY), .FAR_DDR(FAR_DDR), .ROM_BRAM(ROM_BRAM), .TRACE(ACC_TRACE), .SIM_ROM_VALID(ROM_PRESET)) u_acc (
+    gs_accel #(.NEAR_KW(NEAR_KW), .EXP_BANKS(ACC_EXP), .EXP_DDR(EXP_DDR), .NEAR_SPLIT(NEAR_SPLIT), .NEAR_LINE(NEAR_LINE), .SLOW_COPY(SLOW_COPY), .FAR_DDR(FAR_DDR), .ROM_BRAM(ROM_BRAM), .ROM_SPLIT(ROM_SPLIT), .TRACE(ACC_TRACE), .SIM_ROM_VALID(ROM_PRESET)) u_acc (
         .exp_ready_i(1'b1), .m_req_o(am_req), .m_ready_i(am_ready), .m_we_o(am_we), .m_addr_o(am_addr),
         .m_wdata_o(am_wdata), .m_rvalid_i(am_rvalid), .m_rdata_i(am_rdata),
         .clk(clk), .rst_n(rst_n),
@@ -1791,18 +1833,24 @@ module tb_gs_broker #(
         if (cfg_exp > EXP_MAX || cfg_exp > cfg_mbexp) begin
             $display("+exp=%0d: at most %0d, and not more than +mbexp", cfg_exp, EXP_MAX); $finish;
         end
-        if (!$value$plusargs("rom=%s", rom_path)) begin $display("+rom=<128 KB image> is required"); $finish; end
+        if (!$value$plusargs("rom=%s", rom_path)) begin $display("+rom=<128 KB or 256 KB image> is required"); $finish; end
         kind = mach_load_rom(rom_path);
-        if (kind != 1) begin $display("cannot load %s as a 128 KB ROM image", rom_path); $finish; end
+        if (kind != 1 && kind != 3) begin $display("cannot load %s as a 128 KB or 256 KB ROM image", rom_path); $finish; end
+        rom3m = (kind == 3);
+        mach_rom_lo(int'(ROM_LO));
+        // (a ROM 3 is known by the copy alone: the card has to have read the machine's ROM)
+        if (rom3m && ROM_PRESET) begin $display("a 256 KB ROM image needs a build with ROM_PRESET = 0 (+mode=copy)"); $finish; end
         begin
             int fd, n;
-            logic [7:0] buf8 [0:(1<<17)-1];
+            logic [7:0] buf8 [0:(1<<18)-1];
             fd = $fopen(rom_path, "rb");
             n = $fread(buf8, fd);
             $fclose(fd);
             for (i = 0; i < (1<<17); i++) begin
-                rom_ref[i] = buf8[i];
-                lrom[(1<<17) + i] = ROM_PRESET ? buf8[i] : 8'h00;           // banks FE/FF
+                rom_ref_lo[i] = rom3m ? buf8[i] : 8'h00;                    // banks FC/FD
+                rom_ref[i] = buf8[(rom3m ? (1<<17) : 0) + i];
+                lrom[i] = 8'h00;
+                lrom[(1<<17) + i] = ROM_PRESET ? rom_ref[i] : 8'h00;        // banks FE/FF
             end
         end
         rom_loaded = 1;
@@ -1980,6 +2028,12 @@ module tb_gs_broker #(
                 if (want >= 0 && got != want) err($sformatf("test program result %0d ($%04h) = %02h, want %02h", i, 16'h0300 + i, got, want));
             end
             if (mach_get(1, 0, 24'h00037F) != 8'hA5) err("test program did not reach its loop (signature missing)");
+            // (a ROM 3: what T31 read in banks FC/FD, and of text page 2's shadow)
+            if (rom3m) begin
+                static int r3_want [0:5] = '{'hC1, 'hC4, 'hD1, 'hFD, 'hE0, 'h6B};
+                for (i = 0; i < 6; i++) if (mach_get(1, 0, 24'h0003A0 + i) != r3_want[i])
+                    err($sformatf("test program ROM 3 result %0d ($%04h) = %02h, want %02h", i, 16'h03A0 + i, mach_get(1, 0, 24'h0003A0 + i), r3_want[i]));
+            end
             if (mach_get(1, 0, 24'h000390) == 8'h00 && mach_get(1, 0, 24'h000391) == 8'h00) err("test program loop not running");
             if (mach_get(1, 0, 24'h000381) != 8'h01) err("BRK handler did not run exactly once");
             if (do_irq && mach_get(1, 0, 24'h000380) != 8'h02)
@@ -2000,16 +2054,29 @@ module tb_gs_broker #(
             int n_bad;
             n_bad = 0;
             for (i = 0; i < (1<<17); i++) if (lrom[(1<<17) + i] !== rom_ref[i]) n_bad++;
+            if (copy_lo) for (i = 0; i < (1<<17); i++) if (lrom[i] !== rom_ref_lo[i]) n_bad++;
             if (!copy_valid || copy_busy || copy_copies != 8'(n_copies_want)) err($sformatf("ROM copy: valid %b busy %b copies %0d", copy_valid, copy_busy, copy_copies));
             if (n_bad != 0) err($sformatf("ROM copy: %0d bytes of the image differ from the machine's ROM", n_bad));
-            if (n_copy != n_copies_want * (1 << 17)) err($sformatf("ROM copy: %0d socket reads, want %0d", n_copy, n_copies_want * (1 << 17)));
+            if (n_copy != n_copies_want * (copy_lo ? (1 << 18) : (1 << 17))) err($sformatf("ROM copy: %0d socket reads, want %0d", n_copy, n_copies_want * (copy_lo ? (1 << 18) : (1 << 17))));
             if (!brk_fast) err("ROM copy: the design did not go on in fast mode");
+            if (rom3m) begin
+                $display("---- ROM 3: banks FC/FD %s; %0d far reads of the ROM image from the expansion memory",
+                         copy_lo ? "in the card's image" : "socket cycles (the image has no room)", n_xrom);
+                // (the test program reads and runs both banks: T31 and its loop)
+                if (ROM_SPLIT && do_expect && n_xrom == 0) err("ROM_SPLIT: no far read of banks FC/FD from the expansion memory");
+            end
+            if (rom3m && SLOW_COPY) begin
+                $display("---- ROM 3: text page 2 written before the first copy: %s", tp2_lost_ever ? "yes (the copy of Mega II RAM was not whole)" : "no");
+                if (!tp2_lost_ever && do_expect) err("ROM 3: the test program wrote no byte of text page 2 before the first ROM copy");
+            end
+            if (!rom3m && tp2_lost_ever) err("a ROM 01: the copy of Mega II RAM was taken as not whole");
+            if (!rom3m && ROM_SPLIT && n_xrom != 0) err($sformatf("ROM_SPLIT: %0d reads of a ROM 01's image from the expansion memory", n_xrom));
             if (do_holdstall) begin
                 $display("---- ROM copy: %0d holds began under a stalled idle cycle", n_holdstall);
                 if (n_holdstall == 0) err("+holdstall: no hold began under a stalled idle cycle");
             end
-            $display("---- ROM copy: %0d bytes through the socket, sum %04h, image identical to the machine's ROM: %s",
-                     n_copy, copy_sum, n_bad == 0 ? "yes" : "NO");
+            $display("---- ROM copy: %0d bytes through the socket, sum %04h, image identical to the machine's ROM: %s; %0d bytes read again for a full queue",
+                     n_copy, copy_sum, n_bad == 0 ? "yes" : "NO", n_copy_rep);
         end
         if (cfg_rules) begin
             $display("---- speed rules: %0d steps paced by them (causes seen %05b: $C026/$C027 a moment ago, slot 6 by its detect bit, slot 5 by its detect bit, slot 6 with the 3.5 drive selected, CYAREG bit 7 clear); fast steps with a latch set and no rule: slot 5's %0d, slot 6's %0d; polls of $C027 %0.2f us apart or more",
@@ -2033,7 +2100,11 @@ module tb_gs_broker #(
                      cfg_slow == 0 ? "off" : cfg_slow == 1 ? "on" : $sformatf("switched %0d times", n_slow_tog));
             if (cfg_slow == 1 && !cfg_bypass && !cfg_copy && n_slow_sock != 0 && !do_reset)
                 err($sformatf("+slow=1: %0d reads of Mega II RAM below $C000 went to the socket", n_slow_sock));
-            if (cfg_slow == 1 && !cfg_bypass && (n_slow_rd + n_slow_vfy) == 0) err("+slow=1: no read of Mega II RAM came from the copy");
+            // (a ROM 3 whose text page 2 was written before the first ROM copy: the copy is not whole
+            // until a reset, and no read may come from it)
+            if (cfg_slow == 1 && !cfg_bypass && (n_slow_rd + n_slow_vfy) == 0 && !(tp2_lost_ever && !do_reset)) err("+slow=1: no read of Mega II RAM came from the copy");
+            if (tp2_lost_ever && !do_reset && (n_slow_rd + n_slow_vfy) != 0)
+                err($sformatf("%0d reads of Mega II RAM came from a copy that was not whole", n_slow_rd + n_slow_vfy));
             if (cfg_slow == 1 && cfg_native && !cfg_bypass && n_slow_vfy == 0) err("+slow=1, paced: no read of the copy was compared with the socket's byte");
             if ((cfg_slow == 0 || cfg_bypass) && (n_slow_rd + n_slow_vfy) != 0)
                 err($sformatf("%0d reads of Mega II RAM came from the copy without the request", n_slow_rd + n_slow_vfy));
