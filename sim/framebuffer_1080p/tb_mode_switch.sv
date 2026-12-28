@@ -65,6 +65,7 @@ module tb_mode_switch #(
         .clk (clk), .rst_n (rst_n),
         .ports (ports),
         .wide_wr_data_hi (fb_wide_hi),
+        .boost ('0),
         .hr_ready (hr_ready), .hr_init_done (hr_init_done),
         .hr_req (hr_req), .hr_we (hr_we), .hr_addr (hr_addr), .hr_len (hr_len),
         .hr_wdata (hr_wdata), .hr_wbe (hr_wbe),

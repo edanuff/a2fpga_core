@@ -17,6 +17,15 @@
 //   1  CPU rewrites the screen (same values) every WR_SLOW clk cycles
 //   2  CPU rewrites the screen every WR_FAST clk cycles (posted back to back)
 //   3  no CPU writes
+//
+// 2026-12-27: +PATTERN picks the order of the CPU's writes. Address order
+// (0) is what the 12-12 coalescing merges four to a transaction. A compiled
+// tile routine's column-major 16-bit stores (1) do not merge at all and
+// brought the fault back; the cure for those is the line-fetch boost (BOOST,
+// see u_ports below). The report also counts the pixel words the
+// framebuffer's write FIFO dropped: with the spine full the boost moves the
+// shortage there, from whole lines shown 8 lines out of place to 8-pixel
+// groups that keep their last frame's content.
 `timescale 1ns / 1ps
 
 module tb_fb_starve;
@@ -91,18 +100,39 @@ module tb_fb_starve;
         .rvalid (hr_rvalid), .rdata (hr_rdata), .done (hr_done)
     );
 
-    // a2mega PSRAM-spine map: DOC 0, shadow read 1, shadow write 2, GLU 3,
-    // FB write 4 (wide), FB read 5 (8-word bursts), debug 6
+    // a2mega PSRAM-spine map (top.sv): DOC 0, shadow read 1, shadow write 2,
+    // GLU 3, FB write 4 (wide), FB read 5 (8-word bursts), debug 6.
+    // BOOST 1 (top.sv since 2026-12-27): the FB read is picked ahead of the
+    // ports numbered ABOVE and up (4 = the FB write only) while
+    // framebuffer_1080p calls its fetch urgent. BOOST 0 is the plain static
+    // priority before that.
+`ifndef BOOST
+`define BOOST 1
+`endif
+`ifndef MERGE
+`define MERGE 4
+`endif
+`ifndef ABOVE
+`define ABOVE 4
+`endif
+`ifndef URGENT_LEAD
+`define URGENT_LEAD 2
+`endif
+    localparam P_DOC = 0, P_SRD = 1, P_SWR = 2, P_GLU = 3, P_FBW = 4, P_FBR = 5, P_DBG = 6;
+    wire fb_urgent;
     hyperram_ports_if #(
         .NUM_PORTS        (NP),
         .PORT_BASE_ADDR   ({21'd0, FB_WORD_BASE, FB_WORD_BASE, ENSONIQ_WORD_BASE,
                             SHADOW_WORD_BASE, SHADOW_WORD_BASE, ENSONIQ_WORD_BASE}),
         .PORT_BURST_WORDS ({5'd4, 5'd8, 5'd4, 5'd4, 5'd4, 5'd4, 5'd4}),
-        .WIDE_WR_PORT     (4)
+        .WIDE_WR_PORT     (P_FBW),
+        .WIDE_MERGE       (`MERGE),
+        .BOOST_ABOVE      (`ABOVE)
     ) u_ports (
         .clk (clk), .rst_n (rst_n),
         .ports (ports),
         .wide_wr_data_hi (fb_wide_hi),
+        .boost (7'(fb_urgent) << P_FBR),
         .hr_ready (hr_ready), .hr_init_done (hr_init_done),
         .hr_req (hr_req), .hr_we (hr_we), .hr_addr (hr_addr), .hr_len (hr_len),
         .hr_wdata (hr_wdata), .hr_wbe (hr_wbe),
@@ -113,7 +143,7 @@ module tb_fb_starve;
 
     // idle ports: DOC (the overlay showed no DOC requests), GLU, debug
     for (genvar gi = 0; gi < NP; gi++) begin : g_idle
-        if (gi == 0 || gi == 3 || gi == 6) begin : g
+        if (gi == P_DOC || gi == P_GLU || gi == P_DBG) begin : g
             assign ports[gi].rd = 1'b0; assign ports[gi].wr = 1'b0; assign ports[gi].burst = 1'b0;
             assign ports[gi].addr = 21'd0; assign ports[gi].data = 32'd0; assign ports[gi].byte_en = 4'hF;
         end
@@ -126,7 +156,7 @@ module tb_fb_starve;
 
     apple_memory #(.VGC_MEMORY(1), .SHADOW_WR_COALESCE(`COALESCE)) u_mem (
         .a2bus_if (a2bus), .a2mem_if (a2mem),
-        .main_mem_if (ports[2]), .video_mem_if (ports[1]),
+        .main_mem_if (ports[P_SWR]), .video_mem_if (ports[P_SRD]),
         .video_reset_n_i (rst_n),
         .video_address_i (16'd0), .video_bank_i (1'b0), .video_rd_i (1'b0),
         .video_data_o (), .video_ready_o (),
@@ -189,11 +219,12 @@ module tb_fb_starve;
 
     wire [7:0] r_o, g_o, b_o;
     wire [7:0] d_ovf, d_notready, d_lag, d_flags, d_hw, d_blocked, d_yield, d_late, d_total;
-    framebuffer_1080p #(.COLOR_BITS(18), .FB_READ_BURST_WORDS(8), .TEST_PATTERN(0)) u_fb (
+    framebuffer_1080p #(.COLOR_BITS(18), .FB_READ_BURST_WORDS(8), .TEST_PATTERN(0),
+                        .FETCH_URGENT_LEAD(`BOOST ? `URGENT_LEAD : 0)) u_fb (
         .clk (clk), .clk_pixel (clk_pixel), .rst_n (rst_n),
         .fb_vsync (fb_vsync), .fb_we (fb_we), .fb_data (fb_data),
         .fb_width (11'd640), .fb_height (10'd200),
-        .fb_write_port (ports[4]), .fb_read_port (ports[5]),
+        .fb_write_port (ports[P_FBW]), .fb_read_port (ports[P_FBR]),
         .fb_wr_wide_data_hi_o (fb_wide_hi),
         .hdmi_cx (cx), .hdmi_cy (cy),
         .r_o (r_o), .g_o (g_o), .b_o (b_o),
@@ -202,7 +233,7 @@ module tb_fb_starve;
         .dbg_fetch_start_o (), .dbg_fetch_done_o (), .dbg_read_blocked_o (d_blocked),
         .dbg_yield_busy_o (d_yield), .dbg_late_line_o (d_late), .dbg_flags_o (d_flags),
         .dbg_line_not_ready_o (d_notready), .dbg_line_lag_max_o (d_lag),
-        .dbg_ready_phase_err_o (), .fetch_active_o (),
+        .dbg_ready_phase_err_o (), .fetch_active_o (), .fetch_urgent_o (fb_urgent),
         .dbg_vsync_raw_o (), .dbg_frame_start_accept_o (), .dbg_frame_start_reject_o (),
         .dbg_fifo_pop_o (), .dbg_fifo_push_o (), .dbg_rd_fifo_max_o (), .dbg_rd_fifo_drop_o (),
         .dbg_line_not_ready_total_o (d_total), .dbg_beat_extra_o (), .dbg_beat_timeout_o ()
@@ -224,9 +255,31 @@ module tb_fb_starve;
         return {l[3:0], l[3:0]};
     endfunction
 
+    // Write order. 0: every byte in address order (QuickDraw-like runs).
+    // 1: column-major 16-bit stores, the order of a compiled tile routine
+    // (STA $0148,Y / STA $01E8,Y / ...): 8 x 8 pixel cells, in each cell the
+    // two byte pairs in turn, each pair stored on the cell's 8 lines one
+    // after the other. Each store lands in two memory words that the store
+    // before did not touch. Every byte is still written once per pass.
+    // 2: the same cells, but each cell line by line (4 bytes a line).
+    int PATTERN = 0;
+    initial void'($value$plusargs("PATTERN=%d", PATTERN));
+    function automatic int pat_off(input int n);   // n = 0..31999
+        int tc, k, pair, r, b;
+        if (PATTERN == 0) return n;
+        tc   = n / 32;          // 1000 cells of 4 bytes x 8 lines
+        k    = n % 32;
+        pair = k / 16;          // left or right byte pair of the cell
+        r    = (k % 16) / 2;    // line in the cell
+        b    = k % 2;
+        if (PATTERN == 2)       // the same cells, each cell line by line (4 bytes a line)
+            return (tc / 40) * 1280 + (k / 4) * 160 + (tc % 40) * 4 + k % 4;
+        return (tc / 40) * 1280 + r * 160 + (tc % 40) * 4 + pair * 2 + b;
+    endfunction
+
     int pic_shift = 0;      // picture = line id + pic_shift
     longint mem_txn = 0;    // shadow-write memory transactions
-    always @(posedge clk) if (ports[2].wr && ports[2].available) mem_txn++;
+    always @(posedge clk) if (ports[P_SWR].wr && ports[P_SWR].available) mem_txn++;
     int phase = -1;
     int wr_period = 0;
     longint writes_done = 0;
@@ -237,7 +290,7 @@ module tb_fb_starve;
         forever begin
             if (wr_period == 0) @(posedge clk);
             else begin
-                bus_write(16'h2000 + 16'(off), pix_byte(off), wr_period);
+                bus_write(16'h2000 + 16'(pat_off(off)), pix_byte(pat_off(off)), wr_period);
                 writes_done++;
                 off = (off == 31999) ? 0 : off + 1;
             end
@@ -285,9 +338,17 @@ module tb_fb_starve;
     end
 
     // memory-spine occupancy: clk cycles the arbiter is not idle, per port
-    longint busy_cyc [5], tot_cyc [5];
+    longint busy_cyc [5], tot_cyc [5], urgent_cyc [5], fbw_drop [5], fbw_push [5];
+    longint port_cyc [5][NP], port_txn [5][NP];   // spine cycles and transactions by port
     always @(posedge clk) if (phase >= 0) begin
         tot_cyc[phase]++;
+        // pixel-write FIFO: 128-bit words (8 pixels) offered and dropped
+        // (the 8-bit fb_wr_ovf column saturates at 255 a frame)
+        if (u_fb.fb_we_r && u_fb.wr_x_r[0] && u_fb.wr_accum_slot_r == 2'd3) fbw_push[phase]++;
+        if (u_fb.wr_drop_w) fbw_drop[phase]++;
+        if (fb_urgent) urgent_cyc[phase]++;
+        if (hr_state != 4'd0) port_cyc[phase][u_ports.u_core.active]++;
+        if (hr_req) port_txn[phase][u_ports.u_core.active]++;
         if (hr_state != 4'd0) busy_cyc[phase]++;
     end
 
@@ -346,6 +407,24 @@ module tb_fb_starve;
                      100.0 * real'(busy_cyc[p]) / real'(tot_cyc[p]),
                      rows_bad[p], row_wrong[p], row_stale8[p],
                      max_ovf[p], max_notready[p], max_lag[p], max_hw[p], max_vstarve[p], max_sdrop[p]);
+        end
+        $display("line fetch urgent, %% of the time:  idle %0.2f  slow %0.2f  fast %0.2f  idle again %0.2f  new picture %0.2f",
+                 100.0 * real'(urgent_cyc[0]) / real'(tot_cyc[0]), 100.0 * real'(urgent_cyc[1]) / real'(tot_cyc[1]),
+                 100.0 * real'(urgent_cyc[2]) / real'(tot_cyc[2]), 100.0 * real'(urgent_cyc[3]) / real'(tot_cyc[3]),
+                 100.0 * real'(urgent_cyc[4]) / real'(tot_cyc[4]));
+        $display("pixel words dropped / offered:  idle %0d/%0d  slow %0d/%0d  fast %0d/%0d  idle again %0d/%0d  new picture %0d/%0d",
+                 fbw_drop[0], fbw_push[0], fbw_drop[1], fbw_push[1], fbw_drop[2], fbw_push[2],
+                 fbw_drop[3], fbw_push[3], fbw_drop[4], fbw_push[4]);
+        $display("spine %% by port (transactions per display frame):");
+        $display("phase          DOC    shadow rd      shadow wr      GLU    FB write       FB read        debug");
+        for (int p = 0; p < 5; p++) begin
+            $write("%-12s", names[p]);
+            for (int k = 0; k < NP; k++)
+                if (k == P_DOC || k == P_GLU || k == P_DBG)
+                    $write(" %5.1f ", 100.0 * real'(port_cyc[p][k]) / real'(tot_cyc[p]));
+                else
+                    $write(" %5.1f (%6d)", 100.0 * real'(port_cyc[p][k]) / real'(tot_cyc[p]), port_txn[p][k] / PH_FRAMES);
+            $display("");
         end
         $display("writes issued in total: %0d", writes_done);
         $finish;

@@ -1723,6 +1723,7 @@ module top #(
         .clk (clk_logic_w), .rst_n (hr_rst_n_w),
         .ports (hr_mem_ports),
         .wide_wr_data_hi (fb_wide_data_hi_w),
+        .boost ('0),
         .hr_ready (hr_ready_w), .hr_init_done (hr_init_done_w),
         .hr_req (hr_req_w), .hr_we (hr_we_w), .hr_addr (hr_addr_w), .hr_len (hr_len_w),
         .hr_wdata (hr_wdata_w), .hr_wbe (hr_wbe_w),

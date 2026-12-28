@@ -13,13 +13,16 @@ module hyperram_ports_if #(
     parameter PORT_ADDR_WIDTH = 21,
     parameter [NUM_PORTS*PORT_ADDR_WIDTH-1:0] PORT_BASE_ADDR   = '0,
     parameter [NUM_PORTS*5-1:0]               PORT_BURST_WORDS = {NUM_PORTS{5'd4}},
-    parameter integer WIDE_WR_PORT    = -1
+    parameter integer WIDE_WR_PORT    = -1,
+    parameter integer WIDE_MERGE      = 1,
+    parameter integer BOOST_ABOVE     = 0
 ) (
     input  wire clk,
     input  wire rst_n,
 
     mem_port_if.controller ports [NUM_PORTS],
     input  wire [95:0]  wide_wr_data_hi,
+    input  wire [NUM_PORTS-1:0] boost,      // hyperram_ports c_boost; 0 = static priority
 
     input  wire                       hr_ready,
     input  wire                       hr_init_done,
@@ -66,11 +69,13 @@ module hyperram_ports_if #(
         .PORT_ADDR_WIDTH  (PORT_ADDR_WIDTH),
         .PORT_BASE_ADDR   (PORT_BASE_ADDR),
         .PORT_BURST_WORDS (PORT_BURST_WORDS),
-        .WIDE_WR_PORT     (WIDE_WR_PORT)
+        .WIDE_WR_PORT     (WIDE_WR_PORT),
+        .WIDE_MERGE       (WIDE_MERGE),
+        .BOOST_ABOVE      (BOOST_ABOVE)
     ) u_core (
         .clk (clk), .rst_n (rst_n),
         .c_rd (c_rd), .c_wr (c_wr), .c_burst (c_burst), .c_addr (c_addr),
-        .c_data (c_data), .c_be (c_be), .wide_wr_data_hi (wide_wr_data_hi),
+        .c_data (c_data), .c_be (c_be), .wide_wr_data_hi (wide_wr_data_hi), .c_boost (boost),
         .c_available (c_available), .c_ready (c_ready), .c_q (c_q),
         .hr_ready (hr_ready), .hr_init_done (hr_init_done),
         .hr_req (hr_req), .hr_we (hr_we), .hr_addr (hr_addr), .hr_len (hr_len),

@@ -136,7 +136,7 @@ module tb_osd_text_bank;
     ) u_ports (
         .clk (clk), .rst_n (rst_n),
         .ports (ports),
-        .wide_wr_data_hi (96'h33333333_22222222_11111111),
+        .wide_wr_data_hi (96'h33333333_22222222_11111111), .boost ('0),
         .hr_ready (hr_ready), .hr_init_done (hr_init_done),
         .hr_req (hr_req), .hr_we (hr_we), .hr_addr (hr_addr), .hr_len (hr_len),
         .hr_wdata (hr_wdata), .hr_wbe (hr_wbe),

@@ -55,6 +55,21 @@ Each board instantiates one `*_ports` arbiter with `NUM_PORTS` client ports muxe
 controller:
 
 - **Static priority — lower port index wins.** Port 0 preempts port 1, etc.
+- **Merged wide writes (`hyperram_ports` only, `WIDE_MERGE`).** The framebuffer's pixel-write
+  port queues up to four 128-bit requests; those at consecutive addresses inside one 16-word
+  block go out as a single 8, 12 or 16-word write (19 clk for 4 words, 43 for 16). Loading the
+  controller's write buffer gives way to any port that would win the pick and resumes
+  afterwards, so a higher port never waits longer than the write itself. On the a2mega
+  PSRAM-spine cores (`WIDE_MERGE = 4`) the pixel writes went from 34 % of the spine to 20 %.
+  The a2p25 leaves it at 1. Bench: `sim/hyperram_ports/run.sh`.
+- **Deadline boost (`hyperram_ports` only, `c_boost` / `BOOST_ABOVE`).** While a client holds
+  its boost bit high, its waiting request is picked ahead of every port numbered `BOOST_ABOVE`
+  or higher. The a2mega PSRAM-spine cores use it for the framebuffer line read:
+  `framebuffer_1080p` (`FETCH_URGENT_LEAD = 2`) raises `fetch_urgent_o` while the line it is
+  fetching is within two lines of the display, and the read is then picked ahead of the
+  framebuffer pixel write. It stays below the shadow and GLU writes, whose FIFOs must not
+  overflow. With the fetcher at its usual lead the bit never rises. The a2p25 ties it to 0.
+  Bench: `boards/a2mega/hdl/memory/sim/run_fb_starve_sim.sh`.
 - **`PORT_BASE_ADDR[]`** gives each port its own address window (applied inside the arbiter, so
   clients address from 0). Windows must not overlap or memory aliases.
 - [`mem_if_mux`](../hdl/memory/mem_if_mux.sv) is a separate 2→1 stateless mux used where two
