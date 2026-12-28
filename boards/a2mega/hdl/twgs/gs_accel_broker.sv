@@ -255,6 +255,9 @@ module gs_accel_broker #(
                                                      // read, at its physical address, and waits (gs_accel FAR_DDR)
     parameter bit          ROM_BRAM  = 1'b0,         // FAR_DDR: ... except the ROM image, read from its block memories as
                                                      // without FAR_DDR (gs_accel ROM_BRAM)
+    parameter bit          ROM_SPLIT = 1'b0,         // NEAR, EXP_WAIT, not FAR_DDR: the ROM image's banks FC/FD (a ROM 3's) are in
+                                                     // that memory, its banks FE/FF in block memories: a far read of the
+                                                     // image's lower half is launched as an expansion read (gs_accel ROM_SPLIT)
     parameter bit          EXP_WAIT  = 1'b0,         // NEAR: the expansion banks are in a memory that makes a far read wait
                                                      // (lm_rwait_i).  A fast step waits in place; a native step's socket
                                                      // cycle is not taken as complete until the byte is there (the cycle,
@@ -1156,7 +1159,9 @@ module gs_accel_broker #(
     assign nm_lfill_o = NEAR & NEAR_LINE & nfill_r;
     // the far read of this step is a read of the memory at the expansion port: an
     // expansion bank's; with FAR_DDR every far read, except (ROM_BRAM) the ROM image's
-    wire far_x = FAR_DDR ? ~(ROM_BRAM & ml_isrom) : (~ml_isrom & (|ml_phys[23:17]));
+    // (ROM_SPLIT: ... and the ROM image's lower half's, banks FC/FD - bit 17 of the image's
+    // address is 1 in banks FE/FF and in every read of a ROM 01's)
+    wire far_x = FAR_DDR ? ~(ROM_BRAM & ml_isrom) : ml_isrom ? (ROM_SPLIT & ~ml_rom[17]) : (|ml_phys[23:17]);
     assign lm_risrom_o = ml_isrom;
     // (the cheap view's tag against the tag read at the launch: a write of the cheap view
     // is decided in its first clk like a read)
@@ -1692,6 +1697,7 @@ module gs_accel_broker #(
     initial if (FAR_CLKS != 1 && !(NEAR && FAR_CLKS == 2)) $fatal(1, "gs_accel_broker: FAR_CLKS is 1, or 2 with NEAR");
     initial if (FAR_DDR && !(NEAR && EXP_WAIT)) $fatal(1, "gs_accel_broker: FAR_DDR needs NEAR and EXP_WAIT");
     initial if (ROM_BRAM && !FAR_DDR) $fatal(1, "gs_accel_broker: ROM_BRAM is a variant of FAR_DDR");
+    initial if (ROM_SPLIT && (FAR_DDR || !(NEAR && EXP_WAIT && ROM_LO))) $fatal(1, "gs_accel_broker: ROM_SPLIT needs NEAR, EXP_WAIT and ROM_LO, without FAR_DDR");
 
     assign lm_rexp_o   = rexp_r;
     assign nm_ren_hi_o = NEAR & NEAR_SPLIT & ~dec_ok;         // the first clk of a step

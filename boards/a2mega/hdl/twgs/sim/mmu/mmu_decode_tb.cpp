@@ -42,7 +42,7 @@ static void apply(const In& s, Dut& d)
     dut->we         = s.we;
     dut->vpb_n      = s.vpb_n;
     dut->rom_select = s.rom_select;
-    dut->rom_lo     = 1;              // (the image holds banks FC/FD: what the reference model has)
+    dut->rom_lo     = !s.rom_hi_only; // (whether the image holds a ROM 3's banks FC/FD)
     dut->LCRAM2     = s.LCRAM2;
     dut->RDROM      = s.RDROM;
     dut->LC_WE      = s.LC_WE;
@@ -298,6 +298,7 @@ int main(int argc, char** argv)
             s.INTCXROM = h & 2; s.SLOTC3ROM = h & 4; s.INTC8ROM = h & 8;
             s.ROMBANK  = (h & 0x30) == 0x30;
             s.cxrom_local = h & 0x40;
+            s.rom_hi_only = h & 0x80;
             s.exp_banks = (h & 0x80) ? 126 : ((h >> 16) & 0x7F) % 127;
             for (uint8_t b : banks) {
                 s.bank = b;

@@ -97,6 +97,12 @@ module gs_accel #(
                                          // word, written by the ROM copy as without FAR_DDR); banks 00/01 alone are in the
                                          // memory at the m_* port.  A ROM line miss then costs the block memories' two clks,
                                          // not the port's round trip (the benchmark's SANE tests, 2026-11-29)
+    parameter bit ROM_SPLIT  = 1'b0,     // EXP_DDR, NEAR_LINE, not FAR_DDR: a ROM 3's banks FC/FD are in the memory at the m_*
+                                         // port, at FC0000 (above the 8 MB the expansion banks and the Mega II copy have of
+                                         // it), and its banks FE/FF in the image's block RAM as a ROM 01's are: the ROM copy
+                                         // writes each half where it lives, a far read of FC/FD is an expansion read and
+                                         // waits for the port, a far read of FE/FF is the block memories'.  The image holds
+                                         // a ROM 3 whole with a ROM 01's block RAM.
     parameter bit SLOW_COPY  = 1'b0,     // EXP_DDR: a copy of the Mega II's RAM below $C000 (banks E0/E1) in the expansion
                                          // memory, in the 128K below its bank 02 that nothing else uses; cfg_slow_i then
                                          // has reads of that RAM served from the copy (gs_accel_broker SLOW_COPY)
@@ -200,7 +206,7 @@ module gs_accel #(
     localparam int STEP_CLKS = 2, ADDR_CLKS = 2, SLOW_CLKS = 3;
     localparam int NEAR_AW = 14, NTW = NEAR_KW + 2;
     localparam int ROM_BLKS = ROM3 ? 16 : 8;
-    localparam bit ROM_LO   = ROM3 | (FAR_DDR & ~ROM_BRAM);     // the image holds banks FC/FD
+    localparam bit ROM_LO   = ROM3 | (FAR_DDR & ~ROM_BRAM) | ROM_SPLIT;     // the image holds banks FC/FD
     localparam int ROM_SELW = $clog2(ROM_BLKS);
     localparam int RAM_BLKS = (EXP_BANKS == 2 && !EXP_DDR) ? 16 : 8;      // 16K x 1 blocks per data bit: banks 00/01 (and 02/03)
     localparam int RAM_SELW = $clog2(RAM_BLKS);
@@ -270,12 +276,22 @@ module gs_accel #(
     // was given while the card was being loaded again without a power cycle.)
     // Reads come from the copy when asked, where card memory is in effect - in fast
     // mode, and in paced mode, where each is compared with the socket's byte.
-    logic        slow_whole;
+    // (A ROM 3 shadows text page 2, and which ROM the machine has is known from its
+    // first ROM copy on: a write in $0800-$0BFF of banks 00/01 before that was taken
+    // as a ROM 01's and not stored in the copy.  If the machine then turns out to be a
+    // ROM 3 the copy is not whole, as after a write lost from the queue: until the
+    // machine's next reset, which finds the card knowing its ROM.  Found in the bench
+    // with a ROM 3 machine, 2026-12-27.)
+    logic        slow_whole, tp2_unk;
     wire         slow    = SLOW_COPY & cfg_slow_i & slow_whole & ~x_ovf & cardmem;
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n)          slow_whole <= 1'b0;
         else if (x_ovf)      slow_whole <= 1'b0;
         else if (!cpu_rst_n) slow_whole <= SLOW_COPY & exp_ready_i;
+        else if (rom3 & tp2_unk) slow_whole <= 1'b0;
+        if (!rst_n)          tp2_unk <= 1'b0;
+        else if (!cpu_rst_n) tp2_unk <= 1'b0;
+        else if (SLOW_COPY & lm_wen[0] & ~rom3 & (lm_waddr[23:17] == 7'd0) & (lm_waddr[15:10] == 6'b000010)) tp2_unk <= 1'b1;
     end
     // (cxrom goes straight into the decode of the step in progress: it is taken only
     // while no step is, with the core in reset or held - so at /RES and at a ROM copy)
@@ -365,7 +381,7 @@ module gs_accel #(
 
     gs_accel_broker #(.STEP_CLKS(STEP_CLKS), .ADDR_CLKS(ADDR_CLKS), .SLOW_CLKS(SLOW_CLKS), .DATA_LATE(1'b1), .RA_COPIES(8), .CE_COPIES(8),
                       .NEAR(1'b1), .NEAR_AW(NEAR_AW), .NEAR_KW(NEAR_KW), .ROM_LO(ROM_LO), .FAR_CLKS(2), .WEN_ONE(1'b1),
-                      .EXP_WAIT(EXP_DDR), .FAR_DDR(FAR_DDR), .ROM_BRAM(ROM_BRAM), .NEAR_SPLIT(NEAR_SPLIT), .NEAR_LINE(NEAR_LINE), .SLOW_COPY(SLOW_COPY)) u_brk (
+                      .EXP_WAIT(EXP_DDR), .FAR_DDR(FAR_DDR), .ROM_BRAM(ROM_BRAM), .ROM_SPLIT(ROM_SPLIT), .NEAR_SPLIT(NEAR_SPLIT), .NEAR_LINE(NEAR_LINE), .SLOW_COPY(SLOW_COPY)) u_brk (
         .clk(clk), .rst_n(rst_n),
         .native_i(~fast), .mem_bypass_i(~cardmem),
         .rom3_i(rom3), .cxrom_local_i(cxrom), .exp_banks_i(7'(EXP_BANKS)), .slow_local_i(slow),
@@ -464,6 +480,8 @@ module gs_accel #(
     // ---- the ROM image, through the socket
     // the ROM image is in the memory at the m_* port (FAR_DDR, unless ROM_BRAM keeps it in block RAM)
     localparam bit ROM_DDR = FAR_DDR & ~ROM_BRAM;
+    // ... or its banks FC/FD alone are (ROM_SPLIT): a byte of the copy goes there if its address is theirs
+    localparam bit ROM_X   = ROM_DDR | ROM_SPLIT;
     logic        rom_we;
     logic [17:0] rom_wa;
     logic [7:0]  rom_wd;
@@ -474,7 +492,7 @@ module gs_accel #(
         .start_i(copy_start), .ready_i(enabled & running),
         .hold_o(hold), .idle_a_o(idle_a), .held_i(held), .idle_stb_i(idle_stb), .idle_d_i(idle_d),
         .nm_flush_o(nm_flush), .nm_flush_idx_o(nm_flush_idx),
-        .rom_we_o(rom_we), .rom_wa_o(rom_wa), .rom_wd_o(rom_wd), .wbusy_i(ROM_DDR & x_wbusy),
+        .rom_we_o(rom_we), .rom_wa_o(rom_wa), .rom_wd_o(rom_wd), .wbusy_i(ROM_X & x_wbusy),
         .busy_o(copy_busy), .valid_o(rom_valid), .usable_o(rom_ok), .sum_o(rom_sum), .copies_o(rom_copies),
         .rom3_o(rom3), .ver_o(rom_ver), .id_ok_o(rom_id_ok)
     );
@@ -567,7 +585,7 @@ module gs_accel #(
                                   .re_i(lm_ren[w]), .ra_i({lm_ram_ra[13:4], 1'b0}), .q_o(ram_q[k]));
             end
             for (genvar k = 0; k < (ROM_DDR ? 0 : ROM_BLKS); k++) begin : g_rblk
-                wire we = rom_we && rom_wa[14 +: ROM_SELW] == ROM_SELW'(k) && rom_wa[3:1] == 3'(w);
+                wire we = rom_we && rom_wa[14 +: ROM_SELW] == ROM_SELW'(k) && rom_wa[3:1] == 3'(w) && (!ROM_SPLIT || rom_wa[17]);
                 gs_bram16be mrom (.clk(clk), .wa_i(rom_wa[13:4]), .we_i({we & rom_wa[0], we & ~rom_wa[0]}), .wd_i({2{rom_wd}}),
                                   .re_i(lm_ren[w]), .ra_i({lm_rom_ra[13:4], 1'b0}), .q_o(rom_q[k]));
             end
@@ -577,14 +595,14 @@ module gs_accel #(
         // (FAR_DDR: every far byte and line is the expansion memory's - ROM_BRAM: the ROM's
         // are its block memories' still)
         assign lm_ram_rdata = x_rsel ? x_rdata : (ram_line[8*far_lo +: 8] ^ {8{far_bad}});
-        assign lm_rom_rdata = (ROM_DDR & x_rsel) ? x_rdata : (rom_line[8*far_lo +: 8] ^ {8{far_bad}});
+        assign lm_rom_rdata = (ROM_X & x_rsel) ? x_rdata : (rom_line[8*far_lo +: 8] ^ {8{far_bad}});
         // The line a miss is filled with, through a register: the far memories' two
         // thousand outputs are muxed wherever they are, and what reaches the near
         // memory's blocks, beside the core, is 128 registers' worth.  The far data has
         // its two clks to this register as it has to the broker's alt_q, and the fill is
         // a clk and more after that (it is made the clk before the step ends).
         logic [127:0] fline_q;
-        always_ff @(posedge clk) fline_q <= ((ROM_DDR & x_rsel) ? x_rline : lm_risrom ? rom_line : x_rsel ? x_rline : ram_line) ^ {128{far_bad}};
+        always_ff @(posedge clk) fline_q <= ((ROM_X & x_rsel) ? x_rline : lm_risrom ? rom_line : x_rsel ? x_rline : ram_line) ^ {128{far_bad}};
         assign far_line = fline_q;
     end else begin : g_far8
         assign far_line = '0;
@@ -636,6 +654,7 @@ module gs_accel #(
         initial if (NEAR_AW != 14) $fatal(1, "gs_accel: NEAR_LINE is 1K lines of sixteen bytes (NEAR_AW = 14)");
         initial if (FAR_DDR && !(EXP_DDR && NEAR_LINE)) $fatal(1, "gs_accel: FAR_DDR needs EXP_DDR and NEAR_LINE");
         initial if (ROM_BRAM && !FAR_DDR) $fatal(1, "gs_accel: ROM_BRAM is a variant of FAR_DDR");
+        initial if (ROM_SPLIT && (FAR_DDR || ROM3 || !(EXP_DDR && NEAR_LINE))) $fatal(1, "gs_accel: ROM_SPLIT needs EXP_DDR and NEAR_LINE, without FAR_DDR or ROM3");
         for (genvar w = 0; w < 8; w++) begin : g_nb
             wire [NEAR_AW-1:0] ra = (w % 2) ? cpu_na_b[NEAR_AW-1:0] : nm_ra;
             wire         wsel = nm_lfill | (nm_dwen & (nm_wa[3:1] == 3'(w)));
@@ -709,15 +728,17 @@ module gs_accel #(
         // memories' sake): at the image's physical address, while the core is held
         logic        rom_we_q;
         always_ff @(posedge clk) rom_we_q <= rom_we;
-        wire        rc_wr    = ROM_DDR & rom_we & ~rom_we_q;
+        wire        rc_wr    = (ROM_DDR | (ROM_SPLIT & ~rom_wa[17])) & rom_we & ~rom_we_q;
         wire        x_wr     = lm_wen[0] & (FAR_DDR | (|lm_waddr[23:17]));
         // Without FAR_DDR the memory is 8 MB with the Mega II copy in its first 128K; with it
         // the address is the physical one (the ROM image at FC0000 + the ROM address, which
         // puts ROM 01 at FE0000)
         wire [23:0] x_ra     = FAR_DDR ? (lm_risrom ? {6'b111111, lm_rom_ra[17:0]} : lm_raddr[23:0]) :
+                               (ROM_SPLIT & lm_risrom) ? {7'b1111110, lm_rom_ra[16:0]} :
                                x_slow_r ? {7'd0, lm_raddr[16:0]} : {1'b0, lm_raddr[22:0]};
         wire [23:0] x_wa     = FAR_DDR ? (mir_q ? {7'h70, mir_a} : rc_wr ? {6'b111111, rom_wa[17:0]} : lm_waddr[23:0]) :
-                               mir_q ? {7'd0, mir_a} : x_slow_w ? {7'd0, lm_waddr[16:0]} : {1'b0, lm_waddr[22:0]};
+                               mir_q ? {7'd0, mir_a} : rc_wr ? {7'b1111110, rom_wa[16:0]} :
+                               x_slow_w ? {7'd0, lm_waddr[16:0]} : {1'b0, lm_waddr[22:0]};
 `ifdef VERILATOR
         always @(posedge clk) if (rst_n && mir_q && (x_wr || rc_wr || (lm_ren[0] & lm_rexp))) begin
             $display("ERROR: gs_accel: the Mega II copy's forwarded write met another request of the expansion memory @%0t", $time); $finish;

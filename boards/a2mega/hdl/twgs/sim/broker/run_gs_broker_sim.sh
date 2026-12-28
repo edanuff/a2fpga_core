@@ -18,6 +18,8 @@
 #   all       both (default; the rom suite is skipped with a notice if ROM
 #             is not set)
 # Env: OUT   work dir, default ${TMPDIR:-/tmp}/gs_broker_sim
+#      ROM3  path to a ROM 3 image (256 KB, banks FC-FF), for the rom suite's ROM 3
+#            boot (skipped with a notice if not set)
 #      ROM   path to a ROM 01 image (128 KB), e.g. the MiSTer vsim/boot1.rom
 #            built by Apple-IIgs_MiSTer/roms/Makefile; Apple ROM content is
 #            never committed
@@ -39,6 +41,13 @@ ca65 --cpu 65816 -o "$OUT/broker_test.o" -l "$OUT/broker_test.lst" "$HERE/broker
 ld65 -C "$HERE/broker_rom.cfg" -o "$OUT/broker_test.rom" -m "$OUT/broker_test.map" "$OUT/broker_test.o" || exit 1
 if [[ "$(wc -c < "$OUT/broker_test.rom" | tr -d ' ')" != "131072" ]]; then
     echo "test ROM is not 131072 bytes"; exit 1
+fi
+# ... and the same program as a ROM 3: 256 KB, banks FC-FF (-D ROM3: T31, the three bytes a
+# card tells a ROM 3 by, and banks FC/FD - broker_rom3.cfg)
+ca65 --cpu 65816 -D ROM3 -o "$OUT/broker_test3.o" -l "$OUT/broker_test3.lst" "$HERE/broker_test.s" || exit 1
+ld65 -C "$HERE/broker_rom3.cfg" -o "$OUT/broker_test3.rom" -m "$OUT/broker_test3.map" "$OUT/broker_test3.o" || exit 1
+if [[ "$(wc -c < "$OUT/broker_test3.rom" | tr -d ' ')" != "262144" ]]; then
+    echo "ROM 3 test ROM is not 262144 bytes"; exit 1
 fi
 
 # ---------------------------------------------------------------- builds
@@ -106,6 +115,12 @@ build b105_2g +define+CLK105 -GNEAR_KW=9 -GACC_EXP=126 -GEXP_DDR=1 -GNEAR_LINE=1
 # runs again as h_ and i_
 build b105_2h +define+CLK105 -GNEAR_KW=9 -GACC_EXP=126 -GEXP_DDR=1 -GNEAR_LINE=1 -GSLOW_COPY=1 -GFAR_DDR=1 -GROM_BRAM=1 "${NEARX[@]}" & p23=$!
 build b105_2i +define+CLK105 -GNEAR_KW=9 -GACC_EXP=126 -GEXP_DDR=1 -GNEAR_LINE=1 -GSLOW_COPY=1 -GFAR_DDR=1 -GROM_BRAM=1 -GROM_PRESET=0 "${NEARX[@]}" & p24=$!
+# ... and (b105_2p / b105_2j) the board build's memories as they are now: the b105_2t / b105_2k
+# pair with a ROM 3's banks FC/FD in the expansion memory at FC0000 and its banks FE/FF in the
+# image's block RAM (ROM_SPLIT) - the u_ and k_ runs again as p_s / j_s with a ROM 01, and
+# (b105_2j, and b105_2g and b105_2k beside it) the copy runs with the ROM 3 test ROM
+build b105_2p +define+CLK105 -GNEAR_KW=9 -GACC_EXP=126 -GEXP_DDR=1 -GNEAR_LINE=1 -GSLOW_COPY=1 -GROM_SPLIT=1 "${NEARX[@]}" & p25=$!
+build b105_2j +define+CLK105 -GNEAR_KW=9 -GACC_EXP=126 -GEXP_DDR=1 -GNEAR_LINE=1 -GSLOW_COPY=1 -GROM_SPLIT=1 -GROM_PRESET=0 "${NEARX[@]}" & p26=$!
 # ... and (b105_2a) with gs_accel's trace of the socket's cycles in it (gs_accel_trace, the trace
 # build): the pins must still be the design's in every clk, and every entry the cycle the machine saw
 build b105_2a +define+CLK105 -GNEAR_KW=9 -GACC_EXP=126 -GEXP_DDR=1 -GNEAR_LINE=1 -GSLOW_COPY=1 -GACC_TRACE=1 +define+ACC_TRACE_TB "${NEARX[@]}" & p20=$!
@@ -136,6 +151,8 @@ wait $p21 || { echo "verilator FAILED (b105_2f) - see $OUT/verilate_b105_2f.log"
 wait $p22 || { echo "verilator FAILED (b105_2g) - see $OUT/verilate_b105_2g.log"; grep -E "%Error|error:" "$OUT/verilate_b105_2g.log" | head -20; bfail=1; }
 wait $p23 || { echo "verilator FAILED (b105_2h) - see $OUT/verilate_b105_2h.log"; grep -E "%Error|error:" "$OUT/verilate_b105_2h.log" | head -20; bfail=1; }
 wait $p24 || { echo "verilator FAILED (b105_2i) - see $OUT/verilate_b105_2i.log"; grep -E "%Error|error:" "$OUT/verilate_b105_2i.log" | head -20; bfail=1; }
+wait $p25 || { echo "verilator FAILED (b105_2p) - see $OUT/verilate_b105_2p.log"; grep -E "%Error|error:" "$OUT/verilate_b105_2p.log" | head -20; bfail=1; }
+wait $p26 || { echo "verilator FAILED (b105_2j) - see $OUT/verilate_b105_2j.log"; grep -E "%Error|error:" "$OUT/verilate_b105_2j.log" | head -20; bfail=1; }
 [[ $bfail -ne 0 ]] && exit 1
 
 # ---------------------------------------------------------------- runs
@@ -314,6 +331,47 @@ if [[ "$SUITE" == "program" || "$SUITE" == "all" ]]; then
     run k_copy      b105_2k $T +mode=copy   +expect +irq +exp=126 +mbexp=126 +slow=1
     run k_copy_rst  b105_2k $T +mode=copy   +expect +irq +exp=126 +mbexp=126 +slow=2 +reset
     run k_recopy    b105_2k $T +mode=copy   +expect +irq +exp=126 +mbexp=126 +slow=1 +recopy
+    # (ROM_SPLIT) the same runs on the build with a ROM 3's banks FC/FD in the expansion memory:
+    # a ROM 01 machine must see no difference (no read of its image comes from that memory)
+    run ps_native   b105_2p $T +mode=native +expect +irq +exp=126 +mbexp=126
+    run ps_paced    b105_2p $T +mode=paced  +expect +irq +exp=126 +mbexp=126
+    run ps_fast     b105_2p $T +mode=fast   +expect +irq +exp=126 +mbexp=126
+    run ps_toggle   b105_2p $T +mode=toggle +expect +irq +exp=126 +mbexp=126 +steps=120000
+    run ps_rstw     b105_2p $T +mode=fast   +expect +irq +exp=126 +mbexp=126 +resetw
+    run ps_tst5     b105_2p $T +mode=toggle +expect +irq +exp=126 +mbexp=126 +slow=1 +stallp=5 +steps=120000
+    run ps_wb       b105_2p $T +mode=fast   +expect +irq +exp=126 +mbexp=126 +slow=2 +wbforce
+    run js_copy     b105_2j $T +mode=copy   +expect +irq +exp=126 +mbexp=126
+    run js_copy_rst b105_2j $T +mode=copy   +expect +irq +exp=126 +mbexp=126 +slow=2 +reset
+    run js_recopy   b105_2j $T +mode=copy   +expect +irq +exp=126 +mbexp=126 +slow=1 +recopy
+    run js_recopy_b b105_2j $T +mode=copy   +expect +irq +exp=126 +mbexp=126 +recopy +recopyat=20014
+    # ... and a ROM 3 machine (the 256 KB test ROM): the card reads which ROM it is, copies
+    # all four banks - FC/FD into the expansion memory, FE/FF into block RAM - and T31 and the
+    # loop read and run banks FC/FD from the card.  The program writes text page 2 before the
+    # first copy, so the copy of Mega II RAM is not whole until a reset (the _rst runs: reads
+    # come from it afterwards)
+    T3="+rom=$OUT/broker_test3.rom"
+    run s3_copy     b105_2j $T3 +mode=copy  +expect +irq +exp=126 +mbexp=126
+    run s3_copy_rst b105_2j $T3 +mode=copy  +expect +irq +exp=126 +mbexp=126 +reset
+    run s3_recopy   b105_2j $T3 +mode=copy  +expect +irq +exp=126 +mbexp=126 +recopy
+    run s3_recopy_b b105_2j $T3 +mode=copy  +expect +irq +exp=126 +mbexp=126 +recopy +recopyat=20014
+    run s3_recopy_c b105_2j $T3 +mode=copy  +expect +irq +exp=126 +mbexp=126 +recopy +recopyat=20021
+    run s3_recopy_d b105_2j $T3 +mode=copy  +expect +irq +exp=126 +mbexp=126 +recopy +recopyat=20105
+    run s3_recopy_hs b105_2j $T3 +mode=copy +expect +irq +exp=126 +mbexp=126 +recopy +holdstall
+    run s3_slow     b105_2j $T3 +mode=copy  +expect +irq +exp=126 +mbexp=126 +slow=1
+    run s3_slow_rst b105_2j $T3 +mode=copy  +expect +irq +exp=126 +mbexp=126 +slow=2 +reset
+    run s3_slow_rc  b105_2j $T3 +mode=copy  +expect +irq +exp=126 +mbexp=126 +slow=1 +recopy
+    run s3_st2      b105_2j $T3 +mode=copy  +expect +irq +exp=126 +mbexp=126 +stallp=2 +steps=120000
+    # (a slow expansion memory: the copy's bytes for banks FC/FD wait for room in its queue)
+    run s3_xslow    b105_2j $T3 +mode=copy  +expect +irq +exp=126 +mbexp=126 +xgap=40 +xlat=90 +steps=120000
+    run f3_xslow    b105_2g $T3 +mode=copy  +expect +irq +exp=126 +mbexp=126 +xgap=40 +xlat=90 +steps=120000
+    # ... the same machine with the whole image in the expansion memory (FAR_DDR)
+    run f3_copy     b105_2g $T3 +mode=copy  +expect +irq +exp=126 +mbexp=126
+    run f3_copy_rst b105_2g $T3 +mode=copy  +expect +irq +exp=126 +mbexp=126 +slow=2 +reset
+    run f3_recopy   b105_2g $T3 +mode=copy  +expect +irq +exp=126 +mbexp=126 +slow=1 +recopy
+    # ... and on a build whose image has no room for banks FC/FD: they are socket cycles
+    run k3_copy     b105_2k $T3 +mode=copy  +expect +irq +exp=126 +mbexp=126
+    run k3_copy_rst b105_2k $T3 +mode=copy  +expect +irq +exp=126 +mbexp=126 +slow=2 +reset
+    run k3_recopy   b105_2k $T3 +mode=copy  +expect +irq +exp=126 +mbexp=126 +slow=1 +recopy
     # (FAR_DDR) the same runs with banks 00/01 and the ROM image on the expansion memory
     run fd_native    b105_2f $T +mode=native +expect +irq +exp=126 +mbexp=126
     run fd_paced     b105_2f $T +mode=paced  +expect +irq +exp=126 +mbexp=126
@@ -518,6 +576,22 @@ if [[ "$SUITE" == "rom" || "$SUITE" == "all" ]]; then
         run o_fast      b110_2l $R +mode=fast   +exp=2
         run o_fast_cx   b110_2l $R +mode=fast   +exp=2 +cxrom=1
         run o_copy      b110_2m $R +mode=copy
+        # (ROM_SPLIT: the same boot on the build with room for a ROM 3's banks FC/FD)
+        run ms_fast     b105_2p $R +mode=fast   +exp=126 +mbexp=126
+        run ms_copy     b105_2j $R +mode=copy   +exp=126 +mbexp=126 +slow=1
+        # ... and a ROM 3 image booted where one is given: the card reads which ROM it is at the
+        # copy.  With its banks FC/FD the socket's (n3_sock), in the expansion memory beside
+        # banks FE/FF in block RAM (n3_split) and with the whole image there (n3_far)
+        if [[ -n "${ROM3:-}" && -f "${ROM3:-}" ]]; then
+            DO_ROM3=1
+            R3="+rom=$ROM3 +steps=$STEPS +wlog=wstream.txt"
+            run n3_sock     b105_2k $R3 +mode=copy  +exp=126 +mbexp=126
+            run n3_split    b105_2j $R3 +mode=copy  +exp=126 +mbexp=126
+            run n3_split_c  b105_2j $R3 +mode=copy  +exp=126 +mbexp=126 +slow=1
+            run n3_far      b105_2g $R3 +mode=copy  +exp=126 +mbexp=126
+        else
+            echo "NOTE: ROM3 not set - the ROM 3 boot is skipped"
+        fi
     elif [[ "$SUITE" == "rom" ]]; then
         echo "rom suite: set ROM=<path to a 128 KB ROM 01 image>"; exit 1
     else
@@ -564,12 +638,15 @@ fi
 if [[ $DO_ROM -eq 1 ]]; then
     same "ROM 01 boot ($STEPS steps)" r_native r_paced r_fast r_fast_cx r_fast100 r_f816 r_dl108 r_dl100 r_dx100 r_dx108 r_dx110 r_copy
     same "ROM 01 boot, two expansion banks ($STEPS steps)" s_native s_fast t_paced t_fast
-    same "ROM 01 boot, 126 expansion banks ($STEPS steps)" m_native m_paced m_fast m_copy m_fast_c m_fast_sw m_paced_c m_copy_c m_rules
+    same "ROM 01 boot, 126 expansion banks ($STEPS steps)" m_native m_paced m_fast m_copy m_fast_c m_fast_sw m_paced_c m_copy_c m_rules ms_fast ms_copy
     same "ROM 01 boot, the line memory on block RAM ($STEPS steps)" o_native o_fast o_fast_cx
     same "ROM 01 boot, the line memory, no expansion ($STEPS steps)" r_native o_copy
 fi
+if [[ ${DO_ROM3:-0} -eq 1 ]]; then
+    same "ROM 3 boot, 126 expansion banks ($STEPS steps)" n3_sock n3_split n3_split_c n3_far
+fi
 for n in "${NAMES[@]}"; do
-    case "$n" in d*|e_dl*|r_dl*|x*|y*|z*|w*|v*|c_*|e_dx*|r_dx*|e_copy|r_copy|f_*|s_*|g_*|t_*|u_*|m_*|l_*|o_*|k_*|j_*|q_*|a_*) grep -E '^---- (local reads|near memory|step lengths|ROM copy|gs_accel|expansion memory|copy of Mega II|speed rules)' "$OUT/$n/sim.log" | sed "s/^---- /$n: /" ;; esac
+    case "$n" in d*|e_dl*|r_dl*|x*|y*|z*|w*|v*|c_*|e_dx*|r_dx*|e_copy|r_copy|f_*|s_*|g_*|t_*|u_*|m_*|l_*|o_*|k_*|j_*|q_*|a_*|ps_*|js_*|s3_*|f3_*|k3_*|ms_*|n3_*) grep -E '^---- (local reads|near memory|step lengths|ROM copy|ROM 3|gs_accel|expansion memory|copy of Mega II|speed rules)' "$OUT/$n/sim.log" | sed "s/^---- /$n: /" ;; esac
 done
 for n in "${NAMES[@]}"; do
     grep -E '^---- socket timing' "$OUT/$n/sim.log" | sed "s/^---- /$n: /"
