@@ -75,6 +75,15 @@ module framebuffer_1080p #(
     // 1080p against a ~25 us line fetch (RESOURCE_AUDIT B3); 8 was the
     // DDR3-era sizing and stays the default for the a2mega.
     parameter LINE_BANKS = 8,
+    // Line-fetch deadline boost. 0 (default) = off: fetch_urgent_o stays low
+    // and nothing below changes. N > 0: while the fetcher is working on a
+    // line no more than N lines ahead of the one on the display,
+    // fetch_urgent_o is high and the fetch no longer stands aside for a
+    // nearly full pixel-write FIFO. The board top hands fetch_urgent_o to
+    // the memory arbiter to lift the read port over the ports that crowd it
+    // out (hyperram_ports c_boost). With the fetcher at its usual
+    // LINE_BANKS-1 lines of lead the signal never rises.
+    parameter int FETCH_URGENT_LEAD = 0,
     // Scan a source taller than TALL_MIN_HEIGHT lines out 4 times per line
     // instead of 5. The vertical tracker opens the picture at raster line
     // v_border and starts fetching PREFETCH_LEAD_LINES before it, so it
@@ -144,6 +153,8 @@ module framebuffer_1080p #(
     output logic [7:0]  dbg_line_not_ready_o,  // Display line-starts before line fully fetched
     output logic [7:0]  dbg_line_lag_max_o,    // Max display-vs-fetched line lag per frame
     output logic [7:0]  dbg_ready_phase_err_o, // Read ready pulses outside FETCH_RUN
+    output logic        fetch_urgent_o,        // Line fetch is within FETCH_URGENT_LEAD lines
+                                               // of the display (see the parameter)
     output logic        fetch_active_o,        // High while line fetch issues bursts
                                                // (pipelined-DOC issue gating hint)
     output logic [7:0]  dbg_vsync_raw_o,       // Raw fb_vsync pulses seen in this frame
@@ -848,6 +859,29 @@ module framebuffer_1080p #(
         (display_fb_line_w + 9'(LINE_BANKS)) : 9'(LINE_BANKS);
     wire prefetch_ok_w = (next_fetch_line_w < prefetch_limit_w);
 
+    // Deadline boost (FETCH_URGENT_LEAD): the line being fetched is at most
+    // that many lines ahead of the display line. Only inside the active
+    // area: the prefetch of the first LINE_BANKS lines in the approach
+    // window is not urgent, and counting it so (tried) made the pixel-write
+    // FIFO overflow with no CPU load at all.
+    // A CPU writing the screen at the full bus rate with writes that do not
+    // merge (one memory transaction per byte) fills the spine: the pixel
+    // writes back up, the fetch stood aside for their FIFO and lost the
+    // picks to them as well (they are the port above it), and the display read line-buffer
+    // banks still holding line L-8 (a2mega, 2026-12-27; the 12-12 coalescing
+    // in apple_memory covers only runs of adjacent bytes).
+    reg  fetch_urgent_r;
+    wire fetch_urgent_w = (FETCH_URGENT_LEAD != 0) &&
+                          (fetch_state_r == FETCH_RUN) &&
+                          display_in_active_w &&
+                          ({1'b0, last_fetched_line_r} <=
+                           {1'b0, display_fb_line_w} + 10'(FETCH_URGENT_LEAD));
+    always @(posedge clk or negedge rst_n_clk) begin
+        if (!rst_n_clk) fetch_urgent_r <= 1'b0;
+        else            fetch_urgent_r <= fetch_urgent_w;
+    end
+    assign fetch_urgent_o = fetch_urgent_r;
+
     // Issue-side burst sizing and occupancy guard. The occupancy check
     // bounds (rd_fifo fill + beats in flight + this burst) to the rd_fifo
     // depth so response beats can never be dropped on a full rd_fifo.
@@ -867,7 +901,7 @@ module framebuffer_1080p #(
                       issue_pending_w &&
                       (SERIALIZE_FETCH == 0 || in_flight_beats_r == 4'd0) &&
                       (issue_spacing_r == 4'd0) &&
-                      !fifo_busy_w &&
+                      (!fifo_busy_w || fetch_urgent_r) &&
                       fb_read_port.available &&
                       ({1'b0, rd_fifo_count} + {2'b0, in_flight_beats_r} +
                        {2'b0, issue_beats_w} <= 6'(RD_FIFO_DEPTH));

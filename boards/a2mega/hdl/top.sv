@@ -635,7 +635,19 @@ module top #(
     localparam SHADOW_READ_PORT  = 1;
     localparam SHADOW_WRITE_PORT = 2;
     localparam GLU_MEM_PORT      = 3;
+    // Line-fetch deadline boost (2026-12-27, the 8-line-stale fragments
+    // under a game's compiled tile routines in FAST mode: column-major
+    // 16-bit stores, which the apple_memory coalescing cannot merge, at one
+    // memory transaction per bus cycle). While the fetch is within this
+    // many lines of the display, framebuffer_1080p raises fetch_urgent_o,
+    // stops standing aside for the pixel-write FIFO, and u_hr_ports picks
+    // the FB read ahead of the FB write. It stays BELOW the shadow and GLU
+    // writes: lifted over the shadow writes as well it cured the rows just
+    // the same but the shadow write FIFO overflowed (a dropped screen byte
+    // is permanent). Bench: boards/a2mega/hdl/memory/sim/run_fb_starve_sim.sh.
+    localparam FB_URGENT_LEAD    = 2;
 `else
+    localparam FB_URGENT_LEAD    = 0;   // DDR3 spine: unchanged
     localparam SHADOW_READ_PORT  = 0;
     localparam SHADOW_WRITE_PORT = 1;
     localparam DOC_MEM_PORT      = 2;
@@ -645,6 +657,7 @@ module top #(
     localparam FB_READ_PORT    = 5;
     localparam DBG_MEM_PORT      = 6;
     localparam NUM_DDR3_PORTS    = 7;
+    wire fb_fetch_urgent_w;     // framebuffer_1080p fetch_urgent_o (FB_URGENT_LEAD)
 
     // DDR3 memory map — word address offsets (32-bit word addressing)
     // Applied per-port inside ddr3_ports via PORT_BASE_ADDR parameter.
@@ -1856,11 +1869,16 @@ module top #(
         .NUM_PORTS        (NUM_DDR3_PORTS),
         .PORT_BASE_ADDR   (HR_PORT_BASES_7),
         .PORT_BURST_WORDS (HR_PORT_BURSTS_7),
-        .WIDE_WR_PORT     (FB_WRITE_PORT)
+        .WIDE_WR_PORT     (FB_WRITE_PORT),
+        // up to four queued pixel-write requests (16 words) per transaction:
+        // 34 % of the spine for the pixel writes became 20 % (2026-12-27)
+        .WIDE_MERGE       (4),
+        .BOOST_ABOVE      (FB_WRITE_PORT)
     ) u_hr_ports (
         .clk (clk_logic_w), .rst_n (hr_rst_n_w),
         .ports (ddr3_mem_ports),
         .wide_wr_data_hi (fb_wide_data_hi_w),
+        .boost (7'(fb_fetch_urgent_w) << FB_READ_PORT),
         .hr_ready (hr_ready_w), .hr_init_done (hr_init_done_w),
         .hr_req (hr_req_w), .hr_we (hr_we_w), .hr_addr (hr_addr_w), .hr_len (hr_len_w),
         .hr_wdata (hr_wdata_w), .hr_wbe (hr_wbe_w),
@@ -1923,7 +1941,8 @@ module top #(
     framebuffer_1080p #(
         .COLOR_BITS(18),
         .FB_READ_BURST_WORDS(8),
-        .TEST_PATTERN(0)
+        .TEST_PATTERN(0),
+        .FETCH_URGENT_LEAD(FB_URGENT_LEAD)
     ) u_framebuffer (
         .clk              (clk_logic_w),
         .clk_pixel        (clk_pixel_w),
@@ -1967,6 +1986,7 @@ module top #(
         .dbg_line_lag_max_o      (fb_dbg_line_lag_max_w),
         .dbg_ready_phase_err_o   (fb_dbg_ready_phase_err_w),
         .fetch_active_o          (fb_fetch_active_w),
+        .fetch_urgent_o          (fb_fetch_urgent_w),
         .dbg_vsync_raw_o         (),
         .dbg_frame_start_accept_o(),
         .dbg_frame_start_reject_o(),
