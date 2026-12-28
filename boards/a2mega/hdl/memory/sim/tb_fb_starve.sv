@@ -26,7 +26,26 @@
 // framebuffer's write FIFO dropped: with the spine full the boost moves the
 // shortage there, from whole lines shown 8 lines out of place to 8-pixel
 // groups that keep their last frame's content.
+//
+// 2026-12-28: -DP25 runs the a2p25 IIgs core's configuration of the same
+// chain (boards/a2p25/hdl/top.sv: the same apple_memory, port order and
+// HyperRAM timing; 4 line-buffer banks instead of 8, the 2088 x 1111 raster
+// at 138.857 MHz, TRK_ADVANCE_X 1984).
 `timescale 1ns / 1ps
+
+`ifdef P25
+`define H_TOT     2088
+`define V_TOT     1111
+`define PIX_HALF  3.6008
+`define BANKS     4
+`define TRK_X     1984
+`else
+`define H_TOT     2200
+`define V_TOT     1125
+`define PIX_HALF  3.367
+`define BANKS     8
+`define TRK_X     2048
+`endif
 
 module tb_fb_starve;
     localparam NP = 7;
@@ -48,7 +67,7 @@ module tb_fb_starve;
     logic clk = 1'b0;
     always #9.259 clk = ~clk;
     logic clk_pixel = 1'b0;
-    always #3.367 clk_pixel = ~clk_pixel;      // 148.5 MHz
+    always #(`PIX_HALF) clk_pixel = ~clk_pixel;   // 148.5 MHz (a2mega) or 138.857 MHz (a2p25)
     logic rst_n = 1'b0;
 
     // ------------------------------------------------------------------ bus
@@ -210,9 +229,9 @@ module tb_fb_starve;
     logic [11:0] cx = 12'd0;
     logic [10:0] cy = 11'd0;
     always @(posedge clk_pixel) begin
-        if (cx == 12'd2199) begin
+        if (cx == 12'(`H_TOT - 1)) begin
             cx <= 12'd0;
-            cy <= (cy == 11'd1124) ? 11'd0 : cy + 11'd1;
+            cy <= (cy == 11'(`V_TOT - 1)) ? 11'd0 : cy + 11'd1;
         end else
             cx <= cx + 12'd1;
     end
@@ -220,6 +239,7 @@ module tb_fb_starve;
     wire [7:0] r_o, g_o, b_o;
     wire [7:0] d_ovf, d_notready, d_lag, d_flags, d_hw, d_blocked, d_yield, d_late, d_total;
     framebuffer_1080p #(.COLOR_BITS(18), .FB_READ_BURST_WORDS(8), .TEST_PATTERN(0),
+                        .LINE_BANKS(`BANKS), .HDMI_H_TOTAL(`H_TOT), .HDMI_V_TOTAL(`V_TOT), .TRK_ADVANCE_X(`TRK_X),
                         .FETCH_URGENT_LEAD(`BOOST ? `URGENT_LEAD : 0)) u_fb (
         .clk (clk), .clk_pixel (clk_pixel), .rst_n (rst_n),
         .fb_vsync (fb_vsync), .fb_we (fb_we), .fb_data (fb_data),
@@ -316,7 +336,7 @@ module tb_fb_starve;
                 if (r_o[7:4] != 4'(row + pic_shift)) begin
                     row_wrong[phase]++;
                     cur_row_bad = 1;
-                    if (r_o[7:4] == 4'(row + pic_shift + 8)) row_stale8[phase]++;
+                    if (r_o[7:4] == 4'(row + pic_shift + 16 - `BANKS)) row_stale8[phase]++;
                     if (dump_rows)
                         $display("  ph%0d row %0d sub %0d cx %0d shows %0d (line%%16), expected %0d",
                                  phase, row, sub, cx, r_o[7:4], row % 16);
@@ -354,7 +374,7 @@ module tb_fb_starve;
 
     task automatic wait_display_frames(input int n);
         repeat (n) begin
-            @(posedge clk_pixel iff (cy == 11'd1100 && cx == 12'd0));
+            @(posedge clk_pixel iff (cy == 11'd1095 && cx == 12'd0));
         end
     endtask
 

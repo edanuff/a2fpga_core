@@ -507,6 +507,18 @@ module top #(
     localparam CORE_MEM_PORTS    = MEM_PORTS_HEAD + 4 + HAS_ENS;
     localparam DBG_MEM_PORT      = CORE_MEM_PORTS;
     localparam NUM_DDR3_PORTS    = CORE_MEM_PORTS + MEM_PEEK;   // (name kept from the a2mega: the port roles are identical)
+    // Spine headroom under scattered SHR writes (2026-12-28, as on the
+    // a2mega the day before: a game's compiled tile routines on a TransWarp
+    // GS, one memory transaction per bus cycle, showed fragments of the line
+    // 4 rows above, this board having 4 line-buffer banks).
+    // - u_hr_ports WIDE_MERGE 4: up to four queued pixel-write requests go
+    //   out as one 16-word write (34 % of the spine became 20 %).
+    // - FB_URGENT_LEAD: while the line fetch is within this many lines of
+    //   the display it stops standing aside for the pixel-write FIFO and
+    //   u_hr_ports picks the FB read ahead of the FB write.
+    // Bench: P25=1 boards/a2mega/hdl/memory/sim/run_fb_starve_sim.sh.
+    localparam FB_URGENT_LEAD    = 2;
+    wire fb_fetch_urgent_w;     // framebuffer_1080p fetch_urgent_o
 
     // DDR3 memory map — word address offsets (32-bit word addressing)
     // Applied per-port inside ddr3_ports via PORT_BASE_ADDR parameter.
@@ -1718,12 +1730,14 @@ module top #(
         .NUM_PORTS        (NUM_DDR3_PORTS),
         .PORT_BASE_ADDR   (HR_PORT_BASES_SEL[NUM_DDR3_PORTS*21-1:0]),
         .PORT_BURST_WORDS (HR_PORT_BURSTS_SEL[NUM_DDR3_PORTS*5-1:0]),
-        .WIDE_WR_PORT     (FB_WRITE_PORT)
+        .WIDE_WR_PORT     (FB_WRITE_PORT),
+        .WIDE_MERGE       (4),
+        .BOOST_ABOVE      (FB_WRITE_PORT)
     ) u_hr_ports (
         .clk (clk_logic_w), .rst_n (hr_rst_n_w),
         .ports (hr_mem_ports),
         .wide_wr_data_hi (fb_wide_data_hi_w),
-        .boost ('0),
+        .boost (NUM_DDR3_PORTS'(fb_fetch_urgent_w) << FB_READ_PORT),
         .hr_ready (hr_ready_w), .hr_init_done (hr_init_done_w),
         .hr_req (hr_req_w), .hr_we (hr_we_w), .hr_addr (hr_addr_w), .hr_len (hr_len_w),
         .hr_wdata (hr_wdata_w), .hr_wbe (hr_wbe_w),
@@ -1775,7 +1789,8 @@ module top #(
         .TALL_VSCALE4(VIDEX_ENABLE), // the 216-line Videx plane scans out x4 (864 lines)
         .HDMI_H_TOTAL(DP_H_TOTAL),
         .HDMI_V_TOTAL(DP_V_TOTAL),
-        .TRK_ADVANCE_X(1984)       // 74 past the last read address, 84+ before the earliest trigger
+        .TRK_ADVANCE_X(1984),      // 74 past the last read address, 84+ before the earliest trigger
+        .FETCH_URGENT_LEAD(FB_URGENT_LEAD)
     ) u_framebuffer (
         .clk              (clk_logic_w),
         .clk_pixel        (clk_pixel_w),
@@ -1819,6 +1834,7 @@ module top #(
         .dbg_line_lag_max_o      (fb_dbg_line_lag_max_w),
         .dbg_ready_phase_err_o   (fb_dbg_ready_phase_err_w),
         .fetch_active_o          (fb_fetch_active_w),
+        .fetch_urgent_o          (fb_fetch_urgent_w),
         .dbg_vsync_raw_o         (),
         .dbg_frame_start_accept_o(),
         .dbg_frame_start_reject_o(),

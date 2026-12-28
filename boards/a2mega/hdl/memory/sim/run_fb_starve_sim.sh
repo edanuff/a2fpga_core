@@ -11,6 +11,8 @@
 #                  transaction (default 4 = up to 16 words, as top.sv)
 #   ABOVE=<n>      hyperram_ports BOOST_ABOVE (default 4, as top.sv: over the
 #                  pixel writes only; 2 = over the shadow writes too)
+#   P25=1          the a2p25 IIgs core's framebuffer and raster (4 line banks,
+#                  2088 x 1111 at 138.857 MHz); a stale row is then line L-4
 #   +WR_FAST=<n>   clk cycles per write in the fast phase (default 53)
 #   +PATTERN=<n>   0 address order (default), 1 column-major 16-bit stores
 #                  (a compiled tile routine; the two slots do not merge these),
@@ -28,11 +30,12 @@ CO="${COALESCE:-1}"
 BOOST="${BOOST:-1}"
 LEAD="${LEAD:-2}"
 ABOVE="${ABOVE:-4}"
+P25="${P25:-0}"; P25DEF=""; [ "$P25" = 1 ] && P25DEF="-DP25"
 MERGE="${MERGE:-4}"
-OUT="${OUT:-${TMPDIR:-/tmp}/fb_starve_sim}/co${CO}_b${BOOST}_l${LEAD}_a${ABOVE}_m${MERGE}"
+OUT="${OUT:-${TMPDIR:-/tmp}/fb_starve_sim}/co${CO}_b${BOOST}_l${LEAD}_a${ABOVE}_m${MERGE}_p25${P25}"
 mkdir -p "$OUT"
 verilator --binary --timing -Wno-fatal -Wno-lint -Wno-style -Wno-MULTIDRIVEN -O3 \
-    -DSTRETCH_PCT=5 -DCOALESCE=$CO -DBOOST=$BOOST -DURGENT_LEAD=$LEAD -DABOVE=$ABOVE -DMERGE=$MERGE \
+    -DSTRETCH_PCT=5 -DCOALESCE=$CO -DBOOST=$BOOST -DURGENT_LEAD=$LEAD -DABOVE=$ABOVE $P25DEF -DMERGE=$MERGE \
     --top-module tb_fb_starve --Mdir "$OUT" -o Vtb_fb_starve \
     "$REPO/hdl/bus/a2bus_if.sv" "$REPO/hdl/memory/a2mem_if.sv" "$REPO/hdl/memory/mem_port_if.sv" \
     "$REPO/hdl/video/video_control_if.sv" "$REPO/hdl/video/pixel_stream_if.sv" \
