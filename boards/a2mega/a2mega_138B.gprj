@@ -128,6 +128,13 @@
         <File path="../../hdl/memory/mem_if_mux.sv" type="file.verilog" enable="1"/>
         <File path="../../hdl/memory/mem_port_if.sv" type="file.verilog" enable="1"/>
         <File path="../../hdl/mockingboard/mockingboard.sv" type="file.verilog" enable="1"/>
+        <File path="../../hdl/softcard/z80_softcard.sv" type="file.verilog" enable="1"/>
+        <File path="../../hdl/softcard/t80/T80_Pack.vhd" type="file.vhdl" enable="1"/>
+        <File path="../../hdl/softcard/t80/T80_MCode.vhd" type="file.vhdl" enable="1"/>
+        <File path="../../hdl/softcard/t80/T80_ALU.vhd" type="file.vhdl" enable="1"/>
+        <File path="../../hdl/softcard/t80/T80_Reg.vhd" type="file.vhdl" enable="1"/>
+        <File path="../../hdl/softcard/t80/T80.vhd" type="file.vhdl" enable="1"/>
+        <File path="../../hdl/softcard/t80/T80s.vhd" type="file.vhdl" enable="1"/>
         <File path="../../hdl/slots/slot_if.sv" type="file.verilog" enable="1"/>
         <File path="../../hdl/slots/slotmaker.sv" type="file.verilog" enable="1"/>
         <File path="../../hdl/slots/slotmaker_config_if.sv" type="file.verilog" enable="1"/>

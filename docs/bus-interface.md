@@ -1,6 +1,7 @@
 # Apple II Bus Interface
 
-> Status (2026-11-19): IIgs autodetect now sticky across Apple /RES (device reset only);
+> Status (2026-12-29): bus mastering section added with the Z80 SoftCard; the a2bridge table
+> corrected (the CPLD does have address output registers). 2026-11-19: IIgs autodetect now sticky across Apple /RES (device reset only);
 > 2026-10-25: data-mux example and `apple_bus` sharing re-read from the tops; IIgs
 > autodetect and the a2mega socket mode added.
 
@@ -47,7 +48,7 @@ strobes. `apple_bus` selects which slice of bus state to read or write:
 | Select | The core reads | The core writes |
 |---|---|---|
 | data | the current bus data byte | the byte to drive back onto the bus (card read responses) |
-| address low / high | the 16-bit bus address (two bytes) | — (the Apple drives the address during normal cycles) |
+| address low / high | the 16-bit bus address (two bytes) | the CPLD's address output register, driven onto the bus while `bus_address_oe_n` is low. `apple_bus` never writes it and holds that enable high today (see [Bus mastering](#bus-mastering-dma)) |
 | flags | `{sync, iostrb_n, iosel_n, devsel_n, m2sel, m2b0}` — the bus's native select/sync strobes plus the IIgs lines | — |
 | switches | the board DIP switches | — |
 | control | the open-drain control lines | asserts control lines (drive INH/IRQ/etc. low) |
@@ -154,6 +155,35 @@ and drops out of the mux.
 
 `apple_bus` parameters `BUS_DATA_OUT_ENABLE` / `IRQ_OUT_ENABLE` gate whether the core is allowed to
 drive data / IRQ onto the physical bus at all.
+
+## Bus mastering (DMA)
+
+One card drives the bus instead of answering it: the
+[Z80 SoftCard](peripheral-cards.md#z80-softcard--z80_softcardsv). Its port is board-neutral:
+
+| Card output | Meaning |
+|---|---|
+| `dma_n_o` | 0 = pull `/DMA` low (open drain at the pad); per Apple cycle, released every second cycle so the 6502 is clocked |
+| `rdy_n_o` | 0 = pull RDY low (open drain), for as long as the Z80 has the machine |
+| `addr_dir_o` | 1 = the address path points at the Apple bus |
+| `addr_oe_o` | 1 = drive `addr_o` and `rw_n_o` |
+| `data_oe_o`, `data_o` | write data, joined into the ordinary data-out mux at top priority |
+
+The card also takes the raw data pads (`a2_d_i`) for read data late in PHI0. Its `irq_n_i` and `nmi_n_i`
+inputs are the slot's interrupt lines for the Z80 (used only with the card's interrupt
+switches on); the a2mega and a2p25 read `a2_irq_n` back from the pad for this, so that pin is an `inout` on both.
+
+- **a2mega, a2p25 (level shifters):** wired. `FPGA_A_DIR` turns both halves of the address
+  74ALVC164245 round; R/W, `/DMA` and RDY go through the LSF0108, which is bidirectional. The four
+  ports are `IOBUF`s only when the card is in the profile.
+- **a2bridge CPLD boards (a2n20v2 family): not wired.** The CPLD can do it: it has a 16-bit
+  address output register (host selects 2 and 3), an address output enable
+  (`a2_bridge_bus_a_oe_n`) and R/W, `/DMA` and RDY among its open-drain GPIO bits. What is missing
+  is in `apple_bus`: per cycle it would have to write the two address bytes and the GPIO byte
+  through the 8-bit host port early in PHI1 (around nine logic clocks, landing the address near
+  300 ns into PHI1, against about 200 ns on the level-shifter boards) and read the data
+  register a second time late in PHI0. That is a change to the bus sampling state machine
+  every CPLD board shares, so it wants its own bench and a mbaudit / IIgs regression pass.
 
 ## Adding a new virtual card
 

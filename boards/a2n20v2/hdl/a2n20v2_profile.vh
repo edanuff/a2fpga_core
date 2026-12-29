@@ -19,6 +19,8 @@
 `define A2_FEATURE_MOCKINGBOARD   1
 `define A2_FEATURE_SUPERSERIAL    1
 
+`define A2_FEATURE_Z80_SOFTCARD   0   // Microsoft Z80 SoftCard: not wired on this board (the a2bridge host port needs bus-master states in apple_bus first; docs/peripheral-cards.md)
+
 // ---- instrumentation ----
 `define A2_INSTR_DEBUG_OVERLAY    1
 
