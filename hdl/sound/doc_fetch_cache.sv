@@ -117,7 +117,9 @@ module doc_fetch_cache #(
     wire miss_issue_w = req_i && !hit_w && mem_available_i && !q_full_w;
     wire pf_issue_w   = PREFETCH && !req_i && pf_pend_r && !pf_hit_w && mem_available_i && !q_full_w;
     assign mem_rd_o   = miss_issue_w | pf_issue_w;
-    assign mem_addr_o = req_i ? addr_i[15:2] : pf_waddr_r;
+    // without PREFETCH a read is only ever issued with req_i, so the prefetch
+    // address register and this mux are not built
+    assign mem_addr_o = (PREFETCH && !req_i) ? pf_waddr_r : addr_i[15:2];
 
     integer i;
     always_ff @(posedge clk_i) begin

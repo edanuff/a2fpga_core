@@ -122,7 +122,7 @@
         <File path="../../hdl/videx/videx_vram_psram.sv" type="file.verilog" enable="1"/>
         <File path="../a2mega/hdl/f18a/f18a_counters_fb.vhd" type="file.vhdl" enable="1"/>
         <File path="../a2mega/hdl/f18a/f18a_vga_cont_fb.vhd" type="file.vhdl" enable="1"/>
-        <File path="../../hdl/f18a/f18a_color.vhd" type="file.vhdl" enable="1"/>
+        <File path="../../hdl/f18a/f18a_color_bsram.vhd" type="file.vhdl" enable="1"/>
         <File path="../../hdl/f18a/f18a_core.vhd" type="file.vhdl" enable="1"/>
         <File path="../../hdl/f18a/f18a_cpu.vhd" type="file.vhdl" enable="1"/>
         <File path="../../hdl/f18a/f18a_div32x16.vhd" type="file.vhdl" enable="1"/>

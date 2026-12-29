@@ -75,6 +75,13 @@ module framebuffer_1080p #(
     // 1080p against a ~25 us line fetch (RESOURCE_AUDIT B3); 8 was the
     // DDR3-era sizing and stays the default for the a2mega.
     parameter LINE_BANKS = 8,
+    // 1 = the line buffer stores the 32-bit memory word (two RGB565 pixels)
+    // and the pixel side picks the half by x[0], so each read beat goes
+    // straight into the block RAM. 0 = the original shape: a 16 x 32 read
+    // FIFO in flip-flops serialises the beats into a 16-bit-wide buffer
+    // (512 FF + a 16:1 x 32 mux where there is no LUT RAM). Same blocks,
+    // same latency. Applies with TEST_PATTERN 0 only.
+    parameter LINE_BUF_WIDE = 0,
     // Line-fetch deadline boost. 0 (default) = off: fetch_urgent_o stays low
     // and nothing below changes. N > 0: while the fetcher is working on a
     // line no more than N lines ahead of the one on the display,
@@ -1283,7 +1290,8 @@ module framebuffer_1080p #(
     // Stored as RGB565 (the memory format, converted back on the read side):
     // LINE_BANKS x 1024 x 16 = LINE_BANKS BSRAM blocks (x18 would need one
     // more per 8 banks — a2p25 GW5A-25 fit, 10-11).
-    reg [15:0] line_buf [0:LINE_BANKS*1024-1] /* synthesis syn_ramstyle="block_ram" */;
+    localparam LB_WIDE = (LINE_BUF_WIDE != 0) && (TEST_PATTERN == 0);
+    reg [15:0] line_buf [0:(LB_WIDE ? 2 : LINE_BANKS*1024)-1] /* synthesis syn_ramstyle="block_ram" */;
 
     // ---- Write side (clk domain, 54 MHz) ----
     // Each 32-bit word contains 2 packed RGB565 pixels.
@@ -1300,17 +1308,34 @@ module framebuffer_1080p #(
     localparam RD_FIFO_ADDR_BITS = 4;
     reg [31:0] rd_fifo [0:RD_FIFO_DEPTH-1];
     reg [RD_FIFO_ADDR_BITS:0] rd_fifo_wr_ptr, rd_fifo_rd_ptr;
-    wire [RD_FIFO_ADDR_BITS:0] rd_fifo_count = rd_fifo_wr_ptr - rd_fifo_rd_ptr;
-    wire rd_fifo_empty = (rd_fifo_wr_ptr == rd_fifo_rd_ptr);
+    wire [RD_FIFO_ADDR_BITS:0] rd_fifo_count = LB_WIDE ? '0 : (rd_fifo_wr_ptr - rd_fifo_rd_ptr);
+    wire rd_fifo_empty = LB_WIDE ? 1'b1 : (rd_fifo_wr_ptr == rd_fifo_rd_ptr);
 
     // Response handler: pop 32-bit words and write 2 pixels sequentially.
     reg [31:0] rd_word_latched_r;
     reg        rd_pixel_idx_r;      // 0 = even pixel [15:0], 1 = odd pixel [31:16]
     reg        rd_pixel_active_r;
     wire rd_fifo_push = lb_wr_w && !rd_fifo_count[RD_FIFO_ADDR_BITS];
-    wire px_empty = rd_fifo_empty && !rd_pixel_active_r;
+    wire px_empty = LB_WIDE ? 1'b1 : (rd_fifo_empty && !rd_pixel_active_r);
     reg [10:0] lb_wr_pixel_x;
 
+    // Wide line buffer: one 32-bit beat per ready pulse straight into the
+    // block RAM, no FIFO and no extraction backlog (px_empty is constant).
+    reg [31:0] line_buf32 [0:(LB_WIDE ? LINE_BANKS*512 : 2)-1] /* synthesis syn_ramstyle="block_ram" */;
+    generate if (LB_WIDE) begin : g_lb_wide
+        reg [8:0]  lb_wr_word_x;
+        always @(posedge clk or negedge rst_n_clk) begin
+            if (!rst_n_clk)               lb_wr_word_x <= 9'd0;
+            else if (fetch_start_pulse_w) lb_wr_word_x <= 9'd0;
+            else if (lb_wr_w)             lb_wr_word_x <= lb_wr_word_x + 9'd1;
+        end
+        always @(posedge clk) begin
+            if (lb_wr_w)
+                line_buf32[{fetch_bank_r, lb_wr_word_x}] <= fb_read_port.q;
+        end
+    end endgenerate
+
+    generate if (!LB_WIDE) begin : g_lb_ser
     // Push 1 word per ready pulse
     always @(posedge clk or negedge rst_n_clk) begin
         if (!rst_n_clk) begin
@@ -1356,6 +1381,7 @@ module framebuffer_1080p #(
             rd_pixel_active_r <= 1'b1;
         end
     end
+    end endgenerate
 
     // TEST_PATTERN==5: memory bypass — write fb_data directly to line buffer.
     // Bypasses FIFO, memory, px_buf entirely. Tests line buffer + display pipeline
@@ -1593,10 +1619,20 @@ module framebuffer_1080p #(
     // and ensures deterministic 1-cycle read latency.
     reg [COLOR_BITS-1:0] lb_rd_data_r;
     reg in_active_px_r;
+    reg [31:0] lb_rd_word_r;
+    reg        lb_rd_half_r;
+    wire [15:0] lb_wide_px_w = lb_rd_half_r ? lb_rd_word_r[31:16] : lb_rd_word_r[15:0];
 
     always @(posedge clk_pixel) begin
-        lb_rd_data_r <= (TEST_PATTERN == 2) ?
-            test_pixel(lb_rd_addr_q[9:0]) : rgb565_to_666(line_buf[lb_rd_addr_q]);
+        // Wide line buffer: the block RAM's own output register here, then
+        // the half select ahead of the stage-3 register. Even pixel = [15:0].
+        if (LB_WIDE) begin
+            lb_rd_word_r <= line_buf32[lb_rd_addr_q[BANK_BITS+9:1]];
+            lb_rd_half_r <= lb_rd_addr_q[0];
+        end
+        if (!LB_WIDE)
+            lb_rd_data_r <= (TEST_PATTERN == 2) ?
+                test_pixel(lb_rd_addr_q[9:0]) : rgb565_to_666(line_buf[lb_rd_addr_q]);
         in_active_px_r <= in_active_s1b_r;
     end
 
@@ -1610,7 +1646,7 @@ module framebuffer_1080p #(
     reg [COLOR_BITS-1:0] lb_rd_data_q;
     reg in_active_px_q;
     always @(posedge clk_pixel) begin
-        lb_rd_data_q   <= lb_rd_data_r;
+        lb_rd_data_q   <= LB_WIDE ? rgb565_to_666(lb_wide_px_w) : lb_rd_data_r;
         in_active_px_q <= in_active_px_r && !rd_blank_px_r;
     end
 

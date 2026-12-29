@@ -72,7 +72,19 @@ module esp32_ospi_connector #(
     // it only if bits 4:2 match, so an acknowledge that comes after the card
     // gave up cannot complete a later request. CAP0 bit 4 advertises it. An
     // ACK write with bit 5 = 0 is not checked.
-    parameter HDD_ACK_TAG = 0
+    parameter HDD_ACK_TAG = 0,
+    // Register groups a board may leave out (default 1 = built). With 0 the
+    // registers keep their addresses, writes are accepted and ignored, and
+    // reads return 0; the outputs they drive hold their reset values. Each
+    // group is flip-flops with nothing behind them on a board that does not
+    // have the function (a2p25: all 0).
+    parameter REGS_SYSTIME   = 1,   // 0x08-0x0B free-running cycle counter (also the event log's time base: keep 1 with EVT_LOG)
+    parameter REGS_SCRATCH14 = 1,   // 0x0C-0x0F scratch1..4 and scratch_o[39:8]
+    parameter REGS_VOL_SIZE  = 1,   // 0x44-0x47 / 0x54-0x57 Disk II volume size (drive_volume_if.size)
+    parameter REGS_GPU       = 1,   // 0x60-0x6C F18A GPU memory access (f18a_gpu_if)
+    parameter REGS_DBG_MEM   = 1,   // 0x34-0x37 memory-peek address and go
+    parameter REGS_GS_SOCKET = 1,   // window 0, 2, 3, 23, 29-31, 33: IIgs CPU-socket control and trace index
+    parameter REGS_SLOTCAP   = 1    // window 58-60: slot-capture index and M2B0 sample point
 )(
     input  wire        clk,
     input  wire        rst_n,
@@ -478,7 +490,7 @@ module esp32_ospi_connector #(
         if (!rst_n) slotcap_cfg_r <= 8'h00;
         else if (reg_wr_req && reg_idx == REG_GS_DATA && gs_sel_r == 6'd60) slotcap_cfg_r <= reg_wdata;
     end
-    assign slotcap_cfg_o = slotcap_cfg_r;
+    assign slotcap_cfg_o = REGS_SLOTCAP ? slotcap_cfg_r : 8'h00;
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) slotcap_idx_r <= 8'd0;
         else if (slotcap_wr2_w) slotcap_idx_r <= reg_wdata;
@@ -509,19 +521,20 @@ module esp32_ospi_connector #(
     reg [3:0] gs_out_extra_r;
     reg [4:0] gs_hold_tap_r;
     reg [5:0] gs_trace_idx_r;
-    assign gs_trace_idx_o = gs_trace_idx_r;
+    assign gs_trace_idx_o = REGS_GS_SOCKET ? gs_trace_idx_r : 6'd0;
     reg [23:0] gs_trig_addr_r;
-    assign gs_trig_addr_o = gs_trig_addr_r;
-    assign gs_ctrl_o      = gs_ctrl_r | (gs_hw_arm_w ? 8'h05 : 8'h00);   // hardware auto-arm
-    assign gs_out_extra_o = gs_out_extra_r;
-    assign gs_hold_tap_o  = gs_hold_tap_r;
+    assign gs_trig_addr_o = REGS_GS_SOCKET ? gs_trig_addr_r : 24'd0;
+    wire [7:0] gs_ctrl_w  = REGS_GS_SOCKET ? (gs_ctrl_r | (gs_hw_arm_w ? 8'h05 : 8'h00)) : 8'h00;   // hardware auto-arm
+    assign gs_ctrl_o      = gs_ctrl_w;
+    assign gs_out_extra_o = REGS_GS_SOCKET ? gs_out_extra_r : 4'd0;
+    assign gs_hold_tap_o  = REGS_GS_SOCKET ? gs_hold_tap_r : 5'd0;
     reg [7:0] gs_rdata;
     always @* begin
         case (gs_sel_r)
-            6'd0:  gs_rdata = gs_ctrl_r | (gs_hw_arm_w ? 8'h05 : 8'h00);
+            6'd0:  gs_rdata = gs_ctrl_w;
             6'd1:  gs_rdata = gs_tele_i[7:0];
-            6'd2:  gs_rdata = {4'b0, gs_out_extra_r};
-            6'd3:  gs_rdata = {3'b0, gs_hold_tap_r};
+            6'd2:  gs_rdata = REGS_GS_SOCKET ? {4'b0, gs_out_extra_r} : 8'h00;
+            6'd3:  gs_rdata = REGS_GS_SOCKET ? {3'b0, gs_hold_tap_r} : 8'h00;
             6'd4:  gs_rdata = gs_tele_i[15:8];
             6'd5:  gs_rdata = gs_tele_i[23:16];
             6'd6:  gs_rdata = gs_tele_i[31:24];
@@ -547,11 +560,11 @@ module esp32_ospi_connector #(
             6'd26: gs_rdata = gs_trace_i[31:24];          // bank
             6'd27: gs_rdata = gs_trace_i[7:0];            // data at the fall
             6'd28: gs_rdata = gs_trace_i[39:32];          // {0,0,0, VDA, VPA, be_ok, rdy, rw}
-            6'd29: gs_rdata = gs_trig_addr_r[7:0];
-            6'd30: gs_rdata = gs_trig_addr_r[15:8];
-            6'd31: gs_rdata = gs_trig_addr_r[23:16];
+            6'd29: gs_rdata = REGS_GS_SOCKET ? gs_trig_addr_r[7:0] : 8'h00;
+            6'd30: gs_rdata = REGS_GS_SOCKET ? gs_trig_addr_r[15:8] : 8'h00;
+            6'd31: gs_rdata = REGS_GS_SOCKET ? gs_trig_addr_r[23:16] : 8'h00;
             6'd32: gs_rdata = {evt_full_w, evt_wptr_w};     // event log: {full, count}; write 0x80 = clear
-            6'd33: gs_rdata = {1'b0, evt_idx_r};            // event log read index
+            6'd33: gs_rdata = (REGS_GS_SOCKET || EVT_LOG) ? {1'b0, evt_idx_r} : 8'h00;            // event log read index
             6'd34: gs_rdata = evt_rd_w[23:16];              // time[7:0]   (clk ticks, 54 MHz)
             6'd35: gs_rdata = evt_rd_w[31:24];              // time[15:8]
             6'd36: gs_rdata = evt_rd_w[39:32];              // time[23:16]
@@ -581,9 +594,9 @@ module esp32_ospi_connector #(
             // keyboard injection (gs_kbd_inject): 56 WRITE = push a key, 57 WRITE 0x80 = flush; both READ = {full, offered, 0, count}
             6'd56, 6'd57: gs_rdata = kbd_stat_i;
             // slot-capture instrumentation (see the port comment): 58 = the selected byte, 59 = the index
-            6'd58: gs_rdata = slotcap_byte_w;
-            6'd59: gs_rdata = slotcap_idx_r;
-            6'd60: gs_rdata = slotcap_cfg_r;        // M2B0 sample point {count mode, 0, count}; WRITE sets it
+            6'd58: gs_rdata = REGS_SLOTCAP ? slotcap_byte_w : 8'h00;
+            6'd59: gs_rdata = REGS_SLOTCAP ? slotcap_idx_r : 8'h00;
+            6'd60: gs_rdata = REGS_SLOTCAP ? slotcap_cfg_r : 8'h00;        // M2B0 sample point {count mode, 0, count}; WRITE sets it
             default: gs_rdata = 8'h00;
         endcase
     end
@@ -616,8 +629,8 @@ module esp32_ospi_connector #(
     reg [20:0] dbg_mem_addr_r;
     reg        dbg_mem_go_r;       // one-shot strobe to ddr3_debug_reader
     reg        dbg_mem_busy_d_r;   // busy edge detect for addr auto-inc
-    assign dbg_mem_addr_o = dbg_mem_addr_r;
-    assign dbg_mem_go_o   = dbg_mem_go_r;
+    assign dbg_mem_addr_o = REGS_DBG_MEM ? dbg_mem_addr_r : 21'd0;
+    assign dbg_mem_go_o   = REGS_DBG_MEM ? dbg_mem_go_r : 1'b0;
 
     // ProDOS HDD volumes
     reg        hdd_ready_r[4];    // entries 2 and 3 used only with HDD_UNITS = 4
@@ -659,7 +672,7 @@ module esp32_ospi_connector #(
     reg [7:0]  gpu_rdata_r;
     reg        gpu_rwe_r;
 
-    assign scratch_o = {scratch4_r, scratch3_r, scratch2_r, scratch1_r, scratch_r};
+    assign scratch_o = {REGS_SCRATCH14 ? {scratch4_r, scratch3_r, scratch2_r, scratch1_r} : 32'd0, scratch_r};
 
     // =========================================================================
     // System timer
@@ -886,13 +899,13 @@ module esp32_ospi_connector #(
     assign volumes[0].ready = vol_ready_r[0];
     assign volumes[0].mounted = vol_mounted_r[0];
     assign volumes[0].readonly = vol_readonly_r[0];
-    assign volumes[0].size = vol_size_r[0];
+    assign volumes[0].size = REGS_VOL_SIZE ? vol_size_r[0] : 32'd0;
     assign volumes[0].ack = vol_ack_r[0];
 
     assign volumes[1].ready = vol_ready_r[1];
     assign volumes[1].mounted = vol_mounted_r[1];
     assign volumes[1].readonly = vol_readonly_r[1];
-    assign volumes[1].size = vol_size_r[1];
+    assign volumes[1].size = REGS_VOL_SIZE ? vol_size_r[1] : 32'd0;
     assign volumes[1].ack = vol_ack_r[1];
 
     for (genvar gu = 0; gu < 4; gu++) begin : g_hdd_vol
@@ -916,14 +929,14 @@ module esp32_ospi_connector #(
     // =========================================================================
     assign f18a_gpu_if.running = 1'b0;  // We don't run the GPU, just access its memory
     assign f18a_gpu_if.pause_ack = 1'b1;
-    assign f18a_gpu_if.vwe = gpu_vwe_r;
-    assign f18a_gpu_if.vaddr = gpu_vaddr_r;
-    assign f18a_gpu_if.vdout = gpu_vdata_r;
-    assign f18a_gpu_if.pwe = gpu_pwe_r;
-    assign f18a_gpu_if.paddr = gpu_paddr_r;
-    assign f18a_gpu_if.pdout = gpu_pdata_r;
-    assign f18a_gpu_if.rwe = gpu_rwe_r;
-    assign f18a_gpu_if.raddr = gpu_raddr_r;
+    assign f18a_gpu_if.vwe = REGS_GPU ? gpu_vwe_r : '0;
+    assign f18a_gpu_if.vaddr = REGS_GPU ? gpu_vaddr_r : '0;
+    assign f18a_gpu_if.vdout = REGS_GPU ? gpu_vdata_r : '0;
+    assign f18a_gpu_if.pwe = REGS_GPU ? gpu_pwe_r : '0;
+    assign f18a_gpu_if.paddr = REGS_GPU ? gpu_paddr_r : '0;
+    assign f18a_gpu_if.pdout = REGS_GPU ? gpu_pdata_r : '0;
+    assign f18a_gpu_if.rwe = REGS_GPU ? gpu_rwe_r : '0;
+    assign f18a_gpu_if.raddr = REGS_GPU ? gpu_raddr_r : '0;
     assign f18a_gpu_if.gstatus = 7'b0;
 
     // =========================================================================
@@ -994,14 +1007,14 @@ module esp32_ospi_connector #(
             REG_GS_DATA:      reg_rdata = gs_rdata;
             REG_CORE_BUILD:   reg_rdata = VERSION_STR[8*(13-ver_idx_r) +: 8];
             REG_STATUS:       reg_rdata = status_w;
-            REG_SYSTIME_0:    reg_rdata = sys_time_r[7:0];
-            REG_SYSTIME_1:    reg_rdata = sys_time_r[15:8];
-            REG_SYSTIME_2:    reg_rdata = sys_time_r[23:16];
-            REG_SYSTIME_3:    reg_rdata = sys_time_r[31:24];
-            REG_SCRATCH1:     reg_rdata = scratch1_r;
-            REG_SCRATCH2:     reg_rdata = scratch2_r;
-            REG_SCRATCH3:     reg_rdata = scratch3_r;
-            REG_SCRATCH4:     reg_rdata = scratch4_r;
+            REG_SYSTIME_0:    reg_rdata = REGS_SYSTIME ? sys_time_r[7:0] : 8'h00;
+            REG_SYSTIME_1:    reg_rdata = REGS_SYSTIME ? sys_time_r[15:8] : 8'h00;
+            REG_SYSTIME_2:    reg_rdata = REGS_SYSTIME ? sys_time_r[23:16] : 8'h00;
+            REG_SYSTIME_3:    reg_rdata = REGS_SYSTIME ? sys_time_r[31:24] : 8'h00;
+            REG_SCRATCH1:     reg_rdata = REGS_SCRATCH14 ? scratch1_r : 8'h00;
+            REG_SCRATCH2:     reg_rdata = REGS_SCRATCH14 ? scratch2_r : 8'h00;
+            REG_SCRATCH3:     reg_rdata = REGS_SCRATCH14 ? scratch3_r : 8'h00;
+            REG_SCRATCH4:     reg_rdata = REGS_SCRATCH14 ? scratch4_r : 8'h00;
 
             // Video control
             REG_VIDEO_ENABLE: reg_rdata = {7'b0, video_enable_r};
@@ -1020,9 +1033,9 @@ module esp32_ospi_connector #(
             REG_KEY_1:        reg_rdata = key1_i;
 
             // DDR3 debug read window
-            REG_DBG_MEM_A0:   reg_rdata = dbg_mem_addr_r[7:0];
-            REG_DBG_MEM_A1:   reg_rdata = dbg_mem_addr_r[15:8];
-            REG_DBG_MEM_A2:   reg_rdata = {3'b0, dbg_mem_addr_r[20:16]};
+            REG_DBG_MEM_A0:   reg_rdata = REGS_DBG_MEM ? dbg_mem_addr_r[7:0] : 8'h00;
+            REG_DBG_MEM_A1:   reg_rdata = REGS_DBG_MEM ? dbg_mem_addr_r[15:8] : 8'h00;
+            REG_DBG_MEM_A2:   reg_rdata = REGS_DBG_MEM ? {3'b0, dbg_mem_addr_r[20:16]} : 8'h00;
             REG_DBG_MEM_GO:   reg_rdata = {7'b0, dbg_mem_busy_i};
             REG_DBG_MEM_D0:   reg_rdata = dbg_mem_data_i[7:0];
             REG_DBG_MEM_D1:   reg_rdata = dbg_mem_data_i[15:8];
@@ -1085,10 +1098,10 @@ REG_HDD0_REQ_CTL: reg_rdata = {2'b0, hdd_tag_w, hdd_rd_w[2] | hdd_wr_w[2],
             REG_VOL0_ACTIVE:  reg_rdata = {7'b0, volumes[0].active};
             REG_VOL0_MOUNTED: reg_rdata = {7'b0, vol_mounted_r[0]};
             REG_VOL0_READONLY:reg_rdata = {7'b0, vol_readonly_r[0]};
-            REG_VOL0_SIZE_0:  reg_rdata = vol_size_r[0][7:0];
-            REG_VOL0_SIZE_1:  reg_rdata = vol_size_r[0][15:8];
-            REG_VOL0_SIZE_2:  reg_rdata = vol_size_r[0][23:16];
-            REG_VOL0_SIZE_3:  reg_rdata = vol_size_r[0][31:24];
+            REG_VOL0_SIZE_0:  reg_rdata = REGS_VOL_SIZE ? vol_size_r[0][7:0] : 8'h00;
+            REG_VOL0_SIZE_1:  reg_rdata = REGS_VOL_SIZE ? vol_size_r[0][15:8] : 8'h00;
+            REG_VOL0_SIZE_2:  reg_rdata = REGS_VOL_SIZE ? vol_size_r[0][23:16] : 8'h00;
+            REG_VOL0_SIZE_3:  reg_rdata = REGS_VOL_SIZE ? vol_size_r[0][31:24] : 8'h00;
             REG_VOL0_LBA_0:   reg_rdata = volumes[0].lba[7:0];
             REG_VOL0_LBA_1:   reg_rdata = volumes[0].lba[15:8];
             REG_VOL0_LBA_2:   reg_rdata = volumes[0].lba[23:16];
@@ -1102,10 +1115,10 @@ REG_HDD0_REQ_CTL: reg_rdata = {2'b0, hdd_tag_w, hdd_rd_w[2] | hdd_wr_w[2],
             REG_VOL1_ACTIVE:  reg_rdata = {7'b0, volumes[1].active};
             REG_VOL1_MOUNTED: reg_rdata = {7'b0, vol_mounted_r[1]};
             REG_VOL1_READONLY:reg_rdata = {7'b0, vol_readonly_r[1]};
-            REG_VOL1_SIZE_0:  reg_rdata = vol_size_r[1][7:0];
-            REG_VOL1_SIZE_1:  reg_rdata = vol_size_r[1][15:8];
-            REG_VOL1_SIZE_2:  reg_rdata = vol_size_r[1][23:16];
-            REG_VOL1_SIZE_3:  reg_rdata = vol_size_r[1][31:24];
+            REG_VOL1_SIZE_0:  reg_rdata = REGS_VOL_SIZE ? vol_size_r[1][7:0] : 8'h00;
+            REG_VOL1_SIZE_1:  reg_rdata = REGS_VOL_SIZE ? vol_size_r[1][15:8] : 8'h00;
+            REG_VOL1_SIZE_2:  reg_rdata = REGS_VOL_SIZE ? vol_size_r[1][23:16] : 8'h00;
+            REG_VOL1_SIZE_3:  reg_rdata = REGS_VOL_SIZE ? vol_size_r[1][31:24] : 8'h00;
             REG_VOL1_LBA_0:   reg_rdata = volumes[1].lba[7:0];
             REG_VOL1_LBA_1:   reg_rdata = volumes[1].lba[15:8];
             REG_VOL1_LBA_2:   reg_rdata = volumes[1].lba[23:16];
@@ -1115,21 +1128,21 @@ REG_HDD0_REQ_CTL: reg_rdata = {2'b0, hdd_tag_w, hdd_rd_w[2] | hdd_wr_w[2],
             REG_VOL1_ACK:     reg_rdata = 8'h00;
 
             // F18A GPU
-            REG_GPU_CONTROL:  reg_rdata = {6'b0, gpu_pause_r, gpu_trigger_r};
+            REG_GPU_CONTROL:  reg_rdata = REGS_GPU ? {6'b0, gpu_pause_r, gpu_trigger_r} : 8'h00;
             REG_GPU_STATUS:   reg_rdata = {6'b0, f18a_gpu_if.pause_ack, f18a_gpu_if.running};
-            REG_GPU_PC_L:     reg_rdata = gpu_load_pc_r[7:0];
-            REG_GPU_PC_H:     reg_rdata = gpu_load_pc_r[15:8];
-            REG_GPU_VADDR_L:  reg_rdata = gpu_vaddr_r[7:0];
-            REG_GPU_VADDR_H:  reg_rdata = {2'b0, gpu_vaddr_r[13:8]};
-            REG_GPU_VDATA:    reg_rdata = f18a_gpu_if.vdin;
-            REG_GPU_PADDR:    reg_rdata = {2'b0, gpu_paddr_r};
-            REG_GPU_PDATA_L:  reg_rdata = gpu_pdata_r[7:0];
-            REG_GPU_PDATA_H:  reg_rdata = {4'b0, gpu_pdata_r[11:8]};
-            REG_GPU_RADDR_L:  reg_rdata = gpu_raddr_r[7:0];
-            REG_GPU_RADDR_H:  reg_rdata = {2'b0, gpu_raddr_r[13:8]};
-            REG_GPU_RDATA:    reg_rdata = f18a_gpu_if.rdin;
-            REG_GPU_SCANLINE: reg_rdata = f18a_gpu_if.scanline;
-            REG_GPU_BLANK:    reg_rdata = {7'b0, f18a_gpu_if.blank};
+            REG_GPU_PC_L:     reg_rdata = REGS_GPU ? gpu_load_pc_r[7:0] : 8'h00;
+            REG_GPU_PC_H:     reg_rdata = REGS_GPU ? gpu_load_pc_r[15:8] : 8'h00;
+            REG_GPU_VADDR_L:  reg_rdata = REGS_GPU ? gpu_vaddr_r[7:0] : 8'h00;
+            REG_GPU_VADDR_H:  reg_rdata = REGS_GPU ? {2'b0, gpu_vaddr_r[13:8]} : 8'h00;
+            REG_GPU_VDATA:    reg_rdata = REGS_GPU ? f18a_gpu_if.vdin : 8'h00;
+            REG_GPU_PADDR:    reg_rdata = REGS_GPU ? {2'b0, gpu_paddr_r} : 8'h00;
+            REG_GPU_PDATA_L:  reg_rdata = REGS_GPU ? gpu_pdata_r[7:0] : 8'h00;
+            REG_GPU_PDATA_H:  reg_rdata = REGS_GPU ? {4'b0, gpu_pdata_r[11:8]} : 8'h00;
+            REG_GPU_RADDR_L:  reg_rdata = REGS_GPU ? gpu_raddr_r[7:0] : 8'h00;
+            REG_GPU_RADDR_H:  reg_rdata = REGS_GPU ? {2'b0, gpu_raddr_r[13:8]} : 8'h00;
+            REG_GPU_RDATA:    reg_rdata = REGS_GPU ? f18a_gpu_if.rdin : 8'h00;
+            REG_GPU_SCANLINE: reg_rdata = REGS_GPU ? f18a_gpu_if.scanline : 8'h00;
+            REG_GPU_BLANK:    reg_rdata = REGS_GPU ? {7'b0, f18a_gpu_if.blank} : 8'h00;
             REG_GPU_GSTATUS:  reg_rdata = {1'b0, f18a_gpu_if.gstatus};
 
             // Uthernet2

@@ -1625,7 +1625,8 @@ module top #(
     audio_out #(
         .CLK_RATE   (CLOCK_SPEED_HZ),
         .AUDIO_RATE (AUDIO_RATE),
-        .ENABLE     (ENABLE_FILTER)
+        .ENABLE     (ENABLE_FILTER),
+        .INPUT_STABLE (0)            // core_l/r come from this clock domain: one register, no two-sample filter
     ) i_audio_out (
         .reset     (~device_reset_n_w),
         .clk       (clk_logic_w),
@@ -1779,7 +1780,8 @@ module top #(
     hyperram_ctrl #(
         .CLK_HZ     (CLOCK_SPEED_HZ),
         .ADDR_WIDTH (21),
-        .LATENCY    (6)
+        .LATENCY    (6),
+        .WBUF_WORDS (4 * FB_WIDE_MERGE)   // longest write: FB_WIDE_MERGE merged 4-word pixel groups
     ) i_hr_ctrl (
         .clk (clk_logic_w), .clk_mem (clk_mem_w), .clk_mem_90 (clk_mem_90_w), .clk_cap (clk_mem_w),
         .rst_n (hr_rst_n_w),
@@ -1876,6 +1878,7 @@ module top #(
         .COLOR_BITS(18),
         .FB_READ_BURST_WORDS(8),
         .LINE_BANKS(4),            // 4 BSRAM blocks, not 8 (RESOURCE_AUDIT B3)
+        .LINE_BUF_WIDE(1),         // read beats straight into a 32-bit-wide line buffer: no 16 x 32 flip-flop FIFO
         .TEST_PATTERN(0),
         .TALL_VSCALE4(VIDEX_ENABLE), // the 216-line Videx plane scans out x4 (864 lines)
         .HDMI_H_TOTAL(DP_H_TOTAL),
@@ -2098,7 +2101,7 @@ module top #(
         .LATE_REPLY_DRAIN (1),   // converter AUX_DEFER replies carry trailing bytes (10-12)
         .IRQ_SERVICE      (2),
         .POLITE_ATTACH    (1),
-        .ERRCNT_READ      (`A2_INSTR_STATS),   // DPCD symbol-error-count read: diagnostics only
+        .ERRCNT_READ      (0),   // DPCD symbol-error-count read: nothing in this top reads debug_errcnt0/1 (dp_test does)
         .LINK_CHECK       (1),
         .LINK_CHECK_CLKS  (27'd19999999),   // 200 ms
         .ECHO_SINK_ADJUST (1),
@@ -2595,7 +2598,18 @@ module top #(
         .IDLE_TO_CYC(5_400_000),  // ~100ms at 54MHz
         .CLOCK_SPEED_HZ(CLOCK_SPEED_HZ),
         .EVT_LOG(`A2_INSTR_EVENT_LOG),  // a2p25_profile.vh
-        .TEST_MEM(`A2_INSTR_TEST_MEM)   // a2p25_profile.vh
+        .TEST_MEM(`A2_INSTR_TEST_MEM),  // a2p25_profile.vh
+        // Register groups with nothing behind them on this board (they read 0):
+        // no event log, the W5100 bridge's scratch bytes are never read, Disk II
+        // ignores the volume size, the F18A GPU port is a placeholder, and there
+        // is no CPU socket or slot-capture instrument.
+        .REGS_SYSTIME   (`A2_INSTR_EVENT_LOG),
+        .REGS_SCRATCH14 (0),
+        .REGS_VOL_SIZE  (0),
+        .REGS_GPU       (0),
+        .REGS_DBG_MEM   (`A2_INSTR_MEM_PEEK),
+        .REGS_GS_SOCKET (0),
+        .REGS_SLOTCAP   (0)
     ) esp32_ospi (
         .clk(clk_logic_w),
         .rst_n(device_reset_n_w),
