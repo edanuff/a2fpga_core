@@ -301,8 +301,24 @@ module top #(
         assign a2_a_dir = 1'b0;
         assign a2_a_in_w = a2_a;
         assign a2_rw_n_in_w = a2_rw_n;
-        assign a2_dma_n_in_w = a2_dma_n;
-        assign a2_rdy_n_in_w = a2_rdy_n;
+        // /DMA and RDY have no reader in this configuration. An inout port
+        // with neither a reader nor a driver gets no buffer from synthesis,
+        // and place and route then builds an 8 mA output on the pad: the
+        // card held the machine's /DMA and RDY and it never left reset
+        // (2026-12-29, every build since the ports became inout). So each
+        // gets an explicit buffer whose output is never enabled.
+        IOBUF a2_dma_n_iobuf (
+            .O  (a2_dma_n_in_w),
+            .IO (a2_dma_n),
+            .I  (1'b0),
+            .OEN(1'b1)
+        );
+        IOBUF a2_rdy_n_iobuf (
+            .O  (a2_rdy_n_in_w),
+            .IO (a2_rdy_n),
+            .I  (1'b0),
+            .OEN(1'b1)
+        );
     end endgenerate
 
     // data and address latches on input
