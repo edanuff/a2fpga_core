@@ -23,7 +23,7 @@
 `define A2_FEATURE_UTHERNET2      1
 `define A2_FEATURE_HDD            1
 `define A2_FEATURE_ENSONIQ        1
-`define A2_FEATURE_Z80_SOFTCARD   0   // Microsoft Z80 SoftCard: not wired on this board (the a2bridge host port needs bus-master states in apple_bus first; docs/peripheral-cards.md)
+`define A2_FEATURE_Z80_SOFTCARD   0   // Microsoft Z80 SoftCard: not wired on this board (apple_bus can master the bus, as on the a2n20v2, but the top does not instantiate the card and the classic project has no free BSRAM; docs/peripheral-cards.md)
 
 // ---- instrumentation ----
 `define A2_INSTR_DEBUG_OVERLAY    1

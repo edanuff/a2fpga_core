@@ -1,6 +1,6 @@
 # Peripheral Card Emulation
 
-> Status (2026-12-29): Z80 SoftCard added (off in every profile; simulated at RTL and gate level, timing closed on the a2mega 138K, not yet run on hardware).
+> Status (2026-12-29): Z80 SoftCard added (off in every profile; simulated at RTL and gate level, timing closed on the a2mega 138K and the a2n20v2, not yet run on hardware). Wired on the a2mega, a2p25 and a2n20v2.
 > 2026-10-25: catalog re-read from the board tops and `hdl/slots/slots.hex`. Disk II,
 > the ProDOS hard disk and Uthernet II ship on the coprocessor boards; CardROM is excised.
 
@@ -22,7 +22,7 @@ reconfigurable at runtime by the coprocessor). Default assignment:
 | Uthernet II | 5 | 3 | a2RetroSystems Uthernet II (WIZnet W5100), network engine on the coprocessor | a2n20v2-Enhanced (USB Ethernet), a2mega and a2p25 (WiFi or CDC-ECM/NCM USB Ethernet) |
 | ProDOS HDD | 6 | 6 | AppleWin-style ProDOS hard-disk card, two block-device units served by the coprocessor | a2n20v2-Enhanced, a2mega, a2p25 |
 | Videx VideoTerm | 7 | (3, Apple ][+) | Videx VideoTerm 80-column card | a2p25_ii |
-| Z80 SoftCard | 8 | none | Microsoft Z80 SoftCard (Z80 as a DMA bus master, for CP/M) | wired on a2mega and a2p25, **off in every profile** |
+| Z80 SoftCard | 8 | none | Microsoft Z80 SoftCard (Z80 as a DMA bus master, for CP/M) | wired on a2mega, a2p25 and a2n20v2, **off in every profile** |
 
 The per-board set is decided in `boards/<board>/hdl/<board>_profile.vh` (and per die on the
 a2mega); the exact table is in [boards.md](boards.md#which-cards-each-board-carries).
@@ -201,7 +201,8 @@ How it works:
   MiSTer core. A card cycle in which the Z80 turns out to have no access is driven as a read of
   `$FFFF`, so the Z80's refresh address never touches a soft switch.
 - Read data is taken from the raw data pads just before PHI0 falls (`a2bus_if.data` is sampled
-  mid-PHI0, which is right for 6502 write data and too early for RAM read data).
+  mid-PHI0, which is right for 6502 write data and too early for RAM read data). On the
+  a2bridge boards there are no raw pads; see **Boards**.
 
 Differences from the MiSTer original, all because the 6502 here is a real one on the
 motherboard and not a core in the same FPGA: the Z80 cannot simply be muxed onto an internal CPU
@@ -229,13 +230,45 @@ Not modelled: the DMA daisy chain (the card does not wait for DMA IN). The card 
 **Boards.** The card's bus-master port is board-neutral (`dma_n_o`, `rdy_n_o`, `addr_dir_o`, `addr_oe_o`,
 `addr_o`, `rw_n_o`, `data_oe_o`, `data_o`). The a2mega and a2p25 tops wire it: `a2_a`, `a2_rw_n`,
 `a2_dma_n` and `a2_rdy_n` become `IOBUF`s inside `generate if (Z80_SOFTCARD_ENABLE)` and `a2_a_dir` follows
-the card, so a build with the card off has the same input-only pins as before. The a2bridge CPLD
-boards are not wired yet; see [bus-interface.md](bus-interface.md#bus-mastering-dma).
+the card, so a build with the card off has the same input-only pins as before.
+
+The **a2n20v2** reaches the bus through the a2bridge CPLD, which needed no change: it already
+has address and data output registers and `/DMA`, RDY and R/W among its open-drain control
+bits. `apple_bus` (`BUS_MASTER_ENABLE`, set by the card's profile flag) turns the card's cycle
+into host-port transactions; [bus-interface.md](bus-interface.md#bus-mastering-dma) has the
+sequence. What differs from the level-shifter boards:
+
+- **Everything lands later in PHI1.** PHI1 as the FPGA sees it is about 8 `clk_logic` late
+  (`cdc_denoise`) and each bridge register takes two more. In the bridge bench `/DMA` moves
+  about 270 ns into PHI1 (still well inside it, so the 6502 never sees a cut clock), the
+  address is complete by 400 ns and R/W by 435 ns (PHI1 is
+  489 ns), against about 210 ns on the a2mega. A real 6502 is allowed 300 ns plus its
+  clock delay.
+- **Read data comes from the bus capture** (`a2bus_if.data`, `READ_TAP` 0). In a card cycle
+  `apple_bus` reads the data register three ticks earlier than usual (`MASTER_READ_COUNT`),
+  445 to 465 ns into PHI0; its ordinary read lands just after PHI0 has fallen, which suits a
+  6502 cycle and not a card read.
+- **R/W can only be pulled low.** The CPLD's control bits are open drain and neither the
+  CPLD nor the a2n20 board has a pull-up on R/W, so in a card read cycle (6502 off the bus)
+  nothing drives R/W high. The Microsoft card and the gZ80 drive it. Whether the motherboard
+  holds it high well enough is the first thing to scope on this board; if it does not, the
+  fix is in the CPLD (drive bit 0 push-pull while `bus_address_oe_n` is low), not here.
+- **The slot is a top parameter** (`Z80_SOFTCARD_SLOT`, default 1, the one slot `slots.hex`
+  leaves empty), written into the slot table once after FPGA reset, because this board has
+  no slot menu.
+- The Z80's `/IRQ` and `/NMI` inputs are the control lines `apple_bus` reads back from the
+  CPLD (with `BUS_MASTER_ENABLE` they are sampled while the CPLD drives the host port).
+
+The a2n20v2-Enhanced shares `apple_bus` but does not instantiate the card: its classic
+project has no free block RAM (46 of 46).
 
 **Cost.** On the a2mega 138K (2026-12-29, card on against card off) the card adds about 2,600
 logic cells, 870 registers and one BSRAM (part of the T80's opcode decode); nearly all of it
 is the T80. The 138K has the room; the a2p25 (96% of its logic in use) does not without
-dropping something else.
+dropping something else. The a2n20v2 has it: on 2026-12-29 the
+card-on build used 11,656 of 20,736 logic cells (57%, against 8,715 and 43% with the card
+off), 5,244 registers (34%, against 4,410) and 41 of 46 BSRAM (against 40). That is about
+2,940 logic cells and 830 registers on this family, the bridge bus-master path included.
 
 **Bring-up list** (before `A2_FEATURE_Z80_SOFTCARD` goes to 1 on a board):
 
@@ -279,19 +312,27 @@ dropping something else.
      synchronizer (`dbg_slotcap_cal_s0`) missed hold by 0.018 ns in two card-on rolls. Its
      first stage is now a false path in `a2mega_138b.sdc`, like the SDC's other quasi-static
      sources.
+   **a2n20v2: one clean build each way (2026-12-29)**, card on and card off, 0 setup /
+   0 hold (`tools/build.sh a2n20v2`; card on: `clk_logic` 73 MHz against 54, worst setup slack +4.9 ns;
+   card off: 77 MHz). `a2n20v2.sdc` carries the same six
+   lines, commented out in the same way; without them the T80 misses by 1.5 ns and nothing
+   else fails. One build is not the three rolls a release wants.
    The a2mega 60K SDC (`a2mega.sdc`) and the a2p25 have no exception yet and have not been
    built with the card on. With the card off the four bus ports synthesize as plain `IBUF`s
    and no card logic is built.
 2. Scope `/DMA`, RDY, an address line, R/W and a data line against PHI0 on a ][+ (NMOS 6502)
    and a //e: `/DMA` moving only just after PHI0 falls and high every second cycle, no
-   contention where the bus changes hands, address stable by ~250 ns into PHI1, R/W back high
-   and write data held past PHI0's fall. Then the test that matters on the NMOS machine: leave
+   contention where the bus changes hands, address stable by ~250 ns into PHI1 (~400 ns on
+   the a2n20v2, where it is the figure to worry about: check a //e's MMU and a ][+'s ROM
+   read with it), R/W back high and write data held past PHI0's fall. Then the test that matters on the NMOS machine: leave
    the Z80 running for minutes and hand back; the 6502 must carry on. The tick positions are parameters of the card
    (`CEN_A_TICK`, `CEN_B_TICK`, `BUS_TICK`, `READ_TAP`).
 3. Check the LSF0108 path for R/W: it is driven push-pull from the FPGA while the card has the
-   bus and released otherwise.
-4. Assign the card to a slot (coprocessor menu or `slots.hex`; CP/M expects slot 4, which
-   displaces the Mockingboard) and boot a SoftCard CP/M disk.
+   bus and released otherwise. **On the a2n20v2, check R/W in a card read cycle first**: it
+   is undriven there (see **Boards**), and a low or slow R/W turns Z80 reads into writes.
+4. Assign the card to a slot (coprocessor menu or `slots.hex`; `Z80_SOFTCARD_SLOT` on the
+   a2n20v2; CP/M expects slot 4, which displaces the Mockingboard) and boot a SoftCard CP/M
+   disk.
 
 Benches, in `sim/softcard/` (Verilator):
 
@@ -312,6 +353,14 @@ Benches, in `sim/softcard/` (Verilator):
   three the card really drives is an input of the T80 in the netlist, because the test
   program alone does not exercise every such input. Run it after any change under `hdl/softcard/` and after a Gowin
   upgrade.
+- `run_bridge.sh`: the `run.sh` testbench with the card behind the **real
+  `hdl/bus/apple_bus.sv`** (bus-master path on) and `a2bridge_model.sv`, a register-for-
+  register model of the CPLD, as on the a2n20v2. The same checks, with the later address
+  and R/W limits above, plus: the CPLD never pulls R/W against the 6502, the FPGA and the
+  CPLD never both drive the host port, and a card cycle's read data is sampled 400 to
+  480 ns into PHI0. Run it after any change to `apple_bus.sv`. It does not cover a IIgs
+  (`m2sel`), the other cards answering a Z80 read, or an IRQ change colliding with the
+  card's transactions.
 
 ## CardROM — [`cardrom.s`](../boards/a2n20v2-Enhanced/src/cardrom/cardrom.s) (excised)
 

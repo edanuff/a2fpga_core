@@ -26,6 +26,15 @@
 //
 // Run: ./run.sh
 //
+// With +define+BRIDGE (run_bridge.sh) the card reaches the bus the way it
+// does on the a2n20v2: through the real hdl/bus/apple_bus.sv (bus-master
+// path on) and a model of the bridge CPLD (a2bridge_model.sv). a2bus_if
+// then comes from apple_bus itself, /DMA, RDY and R/W are the CPLD's
+// open-drain control lines, and address and data are its registers. The
+// same checks run; address and R/W are allowed later in PHI1 (*_LIMIT_NS),
+// and two are added: the CPLD never pulls R/W against the 6502, and the
+// read data of a card cycle is taken from inside PHI0.
+//
 `timescale 1ns/1ps
 
 module tb_z80_softcard #(
@@ -35,6 +44,16 @@ module tb_z80_softcard #(
     localparam real CLK_PERIOD = 18.518;      // 54 MHz
     localparam real T14M = 69.841;            // 14.318181 MHz
     localparam [7:0] ID = 8'd8;
+`ifdef BRIDGE
+    // the bridge needs ~5 host-port ticks after the card's address is ready,
+    // and PHI1 as the FPGA sees it is ~8 ticks late
+    localparam real ADDR_LIMIT_NS = 410.0;
+    // R/W is the bridge write after the address (PHI1 is 489 ns long)
+    localparam real RW_LIMIT_NS = 450.0;
+`else
+    localparam real ADDR_LIMIT_NS = 250.0;
+    localparam real RW_LIMIT_NS = 250.0;
+`endif
 
     // ---------------- clocks ----------------
     reg clk = 0;
@@ -90,6 +109,24 @@ module tb_z80_softcard #(
         .data_o(data_o),
         .z80_active_o(z80_active_o)
     );
+`elsif BRIDGE
+    // as boards/a2n20v2/hdl/top.sv wires it
+    z80_softcard #(.ID(ID), .ENABLE(1'b1), .REFRESH_MAX(REFRESH_MAX), .READ_TAP(0)) dut (
+        .a2bus_if(a2bus_if),
+        .slot_if(slot_if),
+        .a2_d_i(a2bus_if.data),
+        .irq_n_i(irq_n),
+        .nmi_n_i(nmi_n),
+        .dma_n_o(dma_n_o),
+        .rdy_n_o(rdy_n_o),
+        .addr_dir_o(addr_dir_o),
+        .addr_oe_o(addr_oe_o),
+        .addr_o(addr_o),
+        .rw_n_o(rw_n_o),
+        .data_oe_o(data_oe_o),
+        .data_o(data_o),
+        .z80_active_o(z80_active_o)
+    );
 `else
     z80_softcard #(.ID(ID), .ENABLE(1'b1), .REFRESH_MAX(REFRESH_MAX)) dut (
         .a2bus_if(a2bus_if),
@@ -120,9 +157,41 @@ module tb_z80_softcard #(
 
     reg [7:0] mem [0:65535];
 
+    // Who drives the pads for the card
+    //   card_drives  address (and, direct boards, R/W) driven for the card
+    //   card_floats  the 6502 is off the bus and the card is not on it
+    //   drv_rw_low   an open-drain pull on R/W (bridge only)
+    //   drv_d_en     data driven for the card
+`ifdef BRIDGE
+    wire [15:0] cpld_a;
+    wire        cpld_a_drv;
+    wire [7:0]  cpld_d;
+    wire        cpld_d_drv;
+    wire [6:0]  cpld_gpio;
+
+    wire pad_dma_n = cpld_gpio[4];
+    wire pad_rdy_n = cpld_gpio[3];
+    wire card_drives = cpld_a_drv;
+    wire card_floats = !pad_dma_n && !cpld_a_drv;
+    wire [15:0] drv_addr = cpld_a;
+    wire drv_rw_n = 1'b1;
+    wire drv_rw_low = !cpld_gpio[0];
+    wire drv_d_en = cpld_d_drv;
+    wire [7:0] drv_d = cpld_d;
+`else
     // /DMA is open drain with a pull-up
     wire pad_dma_n = dma_n_o;
     wire pad_rdy_n = rdy_n_o;
+    wire card_drives = addr_dir_o && addr_oe_o;
+    // direction flipped but the FPGA pins not yet enabled: the transceiver
+    // drives whatever its inputs float at
+    wire card_floats = addr_dir_o && !addr_oe_o;
+    wire [15:0] drv_addr = addr_o;
+    wire drv_rw_n = rw_n_o;
+    wire drv_rw_low = 1'b0;
+    wire drv_d_en = data_oe_o;
+    wire [7:0] drv_d = data_o;
+`endif
 
     // 6502: script of bus cycles
     localparam N_SCRIPT = 10;
@@ -137,16 +206,22 @@ module tb_z80_softcard #(
     wire        cpu_rw_n = s_rw[s_idx];
     wire [15:0] cpu_addr = s_addr[s_idx];
 
-    wire card_drives = addr_dir_o && addr_oe_o;
-    // direction flipped but the FPGA pins not yet enabled: the transceiver
-    // drives whatever its inputs float at
-    wire card_floats = addr_dir_o && !addr_oe_o;
+    wire [15:0] pad_a    = card_drives ? drv_addr : cpu_drives ? cpu_addr : 16'hDEAD;
+`ifdef BRIDGE
+    // R/W has a pull-up; the CPLD can only pull it low
+    wire        pad_rw_n = drv_rw_low ? 1'b0 : cpu_drives ? cpu_rw_n : 1'b1;
+`else
+    wire        pad_rw_n = card_drives ? drv_rw_n : cpu_drives ? cpu_rw_n : 1'b1;
+`endif
 
-    wire [15:0] pad_a    = card_drives ? addr_o : cpu_drives ? cpu_addr : 16'hDEAD;
-    wire        pad_rw_n = card_drives ? rw_n_o : cpu_drives ? cpu_rw_n : 1'b1;
-
-    always @(posedge clk)
+    always @(posedge clk) begin
+`ifdef BRIDGE
+        if (cpu_drives && card_drives) fail("6502 and card both drive the address bus");
+        if (cpu_drives && drv_rw_low && cpu_rw_n) fail("CPLD pulls R/W low against the 6502");
+`else
         if (cpu_drives && addr_dir_o) fail("6502 and card both drive the address bus");
+`endif
+    end
 
     // Data bus: write data from whoever is writing, RAM/ROM read data only
     // from 300 ns into PHI0 until 15 ns after it falls, junk otherwise
@@ -161,12 +236,12 @@ module tb_z80_softcard #(
     always @(posedge clk) junk <= {junk[6:0], junk[7] ^ junk[5] ^ junk[4] ^ junk[3]};
 
     wire cpu_writes = cpu_drives && !cpu_rw_n && pad_phi0;
-    assign pad_d = data_oe_o ? data_o :
+    assign pad_d = drv_d_en ? drv_d :
                    cpu_writes ? s_data[s_idx] :
                    (rd_window && pad_rw_n) ? mem[pad_a] : junk;
 
     always @(posedge clk)
-        if (data_oe_o && cpu_writes) fail("6502 and card both drive the data bus");
+        if (drv_d_en && cpu_writes) fail("6502 and card both drive the data bus");
 
     // Stability bookkeeping
     realtime t_addr_change = 0, t_rw_change = 0, t_data_change = 0, t_phi1_rise = 0;
@@ -191,6 +266,7 @@ module tb_z80_softcard #(
     reg [15:0] last_rd_addr = 16'hFFFF;
     reg        dma_low_in_cycle = 0;
     integer    rd_count [0:65535];
+    real       max_addr_ns = 0, max_rw_ns = 0;
 
     // The motherboard gates the 6502's clock with /DMA: the 6502 sees this
     // PHI0 only if /DMA is high from its rise to its fall
@@ -198,6 +274,11 @@ module tb_z80_softcard #(
     always @(negedge pad_dma_n) if (pad_phi0) dma_low_in_cycle = 1;
     always @(posedge pad_dma_n) if (pad_phi0 && reset_n) fail("/DMA released during PHI0");
     always @(negedge pad_dma_n) if (pad_phi0 && reset_n) fail("/DMA pulled during PHI0");
+    // how far into PHI1 /DMA moves
+    realtime t_p1 = 0;
+    real     max_dma_ns = 0;
+    always @(posedge pad_phi1) t_p1 = $realtime;
+    always @(pad_dma_n) if (reset_n && !pad_phi0 && ($realtime - t_p1 > max_dma_ns)) max_dma_ns = $realtime - t_p1;
 
     // The access itself, at the end of PHI0
     always @(negedge pad_phi0) begin
@@ -208,13 +289,15 @@ module tb_z80_softcard #(
             if (card_drives) begin
                 z80_cycles = z80_cycles + 1;
                 if ($test$plusargs("trace")) $display("  card %s %04x %02x", pad_rw_n ? "R" : "W", pad_a, pad_d);
-                if (t_addr_change > t_phi1_rise + 250.0)
+                if (t_addr_change - t_phi1_rise > max_addr_ns) max_addr_ns = t_addr_change - t_phi1_rise;
+                if (t_addr_change > t_phi1_rise + ADDR_LIMIT_NS)
                     fail($sformatf("card address %04x moved %0.0f ns into the cycle", pad_a, t_addr_change - t_phi1_rise));
-                if (t_rw_change > t_phi1_rise + 250.0)
+                if (t_rw_change - t_phi1_rise > max_rw_ns) max_rw_ns = t_rw_change - t_phi1_rise;
+                if (t_rw_change > t_phi1_rise + RW_LIMIT_NS)
                     fail("card R/W moved late in the cycle");
                 if (!pad_rw_n) begin
                     z80_writes = z80_writes + 1;
-                    if (!data_oe_o) fail("card write without data driven");
+                    if (!drv_d_en) fail("card write without data driven");
                     if ($realtime - t_data_change < 100.0) fail("card write data not set up");
                     if (pad_a[15:12] != 4'hC) mem[pad_a] = pad_d;
                 end else if (pad_a == 16'hFFFF) begin
@@ -251,11 +334,104 @@ module tb_z80_softcard #(
     always @(negedge pad_phi0) begin
         if (reset_n && card_drives && !pad_rw_n) begin
             #10;
-            if (!data_oe_o) fail("card write data released within 10 ns of PHI0 falling");
+            if (!drv_d_en) fail("card write data released within 10 ns of PHI0 falling");
             if (pad_rw_n) fail("card R/W released within 10 ns of PHI0 falling");
         end
     end
 
+`ifdef BRIDGE
+    // ---------------- the real apple_bus and the bridge CPLD ----------------
+    reg dev_reset_n = 0;
+    initial #500 dev_reset_n = 1;
+
+    a2bus_control_if a2bus_control_if ();
+    assign a2bus_control_if.ready = 1'b1;
+    assign a2bus_control_if.reset_hold = 1'b0;
+
+    wire [2:0] br_sel;
+    wire       br_a_oe_n, br_d_oe_n, br_rd_n, br_wr_n, br_d_oe;
+    wire [7:0] br_d_fpga, br_d_cpld;
+    wire       br_d_cpld_drv;
+    // the host data port: CPLD or FPGA, otherwise it keeps its last value
+    reg  [7:0] br_keep = 8'hFF;
+    wire [7:0] br_d = br_d_cpld_drv ? br_d_cpld : br_d_oe ? br_d_fpga : br_keep;
+    always @(posedge clk) br_keep <= br_d;
+
+    apple_bus #(
+        .GS_AUTODETECT(1'b0),
+        .BUS_MASTER_ENABLE(1'b1)
+    ) apple_bus (
+        .clk_logic_i(clk),
+        .clk_pixel_i(clk),
+        .system_reset_n_i(reset_n),
+        .device_reset_n_i(dev_reset_n),
+        .a2_phi1_i(pad_phi1),
+        .a2_q3_i(1'b0),
+        .a2_7M_i(1'b0),
+        .a2bus_if(a2bus_if),
+        .a2bus_control_if(a2bus_control_if),
+        .a2_bridge_sel_o(br_sel),
+        .a2_bridge_bus_a_oe_n_o(br_a_oe_n),
+        .a2_bridge_bus_d_oe_n_o(br_d_oe_n),
+        .a2_bridge_rd_n_o(br_rd_n),
+        .a2_bridge_wr_n_o(br_wr_n),
+        .a2_bridge_d_i(br_d),
+        .a2_bridge_d_o(br_d_fpga),
+        .a2_bridge_d_oe_o(br_d_oe),
+        .data_out_en_i(data_oe_o),
+        .data_out_i(data_o),
+        .irq_n_i(1'b1),
+        .inh_n_i(1'b1),
+        .master_dma_n_i(dma_n_o),
+        .master_rdy_n_i(rdy_n_o),
+        .master_addr_oe_i(addr_oe_o),
+        .master_addr_i(addr_o),
+        .master_rw_n_i(rw_n_o),
+        .master_data_i(data_o),
+        .dip_switches_n_o(),
+        .sleep_o(),
+        .gs_status_o(),
+        .sync_lock_o()
+    );
+
+    a2bridge_model cpld (
+        .host_rd_n(br_rd_n),
+        .host_wr_n(br_wr_n),
+        .host_sel(br_sel),
+        .host_data_i(br_d),
+        .host_data_o(br_d_cpld),
+        .host_data_drv_o(br_d_cpld_drv),
+        .bus_data_oe_n(br_d_oe_n),
+        .bus_address_oe_n(br_a_oe_n),
+        .bus_address_i(pad_a),
+        .bus_address_o(cpld_a),
+        .bus_address_drv_o(cpld_a_drv),
+        .bus_data_i(pad_d),
+        .bus_data_o(cpld_d),
+        .bus_data_drv_o(cpld_d_drv),
+        .bus_gpio_i({reset_n, nmi_n, pad_dma_n, pad_rdy_n, irq_n, 1'b1, pad_rw_n}),
+        .bus_gpio_o(cpld_gpio),
+        .sw(4'b1111)
+    );
+
+    always @(posedge clk)
+        if (br_d_cpld_drv && br_d_oe) fail("FPGA and CPLD both drive the host data port");
+
+    // Where in PHI0 a card cycle's read data is taken (the strobe is one
+    // tick after the sample)
+    realtime t_phi0_rise = 0;
+    real     rd_sample_min = 1.0e9, rd_sample_max = 0, rd_sample_ns;
+    always @(posedge pad_phi0) t_phi0_rise = $realtime;
+    always @(posedge clk) begin
+        if (a2bus_if.data_in_strobe && card_drives && pad_rw_n) begin
+            rd_sample_ns = $realtime - CLK_PERIOD - t_phi0_rise;
+            if (rd_sample_ns < rd_sample_min) rd_sample_min = rd_sample_ns;
+            if (rd_sample_ns > rd_sample_max) rd_sample_max = rd_sample_ns;
+        end
+    end
+
+    wire [15:0] addr_r = a2bus_if.addr;
+`else
     // ---------------- a2bus_if, as apple_bus builds it ----------------
     reg [2:0] phi1_sync = 3'b111;
     reg [5:0] phase_cnt = 0;
@@ -301,6 +477,7 @@ module tb_z80_softcard #(
     assign a2bus_if.data_in_strobe = strobe_r;
     assign a2bus_if.sw_gs = 1'b0;
     assign a2bus_if.control_dma_n = pad_dma_n;
+`endif
 
     // slotmaker: the card is in slot 4
     reg cfg = 0;
@@ -425,7 +602,7 @@ module tb_z80_softcard #(
 `endif
         reset_n = 0;
         wait_cycles(2);
-        if (!pad_dma_n || !pad_rdy_n || addr_dir_o || addr_oe_o || data_oe_o) fail("bus not released by reset");
+        if (!pad_dma_n || !pad_rdy_n || card_drives || card_floats || drv_rw_low || drv_d_en) fail("bus not released by reset");
         reset_n = 1;
         @(posedge clk); cfg = 1; repeat (2) @(posedge clk); cfg = 0;
         wait_cycles(4);
@@ -433,6 +610,12 @@ module tb_z80_softcard #(
 
         $display("6502 refresh cycles: %0d; longest stretch without a 6502 clock: %0d cycles (REFRESH_MAX %0d)",
                  refresh_cycles, max_unclocked, REFRESH_MAX);
+        $display("/DMA moved at most %0.0f ns into PHI1; card address settled at most %0.0f ns (limit %0.0f), R/W %0.0f ns (limit %0.0f)",
+                 max_dma_ns, max_addr_ns, ADDR_LIMIT_NS, max_rw_ns, RW_LIMIT_NS);
+`ifdef BRIDGE
+        $display("card read data sampled %0.0f to %0.0f ns into PHI0", rd_sample_min, rd_sample_max);
+        if (rd_sample_min < 400.0 || rd_sample_max > 480.0) fail("card read data not sampled late in PHI0");
+`endif
         if (max_unclocked > REFRESH_MAX + 1) fail("6502 left unclocked too long");
         if (refresh_cycles < 10) fail("too few 6502 refresh cycles");
         if (c0_hits != 0) fail($sformatf("%0d accesses to $C0xx", c0_hits));

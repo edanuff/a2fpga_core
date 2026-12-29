@@ -340,6 +340,14 @@ module top #(
         .irq_n_i(irq_n_w),
         .inh_n_i(1'b1),
 
+        // no bus master on this board
+        .master_dma_n_i(1'b1),
+        .master_rdy_n_i(1'b1),
+        .master_addr_oe_i(1'b0),
+        .master_addr_i(16'h0000),
+        .master_rw_n_i(1'b1),
+        .master_data_i(8'h00),
+
         .dip_switches_n_o(dip_switches_n_w),
 
         .sleep_o(sleep_w),

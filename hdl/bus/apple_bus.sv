@@ -31,6 +31,34 @@
 // Boards without an MCU stub the interface: assign ready = 1'b1 and
 // reset_hold = 1'b0, tie inh_n_i high, and set INH_OUT_ENABLE = 0.
 //
+// Bus mastering (BUS_MASTER_ENABLE, for the Z80 SoftCard; off by default and
+// then nothing below is built). The CPLD can drive the bus for the host: it
+// has address and data output registers with their own output enables, and
+// open-drain /DMA, RDY and R/W in its control register. A master presents
+// its cycle on the master_* inputs (the z80_softcard port) and this module
+// turns it into bridge transactions, around the ones it already makes:
+//   - /DMA, RDY and R/W ride in the control register, which is written
+//     whenever it changes: a few ticks after the master moves them, i.e.
+//     early in PHI1. R/W is open drain here: the CPLD can pull it low for
+//     a write and cannot drive it high (docs/peripheral-cards.md, Boards).
+//   - MASTER_ADDR_COUNT ticks into PHI1 (the tick the card's address is
+//     ready) one sequence writes address low, address high (and turns the
+//     CPLD's address drivers on), the control register (R/W) and the data
+//     register, so a write's data is already there when PHI0 enables it.
+//     The address read asked for at READ_COUNT follows it and captures
+//     the master's cycle for the rest of the core like any other.
+//   - the address drivers go off with the control write that releases /DMA.
+//   - in a master cycle the data read is requested MASTER_READ_COUNT ticks
+//     into PHI0 instead of READ_COUNT. PHI0 as this module sees it is
+//     several ticks late (cdc_denoise), and the ordinary read lands just
+//     after PHI0 has fallen at the pads: fine for a 6502 cycle, which this
+//     core has always captured there, but the master needs its read data
+//     from inside PHI0. The master takes it from a2bus_if.data like
+//     everything else.
+//   - the control lines (a2bus_if.control_*) are sampled while the CPLD
+//     drives the host port; without the parameter the sampling is as it
+//     always was.
+//
 
 module apple_bus #(
     parameter bit IRQ_OUT_ENABLE = 1,
@@ -39,6 +67,9 @@ module apple_bus #(
     parameter bit BUS_DATA_OUT_ENABLE = 1,
     parameter bit ENABLE_DENOISE = 1,
     parameter bit ENABLE_CLOCK_SYNC = 0,
+    parameter bit BUS_MASTER_ENABLE = 0,                    // build the bus-master path (Z80 SoftCard)
+    parameter int MASTER_ADDR_COUNT = 6,                    // PHI1 tick at which the master's address write is requested (it starts 2 ticks later)
+    parameter int MASTER_READ_COUNT = 13,                   // PHI0 tick at which a master cycle's data read is requested (in place of READ_COUNT)
     parameter int PHASE_OFFSET_Q8 = 0,
     parameter int CLOCK_SPEED_HZ = 54_000_000,
     parameter int APPLE_HZ = 14_318_181,
@@ -75,6 +106,15 @@ module apple_bus #(
     input irq_n_i,
 
     input inh_n_i,
+
+    // Bus master (used only with BUS_MASTER_ENABLE; tie off otherwise:
+    // dma_n/rdy_n/rw_n high, addr_oe low)
+    input        master_dma_n_i,        // 0 = pull /DMA low
+    input        master_rdy_n_i,        // 0 = pull RDY low
+    input        master_addr_oe_i,      // 1 = the master's address and R/W belong on the bus
+    input [15:0] master_addr_i,
+    input        master_rw_n_i,
+    input [7:0]  master_data_i,         // write data (must also arrive through data_out_i / data_out_en_i)
 
     output reg [3:0] dip_switches_n_o,
 
@@ -152,8 +192,16 @@ module apple_bus #(
             // the connector asks for it (power-on storage bring-up); see
             // a2bus_control_if.reset_hold. Pushed to the bridge on change.
             control_out_r[6] <= !a2bus_control_if.reset_hold;
+            if (BUS_MASTER_ENABLE) begin
+                control_out_r[0] <= !(master_addr_oe_i && !master_rw_n_i);   // R/W: open drain, low for a master write
+                control_out_r[3] <= master_rdy_n_i;
+                control_out_r[4] <= master_dma_n_i;
+            end
         end
     end
+
+    reg master_addr_oe_q;       // master_addr_oe_i, in step with control_out_r
+    always @(posedge a2bus_if.clk_logic) master_addr_oe_q <= BUS_MASTER_ENABLE && master_addr_oe_i;
 
     assign a2bus_if.control_inh_n = control_in_r[1];
     assign a2bus_if.control_irq_n = control_in_r[2];
@@ -272,6 +320,22 @@ module apple_bus #(
     reg [2:0] next_io_state = IO_IDLE;
     wire io_state_pending = (next_io_state != IO_IDLE);
     reg [2:0] io_cycle = 0;
+    // the CPLD's address drivers are on: the cycle is the bus master's
+    wire master_cycle_w = BUS_MASTER_ENABLE && !a2_bridge_bus_a_oe_n_o;
+
+    // The transaction due at this point of the Apple cycle, if any
+    logic [2:0] timed_req_w;
+    always_comb begin
+        timed_req_w = IO_IDLE;
+        if (BUS_MASTER_ENABLE && a2bus_if.phi1 && (phase_cycles_r == 6'(MASTER_ADDR_COUNT)) && master_addr_oe_i)
+            timed_req_w = IO_WRITE_ADDR;
+        else if (a2bus_if.phi1 && (phase_cycles_r == READ_COUNT))
+            timed_req_w = IO_READ_ADDR;
+        else if (a2bus_if.phi0 && (phase_cycles_r == WRITE_COUNT) && data_out_en_i)
+            timed_req_w = IO_WRITE_DATA;
+        else if (a2bus_if.phi0 && (phase_cycles_r == (master_cycle_w ? 6'(MASTER_READ_COUNT) : 6'(READ_COUNT))))
+            timed_req_w = IO_READ_DATA;
+    end
 
     reg [15:0] next_addr_r;
 
@@ -298,15 +362,14 @@ module apple_bus #(
             data_in_strobe_r <= 1'b0;
 
             if (io_state != IO_INIT) begin
-                if (a2bus_if.phi1 && (phase_cycles_r == READ_COUNT)) begin
-                    next_io_state <= IO_READ_ADDR;
-                end else if (a2bus_if.phi0 && (phase_cycles_r == WRITE_COUNT) && data_out_en_i) begin
-                    next_io_state <= IO_WRITE_DATA;
-                end else if (a2bus_if.phi0 && (phase_cycles_r == READ_COUNT)) begin
-                    next_io_state <= IO_READ_DATA;
-                end else if (!io_state_pending && (control_out_r != prev_control_out_r)) begin
+                if (timed_req_w != IO_IDLE) begin
+                    next_io_state <= timed_req_w;
+                end else if (!io_state_pending && (control_out_r != prev_control_out_r) &&
+                             !(BUS_MASTER_ENABLE && ((io_state == IO_WRITE_GPIO) || (io_state == IO_WRITE_ADDR)))) begin
                     next_io_state <= IO_WRITE_GPIO;
-                    prev_control_out_r <= control_out_r;
+                    // (bus master: recorded when the write is made, below, so
+                    // a request overtaken by a timed one is raised again)
+                    if (!BUS_MASTER_ENABLE) prev_control_out_r <= control_out_r;
                 end
             end
 
@@ -345,7 +408,12 @@ module apple_bus #(
                     io_cycle <= 0;
 
                     // Sample control lines on idle
-                    if ((a2_bridge_sel_o == 3'b00) && a2_bridge_rd_n_o) control_in_r <= a2_bridge_d_i;
+                    if ((a2_bridge_sel_o == 3'b00) && (BUS_MASTER_ENABLE ? !a2_bridge_rd_n_o : a2_bridge_rd_n_o)) control_in_r <= a2_bridge_d_i;
+                    // Bus master: address drivers off once the master has let
+                    // go and the control register says so too (normally the
+                    // control write below has already done it)
+                    if (BUS_MASTER_ENABLE && !master_addr_oe_q && !master_addr_oe_i &&
+                        (control_out_r == prev_control_out_r)) a2_bridge_bus_a_oe_n_o <= 1'b1;
                     a2_bridge_sel_o <= 3'd0;
                     a2_bridge_rd_n_o <= 1'b0;
                     a2_bridge_wr_n_o <= 1'b1;
@@ -353,7 +421,11 @@ module apple_bus #(
                     // Move to next state if requested
                     if (io_state_pending) begin
                         io_state <= next_io_state;
-                        next_io_state <= IO_IDLE;
+                        // (a timed request made on this very tick is lost
+                        // here without the bus master; with it, that is
+                        // every address read after a master write, so it
+                        // is kept)
+                        next_io_state <= BUS_MASTER_ENABLE ? timed_req_w : IO_IDLE;
                     end
                 end
                 IO_READ_ADDR : begin
@@ -392,6 +464,35 @@ module apple_bus #(
                         io_state <= IO_IDLE;
                     end  
                 end
+                IO_WRITE_ADDR : begin
+                    // Bus master only (never requested otherwise, and not
+                    // built: without the guard the unreachable branch still
+                    // costs a register and muxes on the host port): address
+                    // low, address high + drivers on, control (R/W), data.
+                    // The CPLD latches on the falling edge of its write
+                    // strobe, so the register select and data may change as
+                    // the strobe rises.
+                    if (BUS_MASTER_ENABLE) begin
+                        io_cycle <= io_cycle + 1'b1;
+                        a2_bridge_rd_n_o <= 1'b1;
+                        a2_bridge_d_oe_o <= 1'b1;
+                        case (io_cycle)
+                            3'd0: begin a2_bridge_sel_o <= 3'd2; a2_bridge_wr_n_o <= 1'b1; a2_bridge_d_o <= master_addr_i[7:0]; end
+                            3'd1: begin a2_bridge_wr_n_o <= 1'b0; end
+                            3'd2: begin a2_bridge_sel_o <= 3'd3; a2_bridge_wr_n_o <= 1'b1; a2_bridge_d_o <= master_addr_i[15:8]; end
+                            3'd3: begin a2_bridge_wr_n_o <= 1'b0; a2_bridge_bus_a_oe_n_o <= 1'b0; end
+                            3'd4: begin a2_bridge_sel_o <= 3'd0; a2_bridge_wr_n_o <= 1'b1; a2_bridge_d_o <= control_out_r; prev_control_out_r <= control_out_r; end
+                            3'd5: begin a2_bridge_wr_n_o <= 1'b0; end
+                            3'd6: begin a2_bridge_sel_o <= 3'd1; a2_bridge_wr_n_o <= 1'b1; a2_bridge_d_o <= master_data_i; end
+                            default: begin
+                                a2_bridge_wr_n_o <= 1'b0;
+                                // finish like a control write: strobe high, host port released
+                                io_state <= IO_WRITE_GPIO;
+                                io_cycle <= 3'd2;
+                            end
+                        endcase
+                    end
+                end
                 IO_WRITE_DATA : begin
                     io_cycle <= io_cycle + 1'b1;
                     if (io_cycle == 3'd0) begin
@@ -421,11 +522,15 @@ module apple_bus #(
                         a2_bridge_wr_n_o <= 1'b1;
                         a2_bridge_d_o <= control_out_r;
                         a2_bridge_d_oe_o <= 1'b1;
+                        if (BUS_MASTER_ENABLE) prev_control_out_r <= control_out_r;
                     end else if (io_cycle == 3'd1) begin
                         a2_bridge_sel_o <= 3'd0;
                         a2_bridge_rd_n_o <= 1'b1;
                         a2_bridge_wr_n_o <= 1'b0;
                         a2_bridge_d_oe_o <= 1'b1;
+                        // bus master: the address drivers go off with the
+                        // write that releases /DMA and R/W
+                        if (BUS_MASTER_ENABLE && !master_addr_oe_q) a2_bridge_bus_a_oe_n_o <= 1'b1;
                     end else if (io_cycle == 3'd2) begin
                         a2_bridge_sel_o <= 3'd0;
                         a2_bridge_rd_n_o <= 1'b1;
