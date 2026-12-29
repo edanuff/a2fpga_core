@@ -1,6 +1,6 @@
 # Peripheral Card Emulation
 
-> Status (2026-12-29): Z80 SoftCard added (off in every profile; simulated at RTL and gate level, timing closed on the a2mega 138K and the a2n20v2, not yet run on hardware). Wired on the a2mega, a2p25 and a2n20v2.
+> Status (2026-12-29): Z80 SoftCard added (off in every profile; simulated at RTL and gate level, timing closed on the a2mega 138K and the a2n20v2, not yet run on hardware). Wired on the a2mega, a2p25, a2n20v2 and a2n20v2-Enhanced (fits its dualrate project, not its framebuffer one).
 > 2026-10-25: catalog re-read from the board tops and `hdl/slots/slots.hex`. Disk II,
 > the ProDOS hard disk and Uthernet II ship on the coprocessor boards; CardROM is excised.
 
@@ -22,7 +22,7 @@ reconfigurable at runtime by the coprocessor). Default assignment:
 | Uthernet II | 5 | 3 | a2RetroSystems Uthernet II (WIZnet W5100), network engine on the coprocessor | a2n20v2-Enhanced (USB Ethernet), a2mega and a2p25 (WiFi or CDC-ECM/NCM USB Ethernet) |
 | ProDOS HDD | 6 | 6 | AppleWin-style ProDOS hard-disk card, two block-device units served by the coprocessor | a2n20v2-Enhanced, a2mega, a2p25 |
 | Videx VideoTerm | 7 | (3, Apple ][+) | Videx VideoTerm 80-column card | a2p25_ii |
-| Z80 SoftCard | 8 | none | Microsoft Z80 SoftCard (Z80 as a DMA bus master, for CP/M) | wired on a2mega, a2p25 and a2n20v2, **off in every profile** |
+| Z80 SoftCard | 8 | none | Microsoft Z80 SoftCard (Z80 as a DMA bus master, for CP/M) | wired on a2mega, a2p25, a2n20v2 and a2n20v2-Enhanced, **off in every profile** |
 
 The per-board set is decided in `boards/<board>/hdl/<board>_profile.vh` (and per die on the
 a2mega); the exact table is in [boards.md](boards.md#which-cards-each-board-carries).
@@ -259,8 +259,19 @@ sequence. What differs from the level-shifter boards:
 - The Z80's `/IRQ` and `/NMI` inputs are the control lines `apple_bus` reads back from the
   CPLD (with `BUS_MASTER_ENABLE` they are sampled while the CPLD drives the host port).
 
-The a2n20v2-Enhanced shares `apple_bus` but does not instantiate the card: its classic
-project has no free block RAM (46 of 46).
+The **a2n20v2-Enhanced** is wired the same way (one `top.sv` serves its three projects, and
+all three list the card's files), except that the slot comes from the slot table the BL616
+manages; whether the BL616 firmware's slot menu offers card ID 8 has not been checked. Trial
+builds with the card on (2026-12-29, one each):
+
+| Project | card off | card on |
+|---|---|---|
+| dualrate | 14,736 logic (72%), 30 BSRAM, clean | 17,610 logic (85%), 94% of slices, 31 BSRAM, **0 setup / 0 hold** (`clk_logic` 64.5 MHz against 54, `clk_sdram` 128 against 108) |
+| framebuffer (`_fb`) | 16,089 logic (78%), 37 BSRAM, clean | **does not route**: 19,013 logic (92%), 98% of slices, 281 unrouted nets |
+| classic | not built | not built (the profile records it as BSRAM-bound) |
+
+So on the Enhanced the card is a dualrate-only option today; the framebuffer project would
+have to give something up first. Both SDCs carry the six T80 lines, commented out.
 
 **Cost.** On the a2mega 138K (2026-12-29, card on against card off) the card adds about 2,600
 logic cells, 870 registers and one BSRAM (part of the T80's opcode decode); nearly all of it

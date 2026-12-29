@@ -74,6 +74,14 @@ module top #(
     parameter bit VIDEX_ENABLE = 1,
     parameter bit [7:0] VIDEX_ID = 7,
 
+    // Microsoft Z80 SoftCard: a DMA bus master (hdl/softcard/z80_softcard.sv),
+    // driving the bus through the bridge CPLD (apple_bus BUS_MASTER_ENABLE).
+    // Its slot comes from the slot table like any other card's.
+    parameter bit Z80_SOFTCARD_ENABLE = `A2_FEATURE_Z80_SOFTCARD,
+    parameter bit [7:0] Z80_SOFTCARD_ID = 8,
+    parameter bit Z80_SOFTCARD_INT_ENABLE = 0,   // SoftCard switch S1-4: /IRQ reaches the Z80's /INT
+    parameter bit Z80_SOFTCARD_NMI_ENABLE = 0,   // SoftCard switch S1-3: /NMI reaches the Z80's /NMI
+
     parameter bit ENSONIQ_ENABLE = `A2_FEATURE_ENSONIQ,
     parameter bit ENSONIQ_MONO_MIX = 0, // If true, mono mix is used instead of stereo
 
@@ -478,6 +486,15 @@ module top #(
     wire data_out_en_w;
     wire [7:0] data_out_w;
 
+    // Z80 SoftCard bus-master port
+    wire z80_dma_n_w;
+    wire z80_rdy_n_w;
+    wire z80_addr_oe_w;
+    wire [15:0] z80_addr_w;
+    wire z80_rw_n_w;
+    wire z80_data_oe_w;
+    wire [7:0] z80_data_w;
+
     wire [7:0] a2_bridge_d_buf_w;
     wire [7:0] a2_bridge_d_o_w;
     wire a2_bridge_d_oe_w;
@@ -499,7 +516,8 @@ module top #(
     apple_bus #(
         .CLOCK_SPEED_HZ(CLOCK_SPEED_HZ),
         .BUS_DATA_OUT_ENABLE(BUS_DATA_OUT_ENABLE),
-        .IRQ_OUT_ENABLE(IRQ_OUT_ENABLE)
+        .IRQ_OUT_ENABLE(IRQ_OUT_ENABLE),
+        .BUS_MASTER_ENABLE(Z80_SOFTCARD_ENABLE)
     ) apple_bus (
         .clk_logic_i(clk_logic_w),
         .clk_pixel_i(clk_pixel_w),
@@ -527,13 +545,12 @@ module top #(
         .irq_n_i(irq_n_w),
         .inh_n_i(inh_n_w),
 
-        // no bus master on this board
-        .master_dma_n_i(1'b1),
-        .master_rdy_n_i(1'b1),
-        .master_addr_oe_i(1'b0),
-        .master_addr_i(16'h0000),
-        .master_rw_n_i(1'b1),
-        .master_data_i(8'h00),
+        .master_dma_n_i(z80_dma_n_w),
+        .master_rdy_n_i(z80_rdy_n_w),
+        .master_addr_oe_i(z80_addr_oe_w),
+        .master_addr_i(z80_addr_w),
+        .master_rw_n_i(z80_rw_n_w),
+        .master_data_i(z80_data_w),
 
         .dip_switches_n_o(dip_switches_n_w),
 
@@ -1767,11 +1784,39 @@ module top #(
         .dbg_portb_last_wdata(u2_dbg_last_wdata_w)
     );
 
+    // Z80 SoftCard, wired as on the a2n20v2: apple_bus turns the card's
+    // cycle into bridge transactions and the card takes its read data from
+    // the bus capture (READ_TAP 0: the value one tick before the PHI1 edge).
+
+    z80_softcard #(
+        .ENABLE(Z80_SOFTCARD_ENABLE),
+        .ID(Z80_SOFTCARD_ID),
+        .READ_TAP(0),
+        .INT_ENABLE(Z80_SOFTCARD_INT_ENABLE),
+        .NMI_ENABLE(Z80_SOFTCARD_NMI_ENABLE)
+    ) z80_softcard (
+        .a2bus_if(a2bus_if),
+        .slot_if(slot_if),
+        .a2_d_i(a2bus_if.data),
+        .irq_n_i(a2bus_if.control_irq_n && irq_n_w),
+        .nmi_n_i(a2bus_if.control_nmi_n),
+        .dma_n_o(z80_dma_n_w),
+        .rdy_n_o(z80_rdy_n_w),
+        .addr_dir_o(),
+        .addr_oe_o(z80_addr_oe_w),
+        .addr_o(z80_addr_w),
+        .rw_n_o(z80_rw_n_w),
+        .data_oe_o(z80_data_oe_w),
+        .data_o(z80_data_w),
+        .z80_active_o()
+    );
+
     // Data output
 
-    assign data_out_en_w = ssp_rd || mb_rd || ssc_rd || u2_rd || diskii_rd || hdd_rd || videx_rd;
+    assign data_out_en_w = z80_data_oe_w || ssp_rd || mb_rd || ssc_rd || u2_rd || diskii_rd || hdd_rd || videx_rd;
 
-    assign data_out_w = ssc_rd ? ssc_d_w :
+    assign data_out_w = z80_data_oe_w ? z80_data_w :
+        ssc_rd ? ssc_d_w :
         ssp_rd ? ssp_d_w :
         mb_rd ? mb_d_w :
         u2_rd ? u2_d_w :

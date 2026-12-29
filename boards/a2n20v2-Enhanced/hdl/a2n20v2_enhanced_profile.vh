@@ -23,7 +23,7 @@
 `define A2_FEATURE_UTHERNET2      1
 `define A2_FEATURE_HDD            1
 `define A2_FEATURE_ENSONIQ        1
-`define A2_FEATURE_Z80_SOFTCARD   0   // Microsoft Z80 SoftCard: not wired on this board (apple_bus can master the bus, as on the a2n20v2, but the top does not instantiate the card and the classic project has no free BSRAM; docs/peripheral-cards.md)
+`define A2_FEATURE_Z80_SOFTCARD   0   // Microsoft Z80 SoftCard: a DMA bus master through the a2bridge CPLD (apple_bus BUS_MASTER_ENABLE). Fits and closes timing in the dualrate project only (the _fb project does not route with it; classic not tried). Uncomment the six lines in the project's SDC when 1. Not run on hardware: docs/peripheral-cards.md
 
 // ---- instrumentation ----
 `define A2_INSTR_DEBUG_OVERLAY    1

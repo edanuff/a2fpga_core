@@ -177,9 +177,9 @@ On the a2n20v2 the read data is `a2bus_if.data` and the interrupt lines are `con
 - **a2mega, a2p25 (level shifters):** wired. `FPGA_A_DIR` turns both halves of the address
   74ALVC164245 round; R/W, `/DMA` and RDY go through the LSF0108, which is bidirectional. The four
   ports are `IOBUF`s only when the card is in the profile.
-- **a2bridge CPLD (a2n20v2): wired, through `apple_bus`** with `BUS_MASTER_ENABLE` (0 by
-  default; the a2n20v2 top sets it from the card's profile flag, the a2n20v2-Enhanced and the
-  deprecated a2n20v2-GS tie the `master_*` inputs off). The CPLD is unchanged: it has a
+- **a2bridge CPLD (a2n20v2, a2n20v2-Enhanced): wired, through `apple_bus`** with `BUS_MASTER_ENABLE` (0 by
+  default; the a2n20v2 and a2n20v2-Enhanced tops set it from the card's profile flag, the
+  deprecated a2n20v2-GS ties the `master_*` inputs off). The CPLD is unchanged: it has a
   16-bit address output register (host selects 2 and 3), an address output enable
   (`a2_bridge_bus_a_oe_n`) and R/W, `/DMA` and RDY among its open-drain control bits (0, 4
   and 3). Per card cycle, in `clk_logic` ticks after PHI1 as the FPGA sees it (about 8
