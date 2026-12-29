@@ -1,6 +1,7 @@
 # Peripheral Card Emulation
 
-> Status (2026-10-25): catalog re-read from the board tops and `hdl/slots/slots.hex`. Disk II,
+> Status (2026-12-29): Z80 SoftCard added (off in every profile; simulated at RTL and gate level, timing closed on the a2mega 138K, not yet run on hardware).
+> 2026-10-25: catalog re-read from the board tops and `hdl/slots/slots.hex`. Disk II,
 > the ProDOS hard disk and Uthernet II ship on the coprocessor boards; CardROM is excised.
 
 The catalog of virtual Apple II cards the core provides — what each emulates, the upstream cores it
@@ -20,6 +21,8 @@ reconfigurable at runtime by the coprocessor). Default assignment:
 | Disk II | 4 | 5 | Apple Disk II controller, images served track-on-demand by the coprocessor | a2n20v2-Enhanced, a2mega, a2p25 |
 | Uthernet II | 5 | 3 | a2RetroSystems Uthernet II (WIZnet W5100), network engine on the coprocessor | a2n20v2-Enhanced (USB Ethernet), a2mega and a2p25 (WiFi or CDC-ECM/NCM USB Ethernet) |
 | ProDOS HDD | 6 | 6 | AppleWin-style ProDOS hard-disk card, two block-device units served by the coprocessor | a2n20v2-Enhanced, a2mega, a2p25 |
+| Videx VideoTerm | 7 | (3, Apple ][+) | Videx VideoTerm 80-column card | a2p25_ii |
+| Z80 SoftCard | 8 | none | Microsoft Z80 SoftCard (Z80 as a DMA bus master, for CP/M) | wired on a2mega and a2p25, **off in every profile** |
 
 The per-board set is decided in `boards/<board>/hdl/<board>_profile.vh` (and per die on the
 a2mega); the exact table is in [boards.md](boards.md#which-cards-each-board-carries).
@@ -153,6 +156,163 @@ not work yet; see the ESP32 port notes). Design and the FPGA-to-firmware contrac
 [ESP32_ENHANCED_PORT.md](../boards/a2mega/docs/ESP32_ENHANCED_PORT.md#networking). On the a2p25
 since the 2026-11-15 BSRAM pass.
 
+## Z80 SoftCard — [`z80_softcard.sv`](../hdl/softcard/z80_softcard.sv)
+
+Emulates the **Microsoft Z80 SoftCard**: a Z80 that takes the Apple II bus over from the 6502 so
+the machine can run CP/M. The Z80 is the **T80** core; the CPU select flip-flop, the address
+translation and the clocking scheme were lifted from the Apple-II_MiSTer core's SoftCard
+(`rtl/apple2_top.v` there).
+
+**Status: simulated only, off in every profile.** It is the first card in this project that
+**masters the Apple II bus**; nothing has driven `/DMA` or the address bus from the FPGA before.
+Read the bring-up list below before turning it on.
+
+How it works:
+
+- Any write to the card's `$Cnxx` page toggles which CPU owns the bus (the Z80 sees that page at
+  `$Enxx`). Reset gives the bus back to the 6502 and resets the Z80.
+- While the Z80 has the machine the card holds **RDY** low throughout and, for each Apple cycle
+  it uses, `/DMA` low, which stops the 6502's clock and floats its address and R/W drivers;
+  the card turns the address transceivers round and drives address, R/W and (on writes)
+  data. The Apple performs each access exactly as it would for the 6502, so RAM,
+  ROM, soft switches, the language card and all other cards, physical and virtual, behave as
+  usual, and the core's own bus capture (shadow memory, video, slot decode) follows the Z80's
+  cycles off the pads.
+- **The 6502 is refreshed.** An NMOS 6502 is dynamic and `/DMA` stops its clock. Apple's DMA
+  note (Tech Info Library 106) allows 40 µs, but Wozniak's own advice is "five or six"
+  microseconds, the figure he gives for the SoftCard, after 6502s that survived 40 µs when new
+  stopped surviving it as they aged; Rockwell's manual says state can be lost after 5 µs with
+  the clock low. The original card frees the 6502 for one full cycle at every Z80 opcode
+  fetch, so its gap runs from 2 Apple cycles to about 10 (the longest Z80 instruction), with
+  RDY keeping the 6502 from advancing. (The GGLabs GZ/80 schematic shows the arrangement:
+  `RFSH` and an `NMOS` strap into the GAL that makes `DMA`, and `CARD_ON` pulling RDY.) The
+  MiSTer core has nothing of the kind, since its 6502 is a core it freezes. This card gives the
+  Apple cycle after every Z80 memory access back to the 6502: `/DMA` is released for that whole
+  cycle, the 6502 re-reads the address it is parked on and stays there. The Z80 never starts a
+  memory access in that cycle, so it costs no speed, and the 6502 is clocked every second Apple
+  cycle (about 2 µs). If `REFRESH_MAX` (4) card cycles ever pass without one, a refresh is
+  forced, which keeps the worst case inside Wozniak's figure. `/DMA` changes only just after
+  PHI0 falls, as Apple's note asks.
+- Address translation is the SoftCard's: Z80 `$0000–$AFFF` → Apple `$1000–$BFFF`,
+  `$B000–$DFFF` → `$D000–$FFFF`, `$E000–$EFFF` → `$C000–$CFFF`, `$F000–$FFFF` → `$0000–$0FFF`.
+- The Z80 gets two clock enables per Apple cycle, both early in PHI1, and `/WAIT` stretches T2 of
+  a memory access across PHI0. A memory access therefore takes exactly one Apple cycle, with the
+  address on the bus about 200 ns into PHI1, and internal T states run at 2 MHz, as on the
+  MiSTer core. A card cycle in which the Z80 turns out to have no access is driven as a read of
+  `$FFFF`, so the Z80's refresh address never touches a soft switch.
+- Read data is taken from the raw data pads just before PHI0 falls (`a2bus_if.data` is sampled
+  mid-PHI0, which is right for 6502 write data and too early for RAM read data).
+
+Differences from the MiSTer original, all because the 6502 here is a real one on the
+motherboard and not a core in the same FPGA: the Z80 cannot simply be muxed onto an internal CPU
+bus, so the card is a DMA master that takes the bus a cycle at a time (`/DMA`, then transceiver
+direction, then the FPGA pins) and refreshes the 6502 in between;
+and the MiSTer core's two-cycle guard counter after a toggle is not needed, because each write
+is one discrete strobe here.
+
+**Interrupts**, as on the Microsoft card and off by default. `INT_ENABLE` is its switch S1-4
+(the slot's `/IRQ` reaches the Z80's `/INT`) and `NMI_ENABLE` is S1-3 (`/NMI` to `/NMI`); the
+board tops expose them as `Z80_SOFTCARD_INT_ENABLE` and `Z80_SOFTCARD_NMI_ENABLE`. Nothing
+drives the data bus on the Z80's interrupt acknowledge, and the original's pull-ups make it
+read `$FF`: RST 38h in mode 0, so the handler is at Z80 `$0038` = Apple `$1038`. The card
+supplies that `$FF`. The handler is not meant to service the device: it hands the machine to
+the 6502 (SoftCard manual, part 2, "Interrupt Handling"), which sees the same interrupt and
+services it. With both off (the GGLabs gZ80 has no routing at all, and the MiSTer core ties
+both inputs high) an Apple interrupt that arrives in Z80 mode stays pending until CP/M next
+calls the 6502. On the a2mega and the a2p25 the `a2_irq_n` pin is read back
+(it goes through an LSF0108, which passes both ways), so the Z80 sees physical cards'
+interrupts as well as this FPGA's own. `/NMI` is the slot pin.
+
+Not modelled: the DMA daisy chain (the card does not wait for DMA IN). The card has no ROM
+(the original has none either).
+
+**Boards.** The card's bus-master port is board-neutral (`dma_n_o`, `rdy_n_o`, `addr_dir_o`, `addr_oe_o`,
+`addr_o`, `rw_n_o`, `data_oe_o`, `data_o`). The a2mega and a2p25 tops wire it: `a2_a`, `a2_rw_n`,
+`a2_dma_n` and `a2_rdy_n` become `IOBUF`s inside `generate if (Z80_SOFTCARD_ENABLE)` and `a2_a_dir` follows
+the card, so a build with the card off has the same input-only pins as before. The a2bridge CPLD
+boards are not wired yet; see [bus-interface.md](bus-interface.md#bus-mastering-dma).
+
+**Cost.** On the a2mega 138K (2026-12-29, card on against card off) the card adds about 2,600
+logic cells, 870 registers and one BSRAM (part of the T80's opcode decode); nearly all of it
+is the T80. The 138K has the room; the a2p25 (96% of its logic in use) does not without
+dropping something else.
+
+**Bring-up list** (before `A2_FEATURE_Z80_SOFTCARD` goes to 1 on a board):
+
+1. Build with the card on and close timing. **a2mega 138K: done (2026-12-29)**, three rolls
+   of the final source at 0 setup / 0 hold with the card and both interrupt switches on
+   (`tools/roll_farm.sh a2mega -g a2mega_138B.gprj -n 3`), and three more with the card off.
+   What it took:
+   - **The T80's VHDL port defaults had to go.** GowinSynthesis V1.9.12.04 does not honour a
+     default value on a VHDL input port: it wired `CEN`, `DIRSet`/`DIR` and `out0` to
+     unrelated nets of the design, so the Z80 as imported could not run and the stray nets
+     showed up as timing paths from other cards into the core. See `hdl/softcard/t80/README`.
+     Every timing figure taken before that fix is void.
+   - **A multicycle exception for the core**, in `a2mega_138b.sdc`, **shipped commented out**:
+     Gowin stops with TA2003 on a constraint whose objects do not exist, so the six lines can
+     only be live while the card is built. Uncomment them when the profile flag goes to 1.
+     What they say: the T80 only advances on
+     `z80_cen_r`, at most every third `clk_logic`, so paths inside it (register to register,
+     and from the decode block ROM's outputs) have two periods. Without it the core misses
+     54 MHz by about 1.8 ns. The card's own registers and every path between the card and
+     the core stay single-cycle. Caveat, recorded in the SDC: Gowin folds the enable into
+     the D logic of most T80 flops, so the exception rests on the enable spacing
+     (`CEN_A_TICK`/`CEN_B_TICK` three apart), not on CE pins; keep that spacing.
+   - **The power-up flag.** Gowin gives the T80 a flop that is 0 for one clk after
+     configuration and 1 afterwards, and merges it with the identical flop of the
+     Mockingboard's 6522, far away. Its paths into the core get the same two periods, by
+     the flop's name (`mockingboard/m6522_left/port_b_c_7_s0`). If the name changes the
+     constraint matches nothing and the path fails timing again, which is the safe way round.
+   - `clk_gs`, `clk_sym` and `clk_pix` have no card logic on them, but the card's logic
+     moves their placement. Three rolls each of the final source, worst slack per clock:
+
+     | | `clk_logic` | `clk_gs` | `clk_sym` | `clk_pix` |
+     |---|---|---|---|---|
+     | card off | +0.24 | +0.04 | +0.30 | +0.76 |
+     | card on, both interrupt switches on | +1.46 | +0.12 | +0.24 | +0.31 |
+
+     All six rolls are 0 setup / 0 hold. These clocks run at hundredths to tenths of a
+     nanosecond on this board with or without the card (the accelerator's `u_brk`
+     `ea_r → fx_c` cone is the `clk_gs` floor; an earlier card-on roll missed it by 0.15 ns),
+     so a card-on build needs its own three rolls.
+   - **One board path outside the card**: the HyperRAM calibration readout's two-flop
+     synchronizer (`dbg_slotcap_cal_s0`) missed hold by 0.018 ns in two card-on rolls. Its
+     first stage is now a false path in `a2mega_138b.sdc`, like the SDC's other quasi-static
+     sources.
+   The a2mega 60K SDC (`a2mega.sdc`) and the a2p25 have no exception yet and have not been
+   built with the card on. With the card off the four bus ports synthesize as plain `IBUF`s
+   and no card logic is built.
+2. Scope `/DMA`, RDY, an address line, R/W and a data line against PHI0 on a ][+ (NMOS 6502)
+   and a //e: `/DMA` moving only just after PHI0 falls and high every second cycle, no
+   contention where the bus changes hands, address stable by ~250 ns into PHI1, R/W back high
+   and write data held past PHI0's fall. Then the test that matters on the NMOS machine: leave
+   the Z80 running for minutes and hand back; the 6502 must carry on. The tick positions are parameters of the card
+   (`CEN_A_TICK`, `CEN_B_TICK`, `BUS_TICK`, `READ_TAP`).
+3. Check the LSF0108 path for R/W: it is driven push-pull from the FPGA while the card has the
+   bus and released otherwise.
+4. Assign the card to a slot (coprocessor menu or `slots.hex`; CP/M expects slot 4, which
+   displaces the Mockingboard) and boot a SoftCard CP/M disk.
+
+Benches, in `sim/softcard/` (Verilator):
+
+- `run.sh`: a modelled 6502, RAM with realistic read-data timing and the `a2bus_if` strobes as
+  `apple_bus` builds them; checks both hand-overs, the translated reads and writes,
+  address/R/W/data stability around PHI0, no bus contention, no soft-switch access from idle
+  Z80 cycles, release on reset, and the 6502 refresh: clocked at least every `REFRESH_MAX` + 1
+  cycles with RDY low and never advancing (a second run forces the refresh path). Verilator
+  does not read VHDL, so the Z80 here is `t80s_pin_model.sv`, a stand-in that reproduces the
+  T80s pin timing for a handful of opcodes.
+- `run_gate.sh`: the same testbench on the **synthesized netlist** of the card and the real T80
+  (GowinSynthesis, then Verilator with small cell models; needs a Gowin install, about two
+  minutes). This is the only check that the T80 itself runs on the card, and it is not
+  optional: as first imported, the T80 simulated nowhere and synthesized wrong.
+  GowinSynthesis does not honour default values on VHDL input ports and wired the core's
+  clock enable, save-state inputs and `out0` to unrelated nets; `hdl/softcard/t80/README`
+  records the changes that fix it. The script also fails if any card net other than the
+  three the card really drives is an input of the T80 in the netlist, because the test
+  program alone does not exercise every such input. Run it after any change under `hdl/softcard/` and after a Gowin
+  upgrade.
+
 ## CardROM — [`cardrom.s`](../boards/a2n20v2-Enhanced/src/cardrom/cardrom.s) (excised)
 
 CardROM was the A2FPGA's own **$F000–$FFFF ROM presence**, not a slotted peripheral: at power-up
@@ -177,6 +337,7 @@ The card logic is built on established open cores (full attributions in the top-
 | YM2149 (AY-3-8910 PSG) | [`hdl/support/YM2149.sv`](../hdl/support/YM2149.sv) | SuperSprite, Mockingboard | MikeJ / Sorgelig (MiSTer) |
 | 6522 VIA | [`hdl/support/via6522.vhd`](../hdl/support/via6522.vhd) | Mockingboard | Gideon Zweijtzer |
 | 6551 UART | [`hdl/support/uart_6551.v`](../hdl/support/uart_6551.v) | Super Serial Card | Gary Becker (CoCo3_MiSTer) |
+| T80 (Z80 CPU) | [`hdl/softcard/t80/`](../hdl/softcard/t80/) | Z80 SoftCard | Daniel Wallner, MikeJ, Sorgelig (version 351, as shipped in Apple-II_MiSTer) |
 
 ## Enabling cards & board differences
 

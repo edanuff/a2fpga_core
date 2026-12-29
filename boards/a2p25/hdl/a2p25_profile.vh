@@ -24,6 +24,7 @@
 `define A2_FEATURE_UTHERNET2      1   // W5100 buffers = 9 BSRAM; back in after the 2026-11-15 BSRAM pass (RESOURCE_AUDIT §8)
 `define A2_FEATURE_HDD            1
 `define A2_FEATURE_ENSONIQ        1
+`define A2_FEATURE_Z80_SOFTCARD   0   // Microsoft Z80 SoftCard (T80), a DMA bus master: off until timing closes with it and it is proven on the bench (bring-up list in docs/peripheral-cards.md)
 `define A2_FEATURE_SHR            1   // IIgs Super Hi-Res (vgc_gen + its framebuffer writer)
 `define A2_FEATURE_VIDEX          0   // Videx VideoTerm 80-column (slot 3, Apple ][+): II variant only
 `define A2_FEATURE_VIDEX_PSRAM    0   // Videx 2 KB VRAM in the HyperRAM instead of block RAM: saves 2 BSRAM for ~830 LUT and a tight CPU read-back; off (the Uthernet move made the room)

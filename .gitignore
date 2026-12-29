@@ -80,3 +80,7 @@ __pycache__/
 /releases/*.zip
 /releases/staging/
 /releases/*-EXPERIMENTAL-*/
+
+# Gate-level SoftCard bench (sim/softcard/run_gate.sh)
+sim/**/gate_build/
+sim/**/obj_dir_forced/

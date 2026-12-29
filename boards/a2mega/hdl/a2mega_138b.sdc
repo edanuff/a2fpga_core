@@ -222,6 +222,13 @@ set_multicycle_path 1 -hold  -end -from [get_regs {u_acc/u_brk/held_r*}] -to [ge
 // ---- the telemetry word's index: quasi-static (the firmware writes it, then reads)
 set_false_path -from [get_regs {gs_ti_s1*}]
 
+// ---- the HyperRAM read-eye calibration readout (top.sv dbg_slotcap_cal_s0 /
+// _s1): quasi-static status from the controller's clk_mem registers into a
+// two-flop synchronizer in clk_logic. The first stage is what the second
+// flop is there for; timed, it missed hold by 0.018 ns in two of three
+// rolls on 2026-12-29 (i_hr_ctrl/arr_cyc_3 -> dbg_slotcap_cal_s0_4).
+set_false_path -to [get_regs {dbg_slotcap_cal_s0*}]
+
 // ---- (report only) one path per endpoint, for a wider view of the step paths
 // than the default table
 
@@ -293,3 +300,44 @@ report_timing -setup -max_paths 400 -max_common_paths 1
 // (ODDR Q1 -> buffer OE), not its data; the script keeps the Q0 data paths)
 report_timing -setup -to [get_ports {hr_ck hr_cs_n hr_dq[*] hr_rwds}] -max_paths 80 -max_common_paths 4
 report_timing -hold -to [get_ports {hr_ck hr_cs_n hr_dq[*] hr_rwds}] -max_paths 80 -max_common_paths 4
+
+// ---------------------------------------------------------------------
+// Z80 SoftCard (hdl/softcard/z80_softcard.sv, built only when
+// A2_FEATURE_Z80_SOFTCARD is 1).
+// THE FOUR + TWO set_multicycle_path LINES BELOW ARE COMMENTED OUT because
+// the card is off in this board's profile: the tool treats a constraint
+// whose objects do not exist as an error (TA2003) and the build stops.
+// Remove the leading "//" from all six when the profile flag goes to 1,
+// and put it back when the flag goes to 0. A card-on build without them
+// fails timing by about 1.8 ns in the T80, so forgetting is not silent.
+// The T80 advances only on z80_cen_r, which
+// the card raises at most every third clk_logic (CEN_A_TICK / CEN_B_TICK
+// are 3 apart, then nothing until the next Apple cycle), so every path
+// inside the core has at least two periods. GowinSynthesis also builds
+// part of the opcode decode as a block ROM that is a retimed copy of
+// decode registers: it is addressed by the next instruction-register
+// value, and its outputs are next used at an enable two or more clk
+// after they change, so its DO pins are launch points like the
+// registers. Caveat: Gowin
+// folds the enable into the D logic of most T80 flops (CE tied high), so
+// this exception relies on the enable spacing above, not on CE pins. The
+// card's own registers, and every path between them and the core
+// (z80_cen_r, z80_wait_n_r, z80_di_r in; address, data and strobes out),
+// stay single-cycle.
+// ---------------------------------------------------------------------
+//set_multicycle_path 2 -setup -end -from [get_regs {z80_softcard/g_card.z80/* z80_softcard/g_card.z80/u0/* z80_softcard/g_card.z80/u0/Regs/*}] -to [get_regs {z80_softcard/g_card.z80/* z80_softcard/g_card.z80/u0/* z80_softcard/g_card.z80/u0/Regs/*}]
+//set_multicycle_path 1 -hold  -end -from [get_regs {z80_softcard/g_card.z80/* z80_softcard/g_card.z80/u0/* z80_softcard/g_card.z80/u0/Regs/*}] -to [get_regs {z80_softcard/g_card.z80/* z80_softcard/g_card.z80/u0/* z80_softcard/g_card.z80/u0/Regs/*}]
+//set_multicycle_path 2 -setup -end -from [get_pins {z80_softcard/g_card.z80/u0/*/DO*}] -to [get_regs {z80_softcard/g_card.z80/* z80_softcard/g_card.z80/u0/* z80_softcard/g_card.z80/u0/Regs/*}]
+//set_multicycle_path 1 -hold  -end -from [get_pins {z80_softcard/g_card.z80/u0/*/DO*}] -to [get_regs {z80_softcard/g_card.z80/* z80_softcard/g_card.z80/u0/* z80_softcard/g_card.z80/u0/Regs/*}]
+
+// GowinSynthesis gives the T80 a power-up flag (a flop with D tied high, no
+// reset, no enable: 0 for the first clk after configuration, 1 for ever
+// after) and merges it with the identical flop it made for the
+// Mockingboard's 6522, which places it far from the T80. The flag is
+// constant long before the Z80 leaves reset, so its paths into the core get
+// the same two periods as the core's own. If a later synthesis names the
+// flop differently this line matches nothing and the path is timed
+// single-cycle again (it fails safe); look for a D(VCC) DFFCE among the
+// T80 module's inputs in the .vg and update the name.
+//set_multicycle_path 2 -setup -end -from [get_regs {mockingboard/m6522_left/port_b_c_7_s0}] -to [get_regs {z80_softcard/g_card.z80/* z80_softcard/g_card.z80/u0/* z80_softcard/g_card.z80/u0/Regs/*}]
+//set_multicycle_path 1 -hold  -end -from [get_regs {mockingboard/m6522_left/port_b_c_7_s0}] -to [get_regs {z80_softcard/g_card.z80/* z80_softcard/g_card.z80/u0/* z80_softcard/g_card.z80/u0/Regs/*}]

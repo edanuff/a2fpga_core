@@ -47,6 +47,12 @@ module top #(
     parameter bit HDD_ENABLE = `A2_FEATURE_HDD,
     parameter bit [7:0] HDD_ID = 6,
 
+    // Microsoft Z80 SoftCard: a DMA bus master (hdl/softcard/z80_softcard.sv)
+    parameter bit Z80_SOFTCARD_ENABLE = `A2_FEATURE_Z80_SOFTCARD,
+    parameter bit [7:0] Z80_SOFTCARD_ID = 8,
+    parameter bit Z80_SOFTCARD_INT_ENABLE = 0,   // SoftCard switch S1-4: /IRQ reaches the Z80's /INT
+    parameter bit Z80_SOFTCARD_NMI_ENABLE = 0,   // SoftCard switch S1-3: /NMI reaches the Z80's /NMI
+
     parameter bit ENSONIQ_ENABLE = `A2_FEATURE_ENSONIQ,
     parameter bit ENSONIQ_MONO_MIX = 0, // If true, mono mix is used instead of stereo
 
@@ -67,7 +73,7 @@ module top #(
     // A2 signals
     output a2_bus_oe,
 
-    input  a2_rw_n,
+    inout  a2_rw_n,     // driven only by the Z80 SoftCard while it holds /DMA
     input  a2_inh_n,
     input  a2_reset_n,
     // 1.0a5: BUS_PWR_ACTIVE (ball V19) — U8 TLV803 on the slot's 5 V rail,
@@ -75,9 +81,9 @@ module top #(
     // a2_bus_oe to the transceivers only then. On 1.0a3 the ball has no net
     // and its .cst pulls it up, so the core behaves as before (always "on").
     input  bus_pwr_active,
-    input  a2_rdy_n,
-    output a2_irq_n,
-    input  a2_dma_n,
+    inout  a2_rdy_n,    // pulled low only by the Z80 SoftCard
+    inout  a2_irq_n,       // open drain; read back so the Z80 SoftCard sees every card's /IRQ
+    inout  a2_dma_n,    // pulled low only by the Z80 SoftCard
     input  a2_nmi_n,
     input  a2_mb20,
     input  a2_sync_n,
@@ -92,7 +98,7 @@ module top #(
     input  a2_7M,
 
     output a2_a_dir,
-    input [15:0] a2_a,
+    inout [15:0] a2_a,  // driven only by the Z80 SoftCard while it holds /DMA
 
     output a2_d_dir,
     inout [7:0] a2_d,
@@ -387,7 +393,59 @@ module top #(
 
     // Address bus is input-only unless performing DMA
     // 0 = from Apple II bus to FPGA, 1 = from FPGA to Apple II bus
-    assign a2_a_dir  = 1'b0;
+    // The one bus master is the Z80 SoftCard: in a cycle it holds /DMA it
+    // turns the address transceivers round and drives address and R/W, and
+    // it holds RDY low for as long as the Z80 has the machine. Without the
+    // card in the profile the four ports are plain inputs, as before.
+    wire        z80_dma_n_w;
+    wire        z80_rdy_n_w;
+    wire        z80_addr_dir_w;
+    wire        z80_addr_oe_w;
+    wire [15:0] z80_addr_w;
+    wire        z80_rw_n_w;
+    wire        z80_data_oe_w;
+    wire [7:0]  z80_d_w;
+
+    wire [15:0] a2_a_in_w;
+    wire        a2_rw_n_in_w;
+    wire        a2_dma_n_in_w;
+    wire        a2_rdy_n_in_w;
+
+    generate if (Z80_SOFTCARD_ENABLE) begin : g_bus_master
+        assign a2_a_dir = z80_addr_dir_w;
+        IOBUF a2_a_iobuf[15:0] (
+            .O  (a2_a_in_w),
+            .IO (a2_a),
+            .I  (z80_addr_w),
+            .OEN(!z80_addr_oe_w)
+        );
+        // R/W, /DMA and RDY reach the bus through the LSF0108. R/W is driven
+        // both ways while the card has the bus; /DMA and RDY are open drain.
+        IOBUF a2_rw_n_iobuf (
+            .O  (a2_rw_n_in_w),
+            .IO (a2_rw_n),
+            .I  (z80_rw_n_w),
+            .OEN(!z80_addr_oe_w)
+        );
+        IOBUF a2_dma_n_iobuf (
+            .O  (a2_dma_n_in_w),
+            .IO (a2_dma_n),
+            .I  (1'b0),
+            .OEN(z80_dma_n_w)
+        );
+        IOBUF a2_rdy_n_iobuf (
+            .O  (a2_rdy_n_in_w),
+            .IO (a2_rdy_n),
+            .I  (1'b0),
+            .OEN(z80_rdy_n_w)
+        );
+    end else begin : g_no_bus_master
+        assign a2_a_dir = 1'b0;
+        assign a2_a_in_w = a2_a;
+        assign a2_rw_n_in_w = a2_rw_n;
+        assign a2_dma_n_in_w = a2_dma_n;
+        assign a2_rdy_n_in_w = a2_rdy_n;
+    end endgenerate
 
     // data and address latches on input
 
@@ -482,13 +540,13 @@ module top #(
 
         .a2bus_if(a2bus_if),
 
-        .a2_a_i(a2_a),
+        .a2_a_i(a2_a_in_w),
         .a2_d_i(a2_d_buf_w),
-        .a2_rw_n_i(a2_rw_n),
+        .a2_rw_n_i(a2_rw_n_in_w),
         
         .a2_inh_n(a2_inh_n),
-        .a2_rdy_n(a2_rdy_n),
-        .a2_dma_n(a2_dma_n),
+        .a2_rdy_n(a2_rdy_n_in_w),
+        .a2_dma_n(a2_dma_n_in_w),
         .a2_nmi_n(a2_nmi_n),
         .a2_reset_n(a2_reset_n),
         .a2_mb20(a2_mb20),
@@ -1383,11 +1441,38 @@ module top #(
         .dbg_portb_last_wdata()
     );
 
+    // Z80 SoftCard
+
+    z80_softcard #(
+        .ENABLE(Z80_SOFTCARD_ENABLE),
+        .ID(Z80_SOFTCARD_ID),
+        .INT_ENABLE(Z80_SOFTCARD_INT_ENABLE),
+        .NMI_ENABLE(Z80_SOFTCARD_NMI_ENABLE)
+    ) z80_softcard (
+        .a2bus_if(a2bus_if),
+        .slot_if(slot_if),
+        .a2_d_i(a2_d_buf_w),
+        .dma_n_o(z80_dma_n_w),
+        .rdy_n_o(z80_rdy_n_w),
+        .addr_dir_o(z80_addr_dir_w),
+        .addr_oe_o(z80_addr_oe_w),
+        .addr_o(z80_addr_w),
+        .rw_n_o(z80_rw_n_w),
+        .data_oe_o(z80_data_oe_w),
+        .data_o(z80_d_w),
+        // the slot's /IRQ as wired-AND on the bus (physical cards and, with
+        // IRQ_OUT_ENABLE, this FPGA's own), and this FPGA's own directly
+        .irq_n_i(a2_irq_n && irq_n_w),
+        .nmi_n_i(a2_nmi_n),
+        .z80_active_o()
+    );
+
     // Data output
 
-    assign data_out_en_w = ssp_rd || mb_rd || ssc_rd || u2_rd || diskii_rd || hdd_rd;
+    assign data_out_en_w = ssp_rd || mb_rd || ssc_rd || u2_rd || diskii_rd || hdd_rd || z80_data_oe_w;
 
-    assign data_out_w = ssc_rd ? ssc_d_w :
+    assign data_out_w = z80_data_oe_w ? z80_d_w :
+        ssc_rd ? ssc_d_w :
         ssp_rd ? ssp_d_w :
         mb_rd ? mb_d_w :
         u2_rd ? u2_d_w :
@@ -3008,7 +3093,7 @@ module top #(
     always @(posedge clk_logic_w) begin
         // STATUS bits 1:0 carry the SLOT-side /DMA and /RDY levels, as the S6 block
         gs_tele_s0 <= {acc_last_w, acc_high_w, acc_per_w, {acc_mode_w, 8'h5A}, acc_verify_w, acc_be_w, acc_stall_w,
-                       acc_cycle_w, acc_status_w[7:2], a2_dma_n, a2_rdy_n};
+                       acc_cycle_w, acc_status_w[7:2], a2_dma_n_in_w, a2_rdy_n_in_w};
         gs_tele_s1 <= gs_tele_s0;
         gs_word_s0 <= acc_word_w;     gs_word_s1 <= gs_word_s0;
         gs_flags_s0 <= acc_flags_w;   gs_flags_s1 <= gs_flags_s0;
@@ -3079,7 +3164,7 @@ module top #(
         // STATUS bits 1:0 carry the SLOT-side /DMA and /RDY levels so the FPI's
         // BE/RDY handshake can be matched against what the slots are asserting.
         gs_tele_s0 <= {gs_last_w, gs_high_w, gs_per_w, gs_hsmp_w, gs_hmis_w, gs_be_w, gs_stall_w, gs_cycle_w,
-                       gs_status_w[7:2], a2_dma_n, a2_rdy_n};
+                       gs_status_w[7:2], a2_dma_n_in_w, a2_rdy_n_in_w};
         gs_tele_s1 <= gs_tele_s0;
     end
     assign gs_tele_w = gs_tele_s1;
