@@ -381,6 +381,8 @@ module top #(
     // 1 = locked now after (value-1)/2 drops; two reads apart show whether
     // it is still dropping.
     wire sync_lock_w;
+    wire [7:0] gs_status_w;             // declared before apple_bus (see the note at dp_dbg_*)
+    wire [7:0] shadow_dbg_drop_w, shadow_dbg_rd_state_w;
     reg       sync_lock_d_r  = 1'b0;
     reg [6:0] sync_drops_r   = 7'd0;
     always @(posedge clk_logic_w) begin
@@ -596,7 +598,9 @@ module top #(
     // accelerated full-rate screen writes, sits at 99 % of the device's
     // slices, and with this logic one placement of three failed clk_tx in
     // the DisplayPort PHY (-2.149 ns, 75 endpoints, 2026-12-28).
-    localparam FB_URGENT_LEAD    = SHR_ENABLE ? 2 : 0;
+    // DIAG 12-29: the boost alone on the II variant too. The SuperSprite is a
+    // steady screen writer and the late-line counter (reg 0x20) climbed on a //e.
+    localparam FB_URGENT_LEAD    = 2;
     localparam FB_WIDE_MERGE     = SHR_ENABLE ? 4 : 1;
     wire fb_fetch_urgent_w;     // framebuffer_1080p fetch_urgent_o
 
@@ -640,7 +644,6 @@ module top #(
         .dbg_rd_state_o(shadow_dbg_rd_state_w)
     );
 
-    wire [7:0] shadow_dbg_rd_state_w;
 
     // Slots
 
@@ -744,7 +747,6 @@ module top #(
     wire        vgc_fb_vsync_w;
     wire [7:0]  vgc_dbg_missed_hsync_w;
     wire [7:0]  vgc_dbg_starved_w;
-    wire [7:0]  shadow_dbg_drop_w;
 
     wire [7:0] rgb_r_w;
     wire [7:0] rgb_g_w;
@@ -1890,6 +1892,7 @@ module top #(
     wire [7:0] fb_dbg_line_not_ready_total_w;
     wire [7:0] fb_dbg_beat_extra_w;
     wire [7:0] fb_dbg_beat_timeout_w;
+    wire [19:0] fb_dbg_nr_event_w;   // DIAG: last late-line event
     framebuffer_1080p #(
         .COLOR_BITS(18),
         .FB_READ_BURST_WORDS(8),
@@ -1952,7 +1955,8 @@ module top #(
         .dbg_rd_fifo_drop_o      (fb_dbg_rd_fifo_drop_w),
         .dbg_line_not_ready_total_o (fb_dbg_line_not_ready_total_w),
         .dbg_beat_extra_o        (fb_dbg_beat_extra_w),
-        .dbg_beat_timeout_o      (fb_dbg_beat_timeout_w)
+        .dbg_beat_timeout_o      (fb_dbg_beat_timeout_w),
+        .dbg_nr_event_o          (fb_dbg_nr_event_w)
     );
 
     // -----------------------------------------------------------------
@@ -2081,6 +2085,16 @@ module top #(
         .auxch_tri (dp_auxch_tri_w)
     );
 
+    // Declared before i_dp: Gowin turns a port connection that precedes its
+    // declaration into a separate undriven 1-bit net (docs/gotchas.md).
+    wire [7:0]  dp_dbg_state_w;      // transmitter training-state byte
+    wire [23:0] dp_dbg_chstate_w;    // raw DPCD {0x204, 0x203, 0x202}
+    wire [7:0]  dp_dbg_caps_w;       // sink capability profile
+    wire [7:0]  dp_dbg_sink_w;       // DPCD 0x205 SINK_STATUS
+    wire [6:0]  dp_dbg_defer_w;      // {edid_giveup, defer_cnt}
+    wire [15:0] dp_dbg_teardown_w;   // {first_mask, fail_mask, gate_fail_sat, timeout_sat}
+    wire [3:0]  dp_dbg_locks_w;      // {clock, equ, symbol, align}_locked
+    wire [23:0] dp_dbg_aux_err_w;    // {short, nack, other, obs, kicks, irq_services}
     wire dp_link_established_w, dp_video_live_w;
     wire        dp_wedge_w;
     wire [15:0] dp_errcnt0_w, dp_errcnt1_w;
@@ -2117,7 +2131,7 @@ module top #(
         .LATE_REPLY_DRAIN (1),   // converter AUX_DEFER replies carry trailing bytes (10-12)
         .IRQ_SERVICE      (2),
         .POLITE_ATTACH    (1),
-        .ERRCNT_READ      (0),   // DPCD symbol-error-count read: nothing in this top reads debug_errcnt0/1 (dp_test does)
+        .ERRCNT_READ      (`A2_INSTR_DP_DIAG),   // DIAG: on.  Was 0: DPCD symbol-error-count read: nothing in this top reads debug_errcnt0/1 (dp_test does)
         .LINK_CHECK       (1),
         .LINK_CHECK_CLKS  (27'd19999999),   // 200 ms
         .ECHO_SINK_ADJUST (1),
@@ -2237,7 +2251,6 @@ module top #(
     wire [7:0]  key1_sync1         = 8'd0;
     // No USB host on this board: the two USB debug registers carry the IIgs
     // detector status and the raw bank-qualifier pins instead.
-    wire [7:0]  gs_status_w;
     wire [7:0]  dbg_usb_line_w     = gs_status_w;
     // 0x7B: {M2SEL seen low, M2B0 seen high, M2B0 seen low, /RES seen low,
     //        $C029 READ seen, $C029 WRITE seen, M2SEL now, M2B0 now} — the
@@ -2266,14 +2279,6 @@ module top #(
     // cnt_start = wavetable fetches in the last frame, cnt_rdy = sound-RAM
     // write-queue drops (sticky).
     // DP link-state debug taps (10-12, USB-C->HDMI adapter investigation)
-    wire [7:0]  dp_dbg_state_w;      // transmitter training-state byte
-    wire [23:0] dp_dbg_chstate_w;    // raw DPCD {0x204, 0x203, 0x202}
-    wire [7:0]  dp_dbg_caps_w;       // sink capability profile
-    wire [7:0]  dp_dbg_sink_w;       // DPCD 0x205 SINK_STATUS
-    wire [6:0]  dp_dbg_defer_w;      // {edid_giveup, defer_cnt}
-    wire [15:0] dp_dbg_teardown_w;   // {first_mask, fail_mask, gate_fail_sat, timeout_sat}
-    wire [3:0]  dp_dbg_locks_w;      // {clock, equ, symbol, align}_locked
-    wire [23:0] dp_dbg_aux_err_w;    // {short, nack, other, obs, kicks, irq_services}
     // DP link state on the spare USB debug regs (the DOC counters that
     // lived here are verified; swap back if the DOC needs watching):
     //   0x1C/0x1D/0x1E = DPCD 0x202/0x203/0x204   0x1F = training state
@@ -2284,6 +2289,61 @@ module top #(
     wire [7:0]  usb_dbg_flags_sync1 = {1'b0, dp_dbg_defer_w};
     wire [7:0]  usb_cnt_start_sync1 = dp_dbg_teardown_w[7:0];
     wire [7:0]  usb_cnt_rdy_sync1   = {dp_dbg_locks_w, dp_dbg_aux_err_w[7:4]};   // [7:4] = 'kicks' class (re-roll nudge 10-12)
+
+    // ---- A2_INSTR_DP_DIAG: sticky link / scan-out counters (a2p25_profile.vh) ----
+    // Management clock: link establishes, and the sink's symbol-error counts.
+    // DPCD 0x210-0x213 clear on read and are read every link check (200 ms),
+    // so each new non-zero value is added once. The two bytes of a count
+    // arrive one after the other: a count over 255 saturates the sum.
+    reg [3:0]  dd_est_cnt_r = 4'd0;
+    // Counts read in the first ~2.7 s after an establish are the sink's
+    // training-to-video transition (FF on one boot of three): they set
+    // dd_boot_err_r and are kept out of the sums.
+    reg [27:0] dd_hold_r = 28'd0;
+    reg        dd_boot_err_r = 1'b0;
+    wire       dd_hold_w = !dd_hold_r[27];
+    reg        dd_est_d_r   = 1'b0;
+    reg [15:0] dd_err0_d_r = 16'd0, dd_err1_d_r = 16'd0;
+    reg [7:0]  dd_err0_sum_r = 8'd0, dd_err1_sum_r = 8'd0;
+    function automatic [7:0] dd_acc_f(input [7:0] sum, input [15:0] now);
+        dd_acc_f = (now[14:8] != 7'd0 || ({1'b0, sum} + {1'b0, now[7:0]}) > 9'd255)
+                   ? 8'hFF : sum + now[7:0];
+    endfunction
+    always @(posedge dp_mgmt_clk_w) begin
+        dd_est_d_r <= dp_link_established_w;
+        if (dp_link_established_w && !dd_est_d_r && dd_est_cnt_r != 4'hF)
+            dd_est_cnt_r <= dd_est_cnt_r + 4'd1;
+        if (!dp_link_established_w || !dd_est_d_r) dd_hold_r <= 28'd0;
+        else if (dd_hold_w)                        dd_hold_r <= dd_hold_r + 28'd1;
+        dd_err0_d_r <= dp_errcnt0_w;
+        dd_err1_d_r <= dp_errcnt1_w;
+        if (dp_errcnt0_w != dd_err0_d_r && dp_errcnt0_w[15] && dp_errcnt0_w[14:0] != 15'd0) begin
+            if (dd_hold_w) dd_boot_err_r <= 1'b1;
+            else           dd_err0_sum_r <= dd_acc_f(dd_err0_sum_r, dp_errcnt0_w);
+        end
+        if (dp_errcnt1_w != dd_err1_d_r && dp_errcnt1_w[15] && dp_errcnt1_w[14:0] != 15'd0) begin
+            if (dd_hold_w) dd_boot_err_r <= 1'b1;
+            else           dd_err1_sum_r <= dd_acc_f(dd_err1_sum_r, dp_errcnt1_w);
+        end
+    end
+    // Symbol clock: dp_transmitter's underrun count restarts at every link
+    // establish; this one does not.
+    reg [7:0] dd_under_d_r = 8'd0, dd_under_sum_r = 8'd0;
+    always @(posedge dp_clk_sym_w) begin
+        dd_under_d_r <= dp_underrun_cnt_w;
+        if (dp_underrun_cnt_w != dd_under_d_r && dp_underrun_cnt_w != 8'd0 && dd_under_sum_r != 8'hFF)
+            dd_under_sum_r <= dd_under_sum_r + 8'd1;
+    end
+    // Into the logic clock (two flops; a read during an increment can be
+    // one count off, read twice).
+    reg [31:0] dd_sync0_r, dd_sync1_r;
+    always @(posedge clk_logic_w) begin
+        dd_sync0_r <= {dd_err0_sum_r, dd_err1_sum_r,
+                       dd_boot_err_r, dd_est_cnt_r, dp_wedge_w, dp_video_live_w, dp_link_established_w,
+                       dd_under_sum_r};
+        dd_sync1_r <= dd_sync0_r;
+    end
+`define A2_DPD(x) ((`A2_INSTR_DP_DIAG != 0) ? (x) : `A2_DBG(x))
 
 
     // DDR3 sequencer telemetry (clk 50 MHz -> clk_logic; quasi-static)
@@ -2670,10 +2730,10 @@ module top #(
         .dbg_vgc_starved_i(`A2_DBG(vgc_dbg_starved_w)),
         .dbg_usb_line_i(ENABLE_CLOCK_SYNC ? sync_dbg_w : `A2_DBG(dbg_usb_line_w)),   // 0x79
         .dbg_usb_pc_i(`A2_DBG(dbg_usb_pc_w)),
-        .dbg_usb_desc_i(`A2_DBG(usb_dbg_desc_sync1)),
-        .dbg_usb_flags_i(`A2_DBG(usb_dbg_flags_sync1)),
-        .dbg_usb_cnt_start_i(`A2_DBG(usb_cnt_start_sync1)),
-        .dbg_usb_cnt_rdy_i(`A2_DBG(usb_cnt_rdy_sync1)),
+        .dbg_usb_desc_i((`A2_INSTR_DP_DIAG != 0) ? {fb_dbg_nr_event_w[16:9], fb_dbg_nr_event_w[7:0], usb_dbg_desc_sync1[31:0]} : `A2_DBG(usb_dbg_desc_sync1)),
+        .dbg_usb_flags_i((`A2_INSTR_DP_DIAG != 0) ? fb_dbg_line_not_ready_total_w : `A2_DBG(usb_dbg_flags_sync1)),
+        .dbg_usb_cnt_start_i((`A2_INSTR_DP_DIAG != 0) ? {4'd0, fb_dbg_nr_event_w[19:18], fb_dbg_nr_event_w[17], fb_dbg_nr_event_w[8]} : `A2_DBG(usb_cnt_start_sync1)),
+        .dbg_usb_cnt_rdy_i(`A2_DPD(usb_cnt_rdy_sync1)),
         .dbg_ddr3_retry_i(`A2_DBG(ddr3_retry_sync1)),
         .dbg_ddr3_seq_i(`A2_DBG({3'b0, ddr3_seq_sync1})),
         .dbg_doc_reqf_i(`A2_DBG(doc_dbg_req_frame_r)),
@@ -2687,9 +2747,9 @@ module top #(
         // link readback and the IIgs CPU-socket window. The a2p25 could
         // feed dbg_dp_caps_i from dp_transmitter's debug_sink_caps (census
         // second gate) the way the a2mega top does — follow-up.
-        .dbg_dp_caps_i(`A2_DBG(16'd0)),
-        .dbg_dp_status_i(`A2_DBG(8'd0)),
-        .dbg_dp_serdes_i(`A2_DBG(8'd0)),
+        .dbg_dp_caps_i((`A2_INSTR_DP_DIAG != 0) ? dd_sync1_r[31:16] : 16'd0),
+        .dbg_dp_status_i((`A2_INSTR_DP_DIAG != 0) ? dd_sync1_r[15:8] : 8'd0),
+        .dbg_dp_serdes_i((`A2_INSTR_DP_DIAG != 0) ? dd_sync1_r[7:0] : 8'd0),
         .gs_ctrl_o(),
         .gs_out_extra_o(),
         .gs_hold_tap_o(),

@@ -77,6 +77,20 @@
 `define A2_INSTR_STATS            1   // health counters read over the ESP32 link (framebuffer, DOC, shadow, audio CDC step stats, DP symbol-error read). 0 = they read 0 and the logic behind them is not built. Off on the II variant for logic (87 % full, congested).
 `define A2_INSTR_AUDIO_CDC_STATS  0   // audio CDC consumed-stream step counters (found the GW5A multiplier fault, 11-18). Off: their 16-bit compares sat in the 148.5 MHz domain and need a multicycle constraint Gowin rejects when the registers are absent, so one .sdc cannot serve both settings. Turn on only with that constraint added (see audio_sample_cdc.sv).
 `define A2_DBG(x) ((`A2_INSTR_STATS != 0) ? (x) : '0)
+// DIAGNOSTIC (diag/ branch, not for merge): sticky DisplayPort link and
+// scan-out counters on the ESP32 link, in both variants, to tell a link fault
+// from a pixel-FIFO underrun from a late framebuffer line. Read with
+// `spireg` (all saturate, all cleared only by an FPGA reload):
+//   0x3C / 0x3D  sink symbol errors, lane 0 / lane 1 (DPCD 0x210-0x213, summed)
+//   0x3E         {start-up error burst seen, link establishes[3:0], wedge, video_live, link_established}
+//                (symbol errors read in the first ~2.7 s after an establish set the flag, not the sums)
+//   0x3F         pixel CDC FIFO underruns (dp_transmitter)
+//   0x20         framebuffer lines not ready at scan-out
+//   0x1C-0x1E    DPCD 0x202-0x204 as last read    0x1F training state
+//   0x22         {locks[3:0], kicks[3:0]} (kicks nibble is undriven noise)
+//   last late line: 0x7C display line[7:0], 0x7D line the bank held[7:0],
+//   0x21 {0000, not-first-line-of-frame, fetch running, held[8], display[8]}
+`define A2_INSTR_DP_DIAG          1
 
 // ---- variant: Apple II / II+ / //e (a2p25_ii.gprj lists hdl/a2p25_ii_defines.v
 // first, which defines A2P25_VARIANT_II). The default above is the IIgs
