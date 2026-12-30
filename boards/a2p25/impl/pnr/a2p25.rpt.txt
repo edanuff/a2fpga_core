@@ -5,34 +5,34 @@
 1. PnR Messages
 
   <Report Title>: PnR Report
-  <Design File>: /Volumes/Storage/a2fpga_rolls/fb_merge_p25_gs_cbf04895_04-1/roll_1/boards/a2p25/impl/gwsynthesis/a2p25.vg
-  <Physical Constraints File>: /Volumes/Storage/a2fpga_rolls/fb_merge_p25_gs_cbf04895_04-1/roll_1/boards/a2p25/hdl/a2p25.cst
-  <Timing Constraints File>: /Volumes/Storage/a2fpga_rolls/fb_merge_p25_gs_cbf04895_04-1/roll_1/boards/a2p25/hdl/a2p25.sdc
+  <Design File>: /private/tmp/claude-501/s/191610808853/scratchpad/farm_gs3/roll_3/boards/a2p25/impl/gwsynthesis/a2p25.vg
+  <Physical Constraints File>: /private/tmp/claude-501/s/191610808853/scratchpad/farm_gs3/roll_3/boards/a2p25/hdl/a2p25.cst
+  <Timing Constraints File>: /private/tmp/claude-501/s/191610808853/scratchpad/farm_gs3/roll_3/boards/a2p25/hdl/a2p25.sdc
   <Tool Version>: V1.9.12.04-1
   <Part Number>: GW5A-LV25MG121NC1/I0
   <Device>: GW5A-25
   <Device Version>: A
-  <Created Time>:Mon Dec 28 00:35:13 2026
+  <Created Time>:Tue Dec 29 15:24:02 2026
 
 
 2. PnR Details
 
   Running placement:
-    Placement Phase 0: CPU time = 0h 0m 8s, Elapsed time = 0h 0m 8s
-    Placement Phase 1: CPU time = 0h 0m 1s, Elapsed time = 0h 0m 1s
-    Placement Phase 2: CPU time = 0h 0m 21s, Elapsed time = 0h 0m 22s
-    Placement Phase 3: CPU time = 0h 0m 16s, Elapsed time = 0h 0m 17s
-    Total Placement: CPU time = 0h 0m 46s, Elapsed time = 0h 0m 48s
+    Placement Phase 0: CPU time = 0h 0m 5s, Elapsed time = 0h 0m 5s
+    Placement Phase 1: CPU time = 0h 0m 0.831s, Elapsed time = 0h 0m 0.841s
+    Placement Phase 2: CPU time = 0h 0m 12s, Elapsed time = 0h 0m 12s
+    Placement Phase 3: CPU time = 0h 0m 9s, Elapsed time = 0h 0m 10s
+    Total Placement: CPU time = 0h 0m 27s, Elapsed time = 0h 0m 28s
  Running routing:
-    Routing Phase 0: CPU time = 0h 0m 0.015s, Elapsed time = 0h 0m 0.015s
-    Routing Phase 1: CPU time = 0h 2m 29s, Elapsed time = 0h 2m 30s
-    Routing Phase 2: CPU time = 0h 0m 0.445s, Elapsed time = 0h 0m 0.446s
+    Routing Phase 0: CPU time = 0h 0m 0.01s, Elapsed time = 0h 0m 0.01s
+    Routing Phase 1: CPU time = 0h 0m 37s, Elapsed time = 0h 0m 40s
+    Routing Phase 2: CPU time = 0h 0m 0.363s, Elapsed time = 0h 0m 0.393s
     Routing Phase 3: CPU time = 0h 0m 0s, Elapsed time = 0h 0m 0s
-    Total Routing: CPU time = 0h 2m 29s, Elapsed time = 0h 2m 31s
+    Total Routing: CPU time = 0h 0m 37s, Elapsed time = 0h 0m 40s
  Generate output files:
-    CPU time = 0h 0m 4s, Elapsed time = 0h 0m 4s
+    CPU time = 0h 0m 2s, Elapsed time = 0h 0m 2s
 
- Total Time and Memory Usage: CPU time = 0h 3m 20s, Elapsed time = 0h 3m 22s, Peak memory usage = 1199MB
+ Total Time and Memory Usage: CPU time = 0h 1m 7s, Elapsed time = 0h 1m 11s, Peak memory usage = 960MB
 
 
 3. Resource Usage Summary
@@ -40,20 +40,20 @@
   --------------------------------------------------------------------------------
   Resources                   | Usage                               | Utilization
   --------------------------------------------------------------------------------
-  Logic                       | 18861/23040                         |  82%
-    --LUT,ALU,ROM16           | 18861(15048 LUT, 3789 ALU, 24 ROM16)| -
+  Logic                       | 17895/23040                         |  78%
+    --LUT,ALU,ROM16           | 17895(14425 LUT, 3446 ALU, 24 ROM16)| -
     --SSRAM(RAM16)            | 0                                   | -
-  Register                    | 13899/23280                         |  60%
+  Register                    | 12953/23280                         |  56%
     --Logic Register as Latch | 0/23040                             |  0%
-    --Logic Register as FF    | 13859/23040                         |  61%
+    --Logic Register as FF    | 12913/23040                         |  57%
     --I/O Register as Latch   | 0/240                               |  0%
     --I/O Register as FF      | 40/240                              |  17%
-  CLS                         | 11335/11520                         |  99%
+  CLS                         | 11168/11520                         |  97%
   I/O Port                    | 78/86                               |  91%
-  I/O Buf                     | 61                                  | -
+  I/O Buf                     | 63                                  | -
     --Input Buf               | 27                                  | -
     --Output Buf              | 8                                   | -
-    --Inout Buf               | 26                                  | -
+    --Inout Buf               | 28                                  | -
   IOLOGIC                     | 20/80                               | 25%
     --IDDR                    | 9
     --ODDR                    | 11
@@ -94,7 +94,7 @@
   Clock Resource| Usage         | Utilization 
   ------------------------------------------
   PRIMARY       | 8/8           | 100%
-  LW            | 7/8           | 88%
+  LW            | 8/8           | 100%
   GCLK_PIN      | 27/30         | 90%
   PLLA          | 4/6           | 67%
   ==========================================
@@ -105,7 +105,7 @@
   -------------------------------------------
   Signal         | Global Clock   | Location
   -------------------------------------------
-  clk_d          | PRIMARY        |  TR BR BL
+  clk_d          | PRIMARY        |  TR TL BR BL
   clk54_pll_w    | PRIMARY        |  TL BL
   clk_logic_pll_w| PRIMARY        |  TR TL BR BL
   clk_mem_w      | PRIMARY        |  BR BL
@@ -115,6 +115,7 @@
   i_phy/tx_clk   | PRIMARY        |  BR BL
   a2bus_if.device_reset_n| LW             |  -
   video_reset_n_r| LW             |  -
+  n843_7         | LW             |  -
   rEnable[1]     | LW             |  -
   mockingboard/pb_l_o[2]| LW             |  -
   mockingboard/pb_r_o[2]| LW             |  -
@@ -131,11 +132,8 @@ Port Name       | Diff Pair | Loc./Bank     | Constraint | Dir.  | Site     | CF
 clk             | -         | E2/5          | Y          | in    | IOB12[A] | GCLKT_10B/D07/SSPI_WPN/SSI2 | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus1         
 bus_pwr_active  | -         | L6/7          | Y          | in    | IOT23[A] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus0         
 uart_rx         | -         | G2/2          | Y          | in    | IOR24[A] | -               | LVCMOS33   | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus1         
-a2_rw_n         | -         | E10/6         | Y          | in    | IOL3[B]  | GCLKC_14/LPLL0_C_FB0 | LVCMOS33   | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus0         
 a2_inh_n        | -         | A11/6         | Y          | in    | IOL14[A] | LPLL1_T_IN0     | LVCMOS33   | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus0         
 a2_reset_n      | -         | A10/6         | Y          | in    | IOL14[B] | -               | LVCMOS33   | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus0         
-a2_rdy_n        | -         | D11/6         | Y          | in    | IOL9[A]  | -               | LVCMOS33   | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus0         
-a2_dma_n        | -         | C11/6         | Y          | in    | IOL5[A]  | GCLKT_13/LPLL0_T_IN1 | LVCMOS33   | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus0         
 a2_nmi_n        | -         | C10/6         | Y          | in    | IOL5[B]  | GCLKC_13/LPLL0_C_FB1 | LVCMOS33   | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus0         
 a2_mb20         | -         | G10/7         | Y          | in    | IOT7[B]  | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus0         
 a2_sync_n       | -         | B11/6         | Y          | in    | IOL12[A] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus0         
@@ -143,32 +141,35 @@ a2_m2sel_n      | -         | J10/7         | Y          | in    | IOT1[B]  | GC
 a2_phi1         | -         | H11/7         | Y          | in    | IOT3[A]  | GCLKT_16        | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | -            
 a2_q3           | -         | H10/7         | Y          | in    | IOT3[B]  | GCLKC_16        | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | -            
 a2_7M           | -         | G11/7         | Y          | in    | IOT7[A]  | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus0         
-a2_a[0]         | -         | L5/1          | Y          | in    | IOT63[A] | GCLKT_3/RPLL0_T_IN0 | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus2         
-a2_a[1]         | -         | K5/1          | Y          | in    | IOT63[B] | GCLKC_3         | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus2         
-a2_a[2]         | -         | H8/1          | Y          | in    | IOT66[A] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus2         
-a2_a[3]         | -         | H7/1          | Y          | in    | IOT66[B] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus2         
-a2_a[4]         | -         | G7/1          | Y          | in    | IOT68[A] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus2         
-a2_a[5]         | -         | G8/1          | Y          | in    | IOT68[B] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus2         
-a2_a[6]         | -         | F5/1          | Y          | in    | IOT72[A] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus2         
-a2_a[7]         | -         | G5/1          | Y          | in    | IOT72[B] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus2         
-a2_a[8]         | -         | K7/7          | Y          | in    | IOT21[A] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus0         
-a2_a[9]         | -         | J7/7          | Y          | in    | IOT21[B] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus0         
-a2_a[10]        | -         | L7/7          | Y          | in    | IOT19[A] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus0         
-a2_a[11]        | -         | L8/7          | Y          | in    | IOT19[B] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus0         
-a2_a[12]        | -         | L10/7         | Y          | in    | IOT15[A] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus0         
-a2_a[13]        | -         | K10/7         | Y          | in    | IOT15[B] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus0         
-a2_a[14]        | -         | K11/7         | Y          | in    | IOT11[A] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus0         
-a2_a[15]        | -         | L11/7         | Y          | in    | IOT11[B] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus0         
 dp_hpd          | -         | B2/5          | Y          | in    | IOB4[A]  | D08/SDA         | LVCMOS33   | OFF   | DOWN      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus1         
 esp_sclk        | -         | D1/5          | Y          | in    | IOB14[B] | CLKHOLD_N/SSI3  | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus1         
 a2_bus_oe       | -         | H5/1          | Y          | out   | IOT61[A] | GCLKT_2/TPLL_T_IN0 | LVCMOS33   | 8     | UP        | OFF       | OFF        | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus2         
 uart_tx         | -         | G1/2          | Y          | out   | IOR24[B] | -               | LVCMOS33   | 8     | UP        | OFF       | OFF        | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus1         
-a2_irq_n        | -         | D10/6         | Y          | out   | IOL9[B]  | -               | LVCMOS33   | 8     | UP        | OFF       | OFF        | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus0         
 a2_a_dir        | -         | J5/1          | Y          | out   | IOT61[B] | GCLKC_2         | LVCMOS33   | 8     | UP        | OFF       | OFF        | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus2         
 a2_d_dir        | -         | E11/6         | Y          | out   | IOL3[A]  | GCLKT_14/LPLL0_T_IN2 | LVCMOS33   | 8     | UP        | OFF       | OFF        | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus0         
 led             | -         | B10/6         | Y          | out   | IOL12[B] | -               | LVCMOS33   | 8     | NONE      | OFF       | OFF        | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus0         
 hr_ck           | -         | J11/7         | Y          | out   | IOT1[A]  | GCLKT_15/LPLL0_T_IN0 | LVCMOS33   | 8     | NONE      | OFF       | OFF        | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus0         
 hr_cs_n         | -         | C3/4          | Y          | out   | IOB56[B] | -               | LVCMOS33   | 8     | UP        | OFF       | OFF        | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus1         
+a2_rw_n         | -         | E10/6         | Y          | io    | IOL3[B]  | GCLKC_14/LPLL0_C_FB0 | LVCMOS33   | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus0         
+a2_rdy_n        | -         | D11/6         | Y          | io    | IOL9[A]  | -               | LVCMOS33   | 8     | UP        | OFF       | OFF        | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus0         
+a2_irq_n        | -         | D10/6         | Y          | io    | IOL9[B]  | -               | LVCMOS33   | 8     | UP        | OFF       | OFF        | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus0         
+a2_dma_n        | -         | C11/6         | Y          | io    | IOL5[A]  | GCLKT_13/LPLL0_T_IN1 | LVCMOS33   | 8     | UP        | OFF       | OFF        | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus0         
+a2_a[0]         | -         | L5/1          | Y          | io    | IOT63[A] | GCLKT_3/RPLL0_T_IN0 | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus2         
+a2_a[1]         | -         | K5/1          | Y          | io    | IOT63[B] | GCLKC_3         | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus2         
+a2_a[2]         | -         | H8/1          | Y          | io    | IOT66[A] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus2         
+a2_a[3]         | -         | H7/1          | Y          | io    | IOT66[B] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus2         
+a2_a[4]         | -         | G7/1          | Y          | io    | IOT68[A] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus2         
+a2_a[5]         | -         | G8/1          | Y          | io    | IOT68[B] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus2         
+a2_a[6]         | -         | F5/1          | Y          | io    | IOT72[A] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus2         
+a2_a[7]         | -         | G5/1          | Y          | io    | IOT72[B] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus2         
+a2_a[8]         | -         | K7/7          | Y          | io    | IOT21[A] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus0         
+a2_a[9]         | -         | J7/7          | Y          | io    | IOT21[B] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus0         
+a2_a[10]        | -         | L7/7          | Y          | io    | IOT19[A] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus0         
+a2_a[11]        | -         | L8/7          | Y          | io    | IOT19[B] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus0         
+a2_a[12]        | -         | L10/7         | Y          | io    | IOT15[A] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus0         
+a2_a[13]        | -         | K10/7         | Y          | io    | IOT15[B] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus0         
+a2_a[14]        | -         | K11/7         | Y          | io    | IOT11[A] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus0         
+a2_a[15]        | -         | L11/7         | Y          | io    | IOT11[B] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus0         
 a2_d[0]         | -         | L9/0          | Y          | io    | IOT31[A] | -               | LVCMOS33   | 8     | NONE      | OFF       | OFF        | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus0         
 a2_d[1]         | -         | K9/0          | Y          | io    | IOT31[B] | -               | LVCMOS33   | 8     | NONE      | OFF       | OFF        | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus0         
 a2_d[2]         | -         | J8/0          | Y          | io    | IOT56[A] | GCLKT_0/TPLL_T_IN1 | LVCMOS33   | 8     | NONE      | OFF       | OFF        | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE          | bus0         
@@ -281,9 +282,9 @@ H2/3     | hr_dq[7]        | io    | IOB91[B] | GCLKC_6A        | LVCMOS33 | 8  
 --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 E11/6    | a2_d_dir        | out   | IOL3[A]  | GCLKT_14/LPLL0_T_IN2 | LVCMOS33 | 8     | UP        | OFF       | OFF        | OFF        | OFF        | OFF             | OFF           | 3.3   | MEDIUM        | NONE          | bus0         
 E10/6    | a2_rw_n         | in    | IOL3[B]  | GCLKC_14/LPLL0_C_FB0 | LVCMOS33 | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3   | MEDIUM        | NONE          | bus0         
-C11/6    | a2_dma_n        | in    | IOL5[A]  | GCLKT_13/LPLL0_T_IN1 | LVCMOS33 | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3   | MEDIUM        | NONE          | bus0         
+C11/6    | a2_dma_n        | io    | IOL5[A]  | GCLKT_13/LPLL0_T_IN1 | LVCMOS33 | 8     | UP        | OFF       | OFF        | OFF        | OFF        | OFF             | OFF           | 3.3   | MEDIUM        | NONE          | bus0         
 C10/6    | a2_nmi_n        | in    | IOL5[B]  | GCLKC_13/LPLL0_C_FB1 | LVCMOS33 | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3   | MEDIUM        | NONE          | bus0         
-D11/6    | a2_rdy_n        | in    | IOL9[A]  | -               | LVCMOS33 | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3   | MEDIUM        | NONE          | bus0         
+D11/6    | a2_rdy_n        | io    | IOL9[A]  | -               | LVCMOS33 | 8     | UP        | OFF       | OFF        | OFF        | OFF        | OFF             | OFF           | 3.3   | MEDIUM        | NONE          | bus0         
 D10/6    | a2_irq_n        | out   | IOL9[B]  | -               | LVCMOS33 | 8     | UP        | OFF       | OFF        | OFF        | OFF        | OFF             | OFF           | 3.3   | MEDIUM        | NONE          | bus0         
 B11/6    | a2_sync_n       | in    | IOL12[A] | -               | LVCMOS33 | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3   | MEDIUM        | NONE          | bus0         
 B10/6    | led             | out   | IOL12[B] | -               | LVCMOS33 | 8     | NONE      | OFF       | OFF        | OFF        | OFF        | OFF             | OFF           | 3.3   | MEDIUM        | NONE          | bus0         
