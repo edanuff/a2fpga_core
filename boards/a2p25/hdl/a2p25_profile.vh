@@ -90,6 +90,11 @@
 //   0x22         {locks[3:0], kicks[3:0]} (kicks nibble is undriven noise)
 //   last late line: 0x7C display line[7:0], 0x7D line the bank held[7:0],
 //   0x21 {0000, not-first-line-of-frame, fetch running, held[8], display[8]}
+// KEEP THIS INSTRUMENT. It is the only way to tell a DisplayPort link fault
+// from a stream or readout fault on a card in the field, and it costs nothing
+// at 0. A size pass may set it to 0; it must not delete the logic behind it
+// (top.sv "A2_INSTR_DP_DIAG", framebuffer_1080p.sv dbg_nr_event_o).
+// At 1 it costs about 380 LUTs and 340 registers. See boards/a2p25/docs/DP_DIAG_COUNTERS.md.
 `define A2_INSTR_DP_DIAG          1
 
 // ---- variant: Apple II / II+ / //e (a2p25_ii.gprj lists hdl/a2p25_ii_defines.v

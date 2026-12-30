@@ -598,9 +598,8 @@ module top #(
     // accelerated full-rate screen writes, sits at 99 % of the device's
     // slices, and with this logic one placement of three failed clk_tx in
     // the DisplayPort PHY (-2.149 ns, 75 endpoints, 2026-12-28).
-    // DIAG 12-29: the boost alone on the II variant too. The SuperSprite is a
-    // steady screen writer and the late-line counter (reg 0x20) climbed on a //e.
-    localparam FB_URGENT_LEAD    = 2;
+    // (Tried on the II variant 12-29: no change to anything measured.)
+    localparam FB_URGENT_LEAD    = SHR_ENABLE ? 2 : 0;
     localparam FB_WIDE_MERGE     = SHR_ENABLE ? 4 : 1;
     wire fb_fetch_urgent_w;     // framebuffer_1080p fetch_urgent_o
 
