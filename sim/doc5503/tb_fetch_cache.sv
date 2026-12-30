@@ -48,7 +48,11 @@ module tb_fetch_cache;
     wire [15:0] d_addr; wire d_rd; wire d_ready; wire [7:0] d_q;
     reg flush = 0; reg [13:0] flush_waddr = 0;
     wire [15:0] c_hits, c_miss; wire [7:0] c_late;
+`ifdef CACHE_RAM
+    doc_fetch_cache_ram u_cache (
+`else
     doc_fetch_cache u_cache (
+`endif
         .clk_i(clk), .rst_n_i(reset_n),
         .req_i(d_rd), .addr_i(d_addr), .flush_i(flush), .flush_waddr_i(flush_waddr), .valid_o(d_ready), .data_o(d_q),
         .mem_rd_o(m_rd), .mem_addr_o(m_waddr), .mem_available_i(m_available), .mem_ready_i(m_ready), .mem_q_i(m_q),
@@ -75,7 +79,11 @@ module tb_fetch_cache;
             end
         end
         if (dut.osc_state_r == dut.OSC_HANDLE_DATA && !dut.loaded_wds_pending_r && dut.clk_count_r == 3'd7) timeouts <= timeouts + 1;
+`ifdef CACHE_RAM
+        if (u_cache.hit_w) hits <= hits + 1;          // decided in the compare cycle
+`else
         if (d_rd && u_cache.hit_w) hits <= hits + 1;
+`endif
         if (m_accept) misses <= misses + 1;
     end
 

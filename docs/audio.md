@@ -37,7 +37,9 @@ equivalent to the baseline by the differential bench in [`sim/doc5503/`](../sim/
 its design and the a2mega port history are in
 [`boards/a2mega/docs/ensoniq_ddr3_pipelined_design.md`](../boards/a2mega/docs/ensoniq_ddr3_pipelined_design.md).
 On the a2p25 the DOC's HyperRAM port must be the arbiter's highest priority and runs through
-[`doc_fetch_cache`](../hdl/sound/doc_fetch_cache.sv); the per-frame LATE counter the ESP32
+[`doc_fetch_cache_ram`](../hdl/sound/doc_fetch_cache.sv) (the same word cache with its tags in
+the cache's block RAM, `DOC_CACHE_TAGS_IN_BSRAM` on `sound_glu`: 240 flops against 728 on a
+device with no distributed RAM); the per-frame LATE counter the ESP32
 firmware reads is the audio health metric (see
 [`boards/a2p25/docs/RESOURCE_AUDIT.md`](../boards/a2p25/docs/RESOURCE_AUDIT.md)).
 
