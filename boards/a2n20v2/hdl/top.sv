@@ -37,6 +37,16 @@ module top #(
     parameter bit SUPERSERIAL_IRQ_ENABLE = 1,
     parameter bit [7:0] SUPERSERIAL_ID = 3,
 
+    // Microsoft Z80 SoftCard: a DMA bus master (hdl/softcard/z80_softcard.sv),
+    // driving the bus through the bridge CPLD (apple_bus BUS_MASTER_ENABLE).
+    // This board has no slot menu, so the card's slot is set here; the slot
+    // must be one slots.hex leaves empty or gives to a card this build lacks.
+    parameter bit Z80_SOFTCARD_ENABLE = `A2_FEATURE_Z80_SOFTCARD,
+    parameter bit [7:0] Z80_SOFTCARD_ID = 8,
+    parameter bit [2:0] Z80_SOFTCARD_SLOT = 3'd1,
+    parameter bit Z80_SOFTCARD_INT_ENABLE = 0,   // SoftCard switch S1-4: /IRQ reaches the Z80's /INT
+    parameter bit Z80_SOFTCARD_NMI_ENABLE = 0,   // SoftCard switch S1-3: /NMI reaches the Z80's /NMI
+
     parameter bit CLEAR_APPLE_VIDEO_RAM = 1,    // Clear video ram on startup
     parameter bit HDMI_SLEEP_ENABLE = 1,        // Sleep HDMI output on CPU stop
     parameter bit IRQ_OUT_ENABLE = 1,           // Allow driving IRQ to Apple bus
@@ -143,6 +153,15 @@ module top #(
     wire data_out_en_w;
     wire [7:0] data_out_w;
 
+    // Z80 SoftCard bus-master port
+    wire z80_dma_n_w;
+    wire z80_rdy_n_w;
+    wire z80_addr_oe_w;
+    wire [15:0] z80_addr_w;
+    wire z80_rw_n_w;
+    wire z80_data_oe_w;
+    wire [7:0] z80_data_w;
+
     wire [7:0] a2_bridge_d_buf_w;
     wire [7:0] a2_bridge_d_o_w;
     wire a2_bridge_d_oe_w;
@@ -169,7 +188,8 @@ module top #(
         .CLOCK_SPEED_HZ(CLOCK_SPEED_HZ),
         .BUS_DATA_OUT_ENABLE(BUS_DATA_OUT_ENABLE),
         .IRQ_OUT_ENABLE(IRQ_OUT_ENABLE),
-        .INH_OUT_ENABLE(1'b0)
+        .INH_OUT_ENABLE(1'b0),
+        .BUS_MASTER_ENABLE(Z80_SOFTCARD_ENABLE)
     ) apple_bus (
         .clk_logic_i(clk_logic_w),
         .clk_pixel_i(clk_pixel_w),
@@ -196,6 +216,13 @@ module top #(
 
         .irq_n_i(irq_n_w),
         .inh_n_i(1'b1),
+
+        .master_dma_n_i(z80_dma_n_w),
+        .master_rdy_n_i(z80_rdy_n_w),
+        .master_addr_oe_i(z80_addr_oe_w),
+        .master_addr_i(z80_addr_w),
+        .master_rw_n_i(z80_rw_n_w),
+        .master_data_i(z80_data_w),
 
         .dip_switches_n_o(dip_switches_n_w),
 
@@ -247,10 +274,24 @@ module top #(
         .slot_if(slot_if)
     );
 
-    assign slotmaker_config_if.slot = 3'b0;
-    assign slotmaker_config_if.wr = 1'b0;
-    assign slotmaker_config_if.card_i = 8'b0;
-    assign slotmaker_config_if.reconfig = 1'b0;
+    generate if (Z80_SOFTCARD_ENABLE) begin : g_z80_slot
+        // Put the SoftCard in its slot once after FPGA reset (the table
+        // otherwise comes from slots.hex), then have the cards re-read it.
+        reg [1:0] z80_slot_r = 2'd0;
+        always @(posedge clk_logic_w) begin
+            if (!device_reset_n_w) z80_slot_r <= 2'd0;
+            else if (z80_slot_r != 2'd3) z80_slot_r <= z80_slot_r + 2'd1;
+        end
+        assign slotmaker_config_if.slot = Z80_SOFTCARD_SLOT;
+        assign slotmaker_config_if.wr = (z80_slot_r == 2'd1);
+        assign slotmaker_config_if.card_i = Z80_SOFTCARD_ID;
+        assign slotmaker_config_if.reconfig = (z80_slot_r == 2'd2);    // one tick: slotmaker restarts on the rising edge
+    end else begin : g_no_z80_slot
+        assign slotmaker_config_if.slot = 3'b0;
+        assign slotmaker_config_if.wr = 1'b0;
+        assign slotmaker_config_if.card_i = 8'b0;
+        assign slotmaker_config_if.reconfig = 1'b0;
+    end endgenerate
 
     // Video
 
@@ -657,11 +698,41 @@ module top #(
         .uart_tx_o(ssc_uart_tx)
     );
 
+    // Z80 SoftCard. The bus is reached through the bridge CPLD: apple_bus
+    // turns the card's cycle into bridge transactions, and the card takes
+    // its read data from the bus capture (a2bus_if.data), which apple_bus
+    // makes early enough in a card cycle (READ_TAP 0: the value one tick
+    // before the PHI1 edge).
+
+    z80_softcard #(
+        .ENABLE(Z80_SOFTCARD_ENABLE),
+        .ID(Z80_SOFTCARD_ID),
+        .READ_TAP(0),
+        .INT_ENABLE(Z80_SOFTCARD_INT_ENABLE),
+        .NMI_ENABLE(Z80_SOFTCARD_NMI_ENABLE)
+    ) z80_softcard (
+        .a2bus_if(a2bus_if),
+        .slot_if(slot_if),
+        .a2_d_i(a2bus_if.data),
+        .irq_n_i(a2bus_if.control_irq_n && irq_n_w),
+        .nmi_n_i(a2bus_if.control_nmi_n),
+        .dma_n_o(z80_dma_n_w),
+        .rdy_n_o(z80_rdy_n_w),
+        .addr_dir_o(),
+        .addr_oe_o(z80_addr_oe_w),
+        .addr_o(z80_addr_w),
+        .rw_n_o(z80_rw_n_w),
+        .data_oe_o(z80_data_oe_w),
+        .data_o(z80_data_w),
+        .z80_active_o()
+    );
+
     // Data output
 
-    assign data_out_en_w = ssp_rd || mb_rd || ssc_rd;
+    assign data_out_en_w = z80_data_oe_w || ssp_rd || mb_rd || ssc_rd;
 
-    assign data_out_w = ssc_rd ? ssc_d_w :
+    assign data_out_w = z80_data_oe_w ? z80_data_w :
+        ssc_rd ? ssc_d_w :
         ssp_rd ? ssp_d_w : 
         mb_rd ? mb_d_w : 
         a2bus_if.data;

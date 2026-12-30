@@ -43,6 +43,13 @@
         <File path="../../hdl/hdmi/tmds_channel.sv" type="file.verilog" enable="1"/>
         <File path="../../hdl/memory/a2mem_if.sv" type="file.verilog" enable="1"/>
         <File path="../../hdl/mockingboard/mockingboard.sv" type="file.verilog" enable="1"/>
+        <File path="../../hdl/softcard/z80_softcard.sv" type="file.verilog" enable="1"/>
+        <File path="../../hdl/softcard/t80/T80_Pack.vhd" type="file.vhdl" enable="1"/>
+        <File path="../../hdl/softcard/t80/T80_MCode.vhd" type="file.vhdl" enable="1"/>
+        <File path="../../hdl/softcard/t80/T80_ALU.vhd" type="file.vhdl" enable="1"/>
+        <File path="../../hdl/softcard/t80/T80_Reg.vhd" type="file.vhdl" enable="1"/>
+        <File path="../../hdl/softcard/t80/T80.vhd" type="file.vhdl" enable="1"/>
+        <File path="../../hdl/softcard/t80/T80s.vhd" type="file.vhdl" enable="1"/>
         <File path="../../hdl/sound/apple_speaker.sv" type="file.verilog" enable="1"/>
         <File path="../../hdl/sound/core_audio_mix.sv" type="file.verilog" enable="1"/>
         <File path="../../hdl/sound/audio_out.v" type="file.verilog" enable="1"/>

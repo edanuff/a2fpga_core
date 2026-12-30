@@ -84,3 +84,4 @@ __pycache__/
 # Gate-level SoftCard bench (sim/softcard/run_gate.sh)
 sim/**/gate_build/
 sim/**/obj_dir_forced/
+sim/**/obj_dir_bridge*/
