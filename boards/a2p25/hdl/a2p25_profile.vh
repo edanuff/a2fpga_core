@@ -39,6 +39,8 @@
 //          the link. Next to the Apple's ~59.92 Hz, so the single-buffered
 //          scan-out tears about as rarely as the old 60.00 Hz mode did.
 //          On the card (flash) since 2026-12-27.
+//   2112 = 138.857 MHz, 59.18 Hz, 192-px blank, 96.4 % of the link.
+//          Blanking-margin experiment (2026-12-30); not verified on dp_test.
 // The horizontal blank must stay >= 160 px: 105 px gave chirping audio
 // behind HDMI converters.
 // Treat 2080 as a bench mode. At 58.42 Hz the production core lost sync
@@ -77,6 +79,29 @@
 `define A2_INSTR_STATS            1   // health counters read over the ESP32 link (framebuffer, DOC, shadow, audio CDC step stats, DP symbol-error read). 0 = they read 0 and the logic behind them is not built. Off on the II variant for logic (87 % full, congested).
 `define A2_INSTR_AUDIO_CDC_STATS  0   // audio CDC consumed-stream step counters (found the GW5A multiplier fault, 11-18). Off: their 16-bit compares sat in the 148.5 MHz domain and need a multicycle constraint Gowin rejects when the registers are absent, so one .sdc cannot serve both settings. Turn on only with that constraint added (see audio_sample_cdc.sv).
 `define A2_DBG(x) ((`A2_INSTR_STATS != 0) ? (x) : '0)
+// DIAGNOSTIC (diag/ branch, not for merge): sticky DisplayPort link and
+// scan-out counters on the ESP32 link, in both variants, to tell a link fault
+// from a pixel-FIFO underrun from a late framebuffer line. Read with
+// `spireg` (all saturate, all cleared only by an FPGA reload):
+//   0x3C / 0x3D  sink symbol errors, lane 0 / lane 1 (DPCD 0x210-0x213, summed)
+//   0x3E         {start-up error burst seen, link establishes[3:0], wedge, video_live, link_established}
+//                (symbol errors read in the first ~2.7 s after an establish set the flag, not the sums)
+//   0x3F         pixel CDC FIFO underruns (dp_transmitter)
+//   0x20         framebuffer lines not ready at scan-out
+//   0x1C-0x1E    DPCD 0x202-0x204 as last read    0x1F training state
+//   0x22         {locks[3:0], D-PHY symbol FIFO overflow, underflow, phy active, tx_clk alive}
+//                (healthy F3; both FIFO flags are sticky)
+//   last late line: 0x7C display line[7:0], 0x7D line the bank held[7:0],
+//   0x21 {0000, not-first-line-of-frame, fetch running, held[8], display[8]}
+// KEEP THIS INSTRUMENT. It is the only way to tell a DisplayPort link fault
+// from a stream or readout fault on a card in the field, and it costs nothing
+// at 0. A size pass may set it to 0; it must not delete the logic behind it
+// (top.sv "A2_INSTR_DP_DIAG", framebuffer_1080p.sv dbg_nr_event_o).
+// Default 0: the production builds carry none of it (measured 12-30 against
+// main 53c4e65e: II variant +43 LUTs / -5 registers, IIgs variant -67 LUTs /
+// -55 registers, i.e. synthesis noise). At 1 it costs about
+// 380 LUTs and 340 registers on the II variant. See boards/a2p25/docs/DP_DIAG_COUNTERS.md.
+`define A2_INSTR_DP_DIAG          0
 
 // ---- variant: Apple II / II+ / //e (a2p25_ii.gprj lists hdl/a2p25_ii_defines.v
 // first, which defines A2P25_VARIANT_II). The default above is the IIgs

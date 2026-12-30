@@ -34,6 +34,13 @@ def main() -> int:
         return 2
     data = path.read_bytes()
     print(f"{path.name}: {len(data)} bytes -> {host}:{PORT}")
+    # Keep a copy of what goes onto the card (tools/flash_archive.py).
+    try:
+        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+        import flash_archive
+        flash_archive.archive(path, host, "fpga_stream")
+    except Exception as e:
+        print(f"flash archive skipped: {e}")
 
     t0 = time.time()
     with socket.create_connection((host, PORT), timeout=30) as s:
