@@ -192,9 +192,10 @@ module top #(
     // DisplayPort raster (a2p25_profile.vh, A2_DP_H_TOTAL)
     localparam int DP_H_TOTAL = `A2_DP_H_TOTAL;
     localparam int DP_V_TOTAL = 1111;
-    localparam bit DP_H2088   = (DP_H_TOTAL == 2088);
-    initial if (DP_H_TOTAL != 2080 && DP_H_TOTAL != 2088)
-        $error("a2p25: A2_DP_H_TOTAL must be 2080 or 2088");
+    // 2080 runs at 135 MHz; 2088 and the wider 2112 at 138.857 MHz.
+    localparam bit DP_H2088   = (DP_H_TOTAL != 2080);
+    initial if (DP_H_TOTAL != 2080 && DP_H_TOTAL != 2088 && DP_H_TOTAL != 2112)
+        $error("a2p25: A2_DP_H_TOTAL must be 2080, 2088 or 2112");
 
     // LED blinking logic with ES5503 counter indication
     reg led_r = 1'b0;

@@ -39,6 +39,8 @@
 //          the link. Next to the Apple's ~59.92 Hz, so the single-buffered
 //          scan-out tears about as rarely as the old 60.00 Hz mode did.
 //          On the card (flash) since 2026-12-27.
+//   2112 = 138.857 MHz, 59.18 Hz, 192-px blank, 96.4 % of the link.
+//          Blanking-margin experiment (2026-12-30); not verified on dp_test.
 // The horizontal blank must stay >= 160 px: 105 px gave chirping audio
 // behind HDMI converters.
 // Treat 2080 as a bench mode. At 58.42 Hz the production core lost sync
