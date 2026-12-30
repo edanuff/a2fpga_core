@@ -1696,6 +1696,13 @@ GLU queue re-slice and the slot-table registers apply there too).
    `gw5a-wide-dsp-multipliers-wrong`. GW5A projects (a2p25, legacy rev-0,
    a2mega, a2mega_138B) list the shared file; the two board copies from 2025-09
    (which also sign-extended the low ten bits of y) are gone.
+   **Superseded 2026-12-29:** the a2p25 no longer builds `audio_out` /
+   `iir_filter_gw5a.v`. `hdl/sound/audio_out_dec.sv` averages the 54 MHz mix
+   over 125 clocks and runs the same three poles and the DC blocker at 432 kHz
+   on ONE time-shared MULT12X12: 458 cells / 441 FF / 1 multiplier against
+   1,824 / 564 / 28, response within 0.07 dB to 30 kHz (`sim/audio_out/run_dec.sh`).
+   The 28 `INS_LOC` pins and the 3-cycle multicycles are gone with it. See
+   `docs/audio.md`.
    **Rolls of the final source (commit 8122adb6 + sdc), 2026-11-18:** roll 1
    `19dfb878` 0/0, worst +0.129 clk100 (+0.648 clk_pix, +1.097 clk_mem; streamed
    first, counters clean: jumps 0 / max step 0 at << 3, 1,792 at << 6); roll 2

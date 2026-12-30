@@ -85,3 +85,4 @@ __pycache__/
 sim/**/gate_build/
 sim/**/obj_dir_forced/
 sim/**/obj_dir_bridge*/
+sim/**/obj_dir_dec/
