@@ -225,6 +225,8 @@ def main():
     ap.add_argument("--ctx", type=int, default=2000, help="samples of context kept around an event")
     ap.add_argument("--out", default="z80watch")
     ap.add_argument("--selftest", action="store_true")
+    ap.add_argument("--check-outputs", action="store_true",
+                    help="open the instrument, report whether any DIO pin is being driven, switch them off, exit")
     ap.add_argument("--loopback-test", action="store_true",
                     help="NOTHING CONNECTED: the AD drives DIO0-7 high itself and pulses DIO0, DIO1 and "
                          "DIO2 low at 5 s, 10 s and 15 s; checks the whole device path end to end")
@@ -249,6 +251,11 @@ def main():
     # Open the device configuration with the deepest digital-in buffer: in record
     # mode that buffer is what absorbs the host's polling latency, and the default
     # configuration's 16 k samples overflow at a few MS/s.
+    # On close, shut the instrument down (DwfParamOnClose = 4, value 2). The
+    # library default leaves it running, so outputs enabled by one run kept
+    # driving after the script had exited (josh's bench, 12-30: the loopback
+    # test's DIO drive stayed on and held a Z80's control lines).
+    dwf.FDwfParamSet(ctypes.c_int(4), ctypes.c_int(2))
     ncfg = ctypes.c_int()
     dwf.FDwfEnumConfig(ctypes.c_int(0), ctypes.byref(ncfg))
     best, best_n = 0, -1
@@ -266,6 +273,17 @@ def main():
         sys.exit("open failed: %s" % msg)
     if msg:
         print("device warning:", msg.splitlines()[0])
+
+    if a.check_outputs:
+        en = ctypes.c_uint(0xFFFF)
+        dwf.FDwfDigitalIOStatus(hdwf)
+        dwf.FDwfDigitalIOOutputEnableGet(hdwf, ctypes.byref(en))
+        print("DIO output enable on open: 0x%04X" % en.value)
+        dwf.FDwfDigitalIOOutputEnableSet(hdwf, ctypes.c_uint(0)); dwf.FDwfDigitalIOConfigure(hdwf)
+        dwf.FDwfDigitalIOOutputEnableGet(hdwf, ctypes.byref(en))
+        print("DIO output enable now:     0x%04X" % en.value)
+        dwf.FDwfDeviceCloseAll()
+        return
 
     events_path = a.out + ".events.txt"
     ctx_path = a.out + ".ctx.bin"
@@ -295,6 +313,11 @@ def main():
         dwf.FDwfDigitalInSampleFormatSet(hdwf, ctypes.c_int(8))
         dwf.FDwfDigitalInTriggerSourceSet(hdwf, ctypes.c_ubyte(0))   # trigsrcNone: start at once
 
+        # This tool is a listener: make sure no DIO pin is driven, whatever an
+        # earlier program left behind.
+        dwf.FDwfDigitalIOReset(hdwf)
+        dwf.FDwfDigitalIOOutputEnableSet(hdwf, ctypes.c_uint(0))
+        dwf.FDwfDigitalIOConfigure(hdwf)
         loop_due = []
         if a.loopback_test:
             log("# LOOPBACK TEST: the instrument is DRIVING DIO0-7. Nothing may be connected to them.")
@@ -375,6 +398,12 @@ def main():
         else:
             log("# RESULT: %d event(s); see %s and %s" % (nev, events_path, ctx_path))
     finally:
+        # never leave a pin driven: outputs off, then close
+        dwf.FDwfDigitalIOOutputEnableSet(hdwf, ctypes.c_uint(0))
+        dwf.FDwfDigitalIOConfigure(hdwf)
+        en = ctypes.c_uint(0xFFFF)
+        dwf.FDwfDigitalIOOutputEnableGet(hdwf, ctypes.byref(en))
+        print("DIO output enable at exit: 0x%04X%s" % (en.value, "" if en.value == 0 else "  <-- STILL DRIVING, unplug the instrument"))
         dwf.FDwfDeviceCloseAll()
         ef.close(); cf.close()
 
