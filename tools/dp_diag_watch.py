@@ -12,7 +12,7 @@ import socket,time,re,sys
 if len(sys.argv)<2: print(__doc__); sys.exit(2)
 HOST=sys.argv[1]; HOURS=float(sys.argv[2]) if len(sys.argv)>2 else 24
 REGS=[0x3C,0x3D,0x3E,0x3F,0x20,0x22,0x1C,0x79,0x7C,0x7D,0x21]
-NAMES={0x3C:"symerr0",0x3D:"symerr1",0x3E:"est/status",0x3F:"underrun",0x20:"late_lines",0x21:"ev_flags",0x7C:"ev_disp",0x7D:"ev_held",0x22:"locks/kicks",0x1C:"dpcd202",0x79:"timer"}
+NAMES={0x3C:"symerr0",0x3D:"symerr1",0x3E:"est/status",0x3F:"underrun",0x20:"late_lines",0x21:"ev_flags",0x7C:"ev_disp",0x7D:"ev_held",0x22:"locks/phy",0x1C:"dpcd202",0x79:"timer"}
 def read():
     s=socket.create_connection((HOST,23),timeout=5); s.settimeout(0.3)
     def rd(t):
@@ -32,7 +32,7 @@ def read():
             s.sendall(b"spireg 0x%02X\r"%a); r=rd(0.6).decode(errors="replace")
             m=re.search(r"reg\[0x%02X\] -> 0x([0-9A-Fa-f]+)"%a,r)
             if not m: break
-            v[a]=int(m.group(1),16) & (0xF0 if a==0x22 else 0xFF)
+            v[a]=int(m.group(1),16) & 0xFF
         s.sendall(b"\x1b"); rd(0.2)
         return v if len(v)==len(REGS) else None
     finally: s.close()

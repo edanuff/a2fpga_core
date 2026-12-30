@@ -16,7 +16,7 @@ are cleared only by an FPGA reload and read with `spireg` over telnet (or
 | 0x20 | framebuffer lines not ready at scan-out | the line fetch was late: a stale line was shown |
 | 0x7C, 0x7D, 0x21 | last late line: display line, line the bank held, `{0000, not first line of frame, fetch running, held[8], display[8]}` | |
 | 0x1C-0x1E | DPCD 0x202-0x204 as last read (0x77 = both lanes locked) | |
-| 0x22 | high nibble: lock flags. Low nibble is undriven noise (`GATE_KICK` = 0) | |
+| 0x22 | high nibble: lock flags. Low nibble: D-PHY symbol FIFO overflow, underflow (both sticky), PHY active, tx_clk alive. Healthy = F3 | a symbol was dropped or repeated between the encoder and the serializer |
 
 Symbol errors read in the first 2.7 s after an establish only set bit 7 of
 0x3E: some sinks report a burst across the training-to-video transition.

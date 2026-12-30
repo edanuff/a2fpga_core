@@ -2206,6 +2206,9 @@ module top #(
         .drp_dbg_addr      (),
         .drp_dbg_done      ()
     );
+    // {drst_n, fifo overflow, fifo/gearbox underflow, phy_active, link_en,
+    // enc_run, tx_clk alive, 0}: the last stage before the pads.
+    wire [7:0] dphy_status_w;
     transceiver_bank_dphy #(
         .REVERSE_LANES (1),          // DP lane n = D-PHY lane 3-n (netlist, verified)
         .LANE_MAP      (8'h00),
@@ -2220,7 +2223,7 @@ module top #(
         .tx_running      (dp_tx_running_w),
         .tx_symbol_clk   (dp_clk_sym_w),
         .tx_symbols      (dp_tx_symbols_w),
-        .status          (),
+        .status          (dphy_status_w),
         .tx_clk_out      (),
         .dphy_ck_p       (dphy_ck_p),
         .dphy_ck_n       (dphy_ck_n),
@@ -2336,11 +2339,16 @@ module top #(
     // Into the logic clock (two flops; a read during an increment can be
     // one count off, read twice).
     reg [31:0] dd_sync0_r, dd_sync1_r;
+    // D-PHY symbol FIFO (clk_sym -> clk_tx) sticky overflow / underflow and
+    // the PHY's run flags: quasi-static, two flops into clk_logic.
+    reg [3:0]  dd_phy0_r, dd_phy1_r;
     always @(posedge clk_logic_w) begin
         dd_sync0_r <= {dd_err0_sum_r, dd_err1_sum_r,
                        dd_boot_err_r, dd_est_cnt_r, dp_wedge_w, dp_video_live_w, dp_link_established_w,
                        dd_under_sum_r};
         dd_sync1_r <= dd_sync0_r;
+        dd_phy0_r  <= {dphy_status_w[6], dphy_status_w[5], dphy_status_w[4], dphy_status_w[1]};
+        dd_phy1_r  <= dd_phy0_r;
     end
 `define A2_DPD(x) ((`A2_INSTR_DP_DIAG != 0) ? (x) : `A2_DBG(x))
 
@@ -2732,7 +2740,7 @@ module top #(
         .dbg_usb_desc_i((`A2_INSTR_DP_DIAG != 0) ? {fb_dbg_nr_event_w[16:9], fb_dbg_nr_event_w[7:0], usb_dbg_desc_sync1[31:0]} : `A2_DBG(usb_dbg_desc_sync1)),
         .dbg_usb_flags_i((`A2_INSTR_DP_DIAG != 0) ? fb_dbg_line_not_ready_total_w : `A2_DBG(usb_dbg_flags_sync1)),
         .dbg_usb_cnt_start_i((`A2_INSTR_DP_DIAG != 0) ? {4'd0, fb_dbg_nr_event_w[19:18], fb_dbg_nr_event_w[17], fb_dbg_nr_event_w[8]} : `A2_DBG(usb_cnt_start_sync1)),
-        .dbg_usb_cnt_rdy_i(`A2_DPD(usb_cnt_rdy_sync1)),
+        .dbg_usb_cnt_rdy_i((`A2_INSTR_DP_DIAG != 0) ? {dp_dbg_locks_w, dd_phy1_r} : `A2_DBG(usb_cnt_rdy_sync1)),
         .dbg_ddr3_retry_i(`A2_DBG(ddr3_retry_sync1)),
         .dbg_ddr3_seq_i(`A2_DBG({3'b0, ddr3_seq_sync1})),
         .dbg_doc_reqf_i(`A2_DBG(doc_dbg_req_frame_r)),

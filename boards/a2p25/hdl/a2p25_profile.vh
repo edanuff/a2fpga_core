@@ -87,7 +87,8 @@
 //   0x3F         pixel CDC FIFO underruns (dp_transmitter)
 //   0x20         framebuffer lines not ready at scan-out
 //   0x1C-0x1E    DPCD 0x202-0x204 as last read    0x1F training state
-//   0x22         {locks[3:0], kicks[3:0]} (kicks nibble is undriven noise)
+//   0x22         {locks[3:0], D-PHY symbol FIFO overflow, underflow, phy active, tx_clk alive}
+//                (healthy F3; both FIFO flags are sticky)
 //   last late line: 0x7C display line[7:0], 0x7D line the bank held[7:0],
 //   0x21 {0000, not-first-line-of-frame, fetch running, held[8], display[8]}
 // KEEP THIS INSTRUMENT. It is the only way to tell a DisplayPort link fault
