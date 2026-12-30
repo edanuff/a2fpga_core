@@ -26,11 +26,12 @@ which watched lines were low, how long), a summary at the end, and
 --ctx samples before and after, one byte per sample, bit n = DIOn).
 
 Limits: a pulse shorter than one sample period can be missed. At the default
-10 MS/s that is 100 ns. A Z80 needs /RESET low for at least three clock
-periods and samples /INT at the end of an instruction, so those are covered
-with a wide margin; /NMI is edge triggered with an 80 ns minimum, so a single
-minimum-width /NMI pulse could fall between samples. Raise --rate if the host
-keeps up (watch the "lost" count).
+2 MS/s that is 500 ns. A Z80 at about 2 MHz needs /RESET low for at least
+three clock periods (about 1.5 us) and samples /INT at the end of an
+instruction, so those are covered; /NMI is edge triggered with an 80 ns
+minimum, so a short /NMI pulse can fall between samples. A higher --rate
+narrows that, but only counts if the run ends with 0 lost and 0 corrupt
+samples: on the bench host 2 MS/s was clean and 5 MS/s and up were not.
 
 The record length the instrument accepts is 32 bits, so the run is taken as
 back-to-back segments (--segment seconds each). There is a gap of a few tens
@@ -86,7 +87,16 @@ class Watcher:
         self.bit_tbl = [bytes(((b >> n) & 1) for b in range(256)) for n in range(8)]
 
     def _count_falls(self, chunk):
+        seen = set(chunk)                       # one C pass: which byte values occur
+        all_and = 0xFF; all_or = 0
+        for v in seen:
+            all_and &= v; all_or |= v
         for n in range(8):
+            if not (((all_and ^ all_or) >> n) & 1):
+                # line n is constant in this chunk: at most a fall at the chunk boundary
+                if self.last is not None and ((self.last >> n) & 1) and not ((all_or >> n) & 1):
+                    self.falls[n] += 1
+                continue
             bits = chunk.translate(self.bit_tbl[n])
             c = bits.count(b"\x01\x00")
             if self.last is not None and ((self.last >> n) & 1) and bits[:1] == b"\x00":
@@ -117,9 +127,10 @@ class Watcher:
             # a run was open at the end of the last chunk: find where it ends
             m = self.quiet_re.match(masked, 0)
             end = m.end() if m else 0
-            for b in masked[:end]:
+            for b in set(masked[:end]):
                 self.open[1] |= (~b) & self.mask
-            self.open[3] += chunk[:end]
+            if len(self.open[3]) < 4 * self.ctx:
+                self.open[3] += chunk[: min(end, 4 * self.ctx - len(self.open[3]))]
             if end < n:
                 self._close(self.open[0], base + end, self.open[1], self.open[2], self.open[3], chunk[end:end + self.ctx])
                 self.open = None
@@ -131,7 +142,7 @@ class Watcher:
                 low |= (~b) & self.mask
             pre = hay[max(0, off + s - self.ctx): off + s]
             if e >= n:                  # still low at the end of the chunk
-                self.open = [base + s, low, pre, chunk[s:e]]
+                self.open = [base + s, low, pre, chunk[s:min(e, s + 4 * self.ctx)]]
             else:
                 self._close(base + s, base + e, low, pre, chunk[s:e], chunk[e:e + self.ctx])
         self.pos += n
@@ -207,13 +218,16 @@ def selftest():
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--minutes", type=float, default=20.0)
-    ap.add_argument("--rate", type=float, default=10e6, help="samples per second (default 10e6)")
+    ap.add_argument("--rate", type=float, default=2e6, help="samples per second (default 2e6: the rate that streamed with 0 lost and 0 corrupt samples on the bench host; 4e6 and up showed corrupt samples)")
     ap.add_argument("--names", default="RESET,INT,NMI,BUSRQ,WAIT,DIO5,DIO6,DIO7")
     ap.add_argument("--watch", default="RESET,INT,NMI", help="lines that must stay high")
     ap.add_argument("--segment", type=float, default=120.0, help="seconds per record segment")
     ap.add_argument("--ctx", type=int, default=2000, help="samples of context kept around an event")
     ap.add_argument("--out", default="z80watch")
     ap.add_argument("--selftest", action="store_true")
+    ap.add_argument("--loopback-test", action="store_true",
+                    help="NOTHING CONNECTED: the AD drives DIO0-7 high itself and pulses DIO0, DIO1 and "
+                         "DIO2 low at 5 s, 10 s and 15 s; checks the whole device path end to end")
     a = ap.parse_args()
     if a.selftest:
         sys.exit(selftest())
@@ -232,7 +246,19 @@ def main():
     dwf.FDwfEnum(ctypes.c_int(0), ctypes.byref(ndev))
     if ndev.value == 0:
         sys.exit("no Digilent device found")
-    dwf.FDwfDeviceOpen(ctypes.c_int(-1), ctypes.byref(hdwf))
+    # Open the device configuration with the deepest digital-in buffer: in record
+    # mode that buffer is what absorbs the host's polling latency, and the default
+    # configuration's 16 k samples overflow at a few MS/s.
+    ncfg = ctypes.c_int()
+    dwf.FDwfEnumConfig(ctypes.c_int(0), ctypes.byref(ncfg))
+    best, best_n = 0, -1
+    for i in range(ncfg.value):
+        v = ctypes.c_int()
+        dwf.FDwfEnumConfigInfo(ctypes.c_int(i), ctypes.c_int(9), ctypes.byref(v))   # DECIDigitalInBufferSize
+        if v.value > best_n:
+            best, best_n = i, v.value
+    dwf.FDwfDeviceConfigOpen(ctypes.c_int(0), ctypes.c_int(best), ctypes.byref(hdwf))
+    print("device configuration %d of %d: digital-in buffer %d samples" % (best, ncfg.value, best_n))
     err = ctypes.create_string_buffer(512)
     dwf.FDwfGetLastErrorMsg(err)
     msg = err.value.decode(errors="replace").strip()
@@ -269,6 +295,14 @@ def main():
         dwf.FDwfDigitalInSampleFormatSet(hdwf, ctypes.c_int(8))
         dwf.FDwfDigitalInTriggerSourceSet(hdwf, ctypes.c_ubyte(0))   # trigsrcNone: start at once
 
+        loop_due = []
+        if a.loopback_test:
+            log("# LOOPBACK TEST: the instrument is DRIVING DIO0-7. Nothing may be connected to them.")
+            dwf.FDwfDigitalIOOutputEnableSet(hdwf, ctypes.c_uint(0xFF))
+            dwf.FDwfDigitalIOOutputSet(hdwf, ctypes.c_uint(0xFF))
+            dwf.FDwfDigitalIOConfigure(hdwf)
+            loop_due = [(5.0, 0x01), (10.0, 0x02), (15.0, 0x04)]
+
         lost_total = corrupt_total = 0
         gap_total = 0.0
         seg = 0
@@ -298,6 +332,10 @@ def main():
                         g = t_start - t_seg_req
                         gap_total += g
                         w.gap(g)
+                if loop_due and time.time() - t_wall0 >= loop_due[0][0]:
+                    bit = loop_due.pop(0)[1]
+                    dwf.FDwfDigitalIOOutputSet(hdwf, ctypes.c_uint(0xFF & ~bit)); dwf.FDwfDigitalIOConfigure(hdwf)
+                    dwf.FDwfDigitalIOOutputSet(hdwf, ctypes.c_uint(0xFF)); dwf.FDwfDigitalIOConfigure(hdwf)
                 dwf.FDwfDigitalInStatusRecord(hdwf, ctypes.byref(avail), ctypes.byref(lost), ctypes.byref(corrupt))
                 if lost.value:
                     lost_total += lost.value
@@ -313,7 +351,7 @@ def main():
                     time.sleep(0.001)
                     continue
                 dwf.FDwfDigitalInStatusData(hdwf, buf, ctypes.c_int(n))
-                chunk = bytes(buf[:n]) if n < buf_n else bytes(buf)
+                chunk = ctypes.string_at(buf, n)
                 if not first_level_reported:
                     first_level_reported = True
                     b0 = chunk[0]
@@ -329,10 +367,11 @@ def main():
         log("# falling edges per line: " + " ".join("%s=%d" % (names[i], w.falls[i]) for i in range(8)))
         nev = len(w.events)
         log("# events on watched lines: %d" % nev)
-        if nev == 0 and lost_total == 0:
+        if nev == 0 and lost_total == 0 and corrupt_total == 0:
             log("# RESULT: no watched line went low in any sample taken")
         elif nev == 0:
-            log("# RESULT: no event seen, but %d samples were lost: not a clean negative" % lost_total)
+            log("# RESULT: no event seen, but %d samples were lost and %d flagged corrupt: "
+                "not a clean negative, lower --rate" % (lost_total, corrupt_total))
         else:
             log("# RESULT: %d event(s); see %s and %s" % (nev, events_path, ctx_path))
     finally:
