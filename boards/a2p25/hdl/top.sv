@@ -612,7 +612,8 @@ module top #(
         hr_mem_ports[0:NUM_DDR3_PORTS-1]();
 
     apple_memory #(
-        .VGC_MEMORY(SHR_ENABLE)
+        .VGC_MEMORY(SHR_ENABLE),
+        .SHADOW_WR_PRESTORE(1)   // short push-enable path, see apple_memory
     ) apple_memory (
         .a2bus_if(a2bus_if),
         .a2mem_if(a2mem_if),
