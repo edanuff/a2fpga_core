@@ -83,7 +83,7 @@ module top #(
     parameter bit VIDEX_VRAM_PSRAM = `A2_FEATURE_VIDEX_PSRAM,
 
     parameter int GS = 0,                       // IIgs mode is autodetected (apple_bus); forcing it did not change SHR/DOC (10-11)
-    parameter int ENABLE_FILTER = 1,            // audio_out IIR low-pass + DC blocker on clk_logic ahead of the CDC
+    parameter int ENABLE_FILTER = 1,            // audio_out_dec low-pass + DC blocker on clk_logic ahead of the CDC
     parameter int ENABLE_DENOISE = `A2_BUS_DENOISE, // cdc_denoise on PHI1/Q3/7M (a2p25_profile.vh): II variant only
     parameter bit ENABLE_CLOCK_SYNC = `A2_BUS_CLOCK_SYNC,     // apple_timer predictive clock recovery (a2p25_profile.vh)
     parameter int CLOCK_SYNC_PHASE_Q8 = `A2_BUS_CLOCK_SYNC_PHASE_Q8,
@@ -1587,41 +1587,26 @@ module top #(
     // -----------------------------------------------------------------
     // Audio output filter (clk_logic domain)
     // -----------------------------------------------------------------
-    // The a2n20 tops run audio_out (Sorgelig's 3-tap IIR low-pass with a DC
-    // blocker at the sample rate) between the mix and the output; this top
-    // fed the mix straight into the CDC because the IIR's 16x40 and 37x24
-    // products did not map onto the GW5A DSP (MULT12X12 / MULT27X36 only,
-    // signed operands). hdl/support/iir_filter_gw5a.v is the same filter
-    // with every product written as a signed <= 27 x <= 36 piece, bit-exact
-    // with the GW2A file (sim/audio_out/run.sh); the project lists it in
-    // place of hdl/support/iir_filter.v.
+    // audio_out_dec (hdl/sound/audio_out_dec.sv): the a2n20 tops' output
+    // filter (Sorgelig's 3-pole low-pass and a DC blocker, the Tang Nano
+    // tuning) rebuilt to decimate first. It averages the 54 MHz mix over 125
+    // clocks, then runs the same poles at 432 kHz on ONE MULT12X12 shared by
+    // every product of both channels. Until 2026-12-29 this was audio_out
+    // over hdl/support/iir_filter_gw5a.v at a 4.6 MHz channel rate: 28
+    // MULT12X12 (every DSP block of the device), 1,824 logic cells, 564
+    // flip-flops, placement pins for the multipliers and three-cycle timing
+    // exceptions. The response is the same within 0.1 dB to 30 kHz
+    // (sim/audio_out/run_dec.sh measures the two side by side).
     //
     // It runs here on clk_logic, AHEAD of the CDC, so the band-limiting sees
     // the full-rate sources (the 1-bit speaker, the AY square waves, the DOC
     // at ~26 kHz per oscillator) rather than the 48 kHz capture, where their
-    // aliases are already folded in. The DC blocker's sample strobe is
-    // 54 MHz / 1125 = 48.000 kHz exactly; the pixel-domain strobe below is
-    // the same frequency (every clock here descends from the one 50 MHz
-    // oscillator), so the mailbox CDC carries one new word per period.
-    //
-    // flt_rate: audio_out's accumulator drops its increment on the cycle it
-    // fires, so the filter ce runs at clk / (CLK_RATE / (2 flt_rate) + 1),
-    // not at 2 flt_rate. The Tang Nano tops (27 MHz, 7,056,000) therefore
-    // filter at a 9.268 MHz ce = 4.634 MHz per channel; 5,594,066 at 54 MHz
-    // gives the same ce rate and so the same cutoff with the same
-    // coefficients (the Tang Nano tuning, unchanged; the bench prints both
-    // responses). The ce fires at most every fifth clk54; every register in
-    // the IIR is ce-enabled, and a2p25.sdc gives their paths three cycles
-    // (set_multicycle_path) for the two cascaded MULT27X36 of a tap update.
+    // aliases are already folded in. The strobe below is 54 MHz / 1125 =
+    // 48.000 kHz exactly; the filter uses it only to time its start-up mute.
+    // Its outputs change at 432 kHz and the mailbox CDC takes the current
+    // word once per pixel-domain strobe (48 kHz too: every clock here
+    // descends from the one 50 MHz oscillator).
     localparam AUDIO_RATE = 48000;
-    localparam [31:0] aflt_rate = 5_594_066;
-    localparam [39:0] acx  = `IIR_CX_FIXED;   // dp_defines.v (the filter folds its constant pieces)
-    localparam  [7:0] acx0 = 3;
-    localparam  [7:0] acx1 = 3;
-    localparam  [7:0] acx2 = 1;
-    localparam [23:0] acy0 = -24'd6216759;
-    localparam [23:0] acy1 =  24'd6143386;
-    localparam [23:0] acy2 = -24'd2023767;
     localparam int AUD_STROBE_DIV = CLOCK_SPEED_HZ / AUDIO_RATE;   // 1125
 
     reg [$clog2(AUD_STROBE_DIV)-1:0] aud_strobe_cnt_r = '0;
@@ -1638,29 +1623,18 @@ module top #(
 
     wire [15:0] flt_audio_l_w;
     wire [15:0] flt_audio_r_w;
-    audio_out #(
-        .CLK_RATE   (CLOCK_SPEED_HZ),
-        .AUDIO_RATE (AUDIO_RATE),
-        .ENABLE     (ENABLE_FILTER),
-        .INPUT_STABLE (0)            // core_l/r come from this clock domain: one register, no two-sample filter
-    ) i_audio_out (
-        .reset     (~device_reset_n_w),
+    wire [15:0] dec_audio_l_w, dec_audio_r_w;
+    audio_out_dec i_audio_out (                // constants are for 54 MHz / 125
         .clk       (clk_logic_w),
-        .flt_rate  (aflt_rate),
-        .cx        (acx),
-        .cx0       (acx0),
-        .cx1       (acx1),
-        .cx2       (acx2),
-        .cy0       (acy0),
-        .cy1       (acy1),
-        .cy2       (acy2),
-        .is_signed (1'b1),
+        .reset     (~device_reset_n_w),
         .core_l    (core_audio_l_w),
         .core_r    (core_audio_r_w),
         .audio_clk (clk_audio_logic_r),
-        .audio_l   (flt_audio_l_w),
-        .audio_r   (flt_audio_r_w)
+        .audio_l   (dec_audio_l_w),
+        .audio_r   (dec_audio_r_w)
     );
+    assign flt_audio_l_w = ENABLE_FILTER ? dec_audio_l_w : core_audio_l_w;
+    assign flt_audio_r_w = ENABLE_FILTER ? dec_audio_r_w : core_audio_r_w;
 
     // =========================================================================
     // DDR3 + Framebuffer + HDMI Output (480p)
