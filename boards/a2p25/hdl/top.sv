@@ -1073,6 +1073,9 @@ module top #(
             // every suite run (both modes). See ensoniq_ddr3_pipelined_design.md
             // for the 1-block scheduled-SDPB endpoint if BSRAM pressure returns.
             .DOC_BANKS_IN_BSRAM(1),   // RESOURCE AUDIT §7.5 measurement build: banks in BSRAM
+            // fetch-cache tags in the cache's own block RAM (512 flops otherwise;
+            // this device has no distributed RAM)
+            .DOC_CACHE_TAGS_IN_BSRAM(1),
             .GLU_WR_ACK_AVAIL(1)   // DDR3 CDC never pulses ready on writes
         ) sg (
             .a2bus_if(a2bus_if),
