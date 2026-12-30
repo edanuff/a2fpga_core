@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """dp_diag_watch.py — log the a2p25 A2_INSTR_DP_DIAG counters over telnet.
 
-  python3 tools/dp_diag_watch.py <card-ip> [hours, default 24] >> watch.log
+  python3 tools/dp_diag_watch.py <card-ip> [hours, default 24] [poll seconds, default 30] >> watch.log
 
 Needs a core built with A2_INSTR_DP_DIAG = 1 (boards/a2p25/hdl/a2p25_profile.vh;
 see boards/a2p25/docs/DP_DIAG_COUNTERS.md).  Polls every 30 s and prints a
@@ -11,6 +11,7 @@ Telnet safety: sends ':' alone to enter line mode and only 'spireg' reads.
 import socket,time,re,sys
 if len(sys.argv)<2: print(__doc__); sys.exit(2)
 HOST=sys.argv[1]; HOURS=float(sys.argv[2]) if len(sys.argv)>2 else 24
+PERIOD=float(sys.argv[3]) if len(sys.argv)>3 else 30
 REGS=[0x3C,0x3D,0x3E,0x3F,0x20,0x22,0x1C,0x79,0x7C,0x7D,0x21]
 NAMES={0x3C:"symerr0",0x3D:"symerr1",0x3E:"est/status",0x3F:"underrun",0x20:"late_lines",0x21:"ev_flags",0x7C:"ev_disp",0x7D:"ev_held",0x22:"locks/phy",0x1C:"dpcd202",0x79:"timer"}
 def read():
@@ -43,7 +44,7 @@ while time.time()<end:
     ts=time.strftime("%H:%M:%S")
     if v is None:
         fails+=1
-        if fails==4: print(ts,"CARD NOT ANSWERING (4 polls)",flush=True)
+        if fails==4: prev=None; print(ts,"CARD NOT ANSWERING (4 polls)",flush=True)
     else:
         if fails>=4: print(ts,"card answering again",flush=True)
         fails=0
@@ -58,4 +59,4 @@ while time.time()<end:
                 d=[x for x in d if not x.startswith("ev_")]
                 if d: print(ts,"CHANGE "+", ".join(d)+ev,flush=True)
         prev=v
-    time.sleep(30)
+    time.sleep(PERIOD)
