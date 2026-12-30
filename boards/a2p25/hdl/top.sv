@@ -234,7 +234,13 @@ module top #(
     // Buffer/level shifters are held in tri-state
     // during FPGA configuration to ensure no interference
     // with the Apple II bus.
-    assign a2_bus_oe = 1'b0;
+    // TEST BRANCH (12-29): run-time bus enable. slotcap_cfg_w is the ESP32
+    // connector's window-60 register (read/write, power-up 0x00, connected at
+    // the esp32_ospi instance far below; declared here, before every use).
+    // Bit 6 = 0 (power-up): a2_bus_oe = 0, bus enabled, as before.
+    // Bit 6 = 1: a2_bus_oe = 1, bus disabled.
+    wire [7:0] slotcap_cfg_w;
+    assign a2_bus_oe = slotcap_cfg_w[6];
 
     // Address bus is input-only unless performing DMA
     // 0 = from Apple II bus to FPGA, 1 = from FPGA to Apple II bus
@@ -1500,6 +1506,18 @@ module top #(
     //  23 RES_EDGES  24 RES_LOW   25 IRQ_EDGES  26 IRQ_LOW
     //  27 NMI_EDGES  28 NMI_LOW   29 RDY_EDGES  30 RDY_LOW
     //  31 OWN_IRQ    clk samples with this card asserting /IRQ
+    // ---- /RES and /RDY level readings (TEST BRANCH, 12-29): for the
+    // bus-enable switch (window 60 bit 6 -> a2_bus_oe). All from the
+    // two-flop synchronized pin samples (ctl_p2_r) in clk_logic (54 MHz),
+    // little-endian, cleared with the rest except byte 32:
+    //  32    LIVE       {0, a2_bus_oe as driven, 00, rdy, nmi, irq, res}:
+    //                   the synchronized pin levels now (1 = high); NOT cleared
+    //  33-35 RES_LOW24  clk samples with /RES low (24-bit saturating)
+    //  36-38 RES_RUN24  longest single continuous run of low samples (saturating)
+    //  39    RES_FALL_S falling edges seen in the synchronized samples (8-bit
+    //                   saturating); compare with the pin-clocked byte 23
+    //  40-42 RDY_LOW24  43-45 RDY_RUN24  46 RDY_FALL_S: the same for /RDY
+    //  47    0x5A (layout marker of this build)
     wire [3:0] ctl_pin_w = {a2_rdy_n, a2_nmi_n, a2_irq_in_w, a2_reset_n};
     reg  [3:0] ctl_tgl_r = 4'b0;
     always @(negedge a2_reset_n)  ctl_tgl_r[0] <= ~ctl_tgl_r[0];
@@ -1527,7 +1545,39 @@ module top #(
     end
     wire [71:0] ctl_cap_w = {ctl_own_irq_r, ctl_low_r[3], ctl_edge_r[3], ctl_low_r[2], ctl_edge_r[2],
                              ctl_low_r[1], ctl_edge_r[1], ctl_low_r[0], ctl_edge_r[0]};
-    wire [663:0] dma_cap_w = {408'd0, ctl_cap_w, 8'hD5, cap_rec2_o, cap_rec1_o,
+    // lv index 0 = /RES (ctl bit 0), 1 = /RDY (ctl bit 3)
+    wire [1:0] lv_pin_w = {ctl_p2_r[3], ctl_p2_r[0]};
+    reg  [1:0] lv_prev_r;
+    // flat vectors, 24 (8) bits per line, not arrays: Gowin tried to extract
+    // an array form of lv_cur_r as a RAM
+    reg [47:0] lv_low_r;
+    reg [47:0] lv_run_r;    // longest run so far
+    reg [47:0] lv_cur_r;    // the run in progress
+    reg [15:0] lv_fall_r;
+    integer li;
+    always @(posedge clk_logic_w) begin
+        lv_prev_r <= lv_pin_w;
+        if (!device_reset_n_w || dma_cap_clr_w) begin
+            lv_low_r <= 48'd0; lv_run_r <= 48'd0; lv_cur_r <= 48'd0; lv_fall_r <= 16'd0;
+        end else begin
+            for (li = 0; li < 2; li = li + 1) begin
+                if (!lv_pin_w[li]) begin
+                    if (!(&lv_low_r[24*li +: 24])) lv_low_r[24*li +: 24] <= lv_low_r[24*li +: 24] + 24'd1;
+                    if (!(&lv_cur_r[24*li +: 24])) lv_cur_r[24*li +: 24] <= lv_cur_r[24*li +: 24] + 24'd1;
+                end else begin
+                    lv_cur_r[24*li +: 24] <= 24'd0;
+                end
+                if (lv_cur_r[24*li +: 24] > lv_run_r[24*li +: 24]) lv_run_r[24*li +: 24] <= lv_cur_r[24*li +: 24];
+                if (lv_prev_r[li] && !lv_pin_w[li] && !(&lv_fall_r[8*li +: 8])) lv_fall_r[8*li +: 8] <= lv_fall_r[8*li +: 8] + 8'd1;
+            end
+        end
+    end
+    wire [7:0] lv_live_w = {1'b0, slotcap_cfg_w[6], 2'b00, ctl_p2_r};   // ctl_p2_r = {rdy, nmi, irq, res}
+    // bytes 32-47 (128 bits), byte 32 in the low 8 bits
+    wire [127:0] lv_cap_w = {8'h5A, lv_fall_r[15:8], lv_run_r[47:24], lv_low_r[47:24],
+                             lv_fall_r[7:0], lv_run_r[23:0], lv_low_r[23:0], lv_live_w};
+    // 280 + 128 (lv) + 72 (ctl) + 8 + 40 + 40 + 6*16 = 664
+    wire [663:0] dma_cap_w = {280'd0, lv_cap_w, ctl_cap_w, 8'hD5, cap_rec2_o, cap_rec1_o,
                               cap_drv_mis_r, cap_drv_dma_r, cap_mis_cpu_r, cap_mis_p0_dma_r, cap_mis_dma_r, cap_dma_cyc_r};
 
     // Interrupts
@@ -2624,6 +2674,7 @@ module top #(
         .dbg_aud_i(`A2_DBG(aud_cdc_dbg_w)),
         .dbg_slotcap_i(dma_cap_w),            // TEST BRANCH: DMA-cycle capture, window 58
         .slotcap_clr_o(dma_cap_clr_w),
+        .slotcap_cfg_o(slotcap_cfg_w),        // TEST BRANCH: window 60, bit 6 -> a2_bus_oe
         .aud_ctl_o(aud_ctl_w),
         // a2mega-only debug sources, tied off (2026-10-22 merge): DP SERDES /
         // link readback and the IIgs CPU-socket window. The a2p25 could
