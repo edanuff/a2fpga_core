@@ -2131,7 +2131,7 @@ module top #(
         .LATE_REPLY_DRAIN (1),   // converter AUX_DEFER replies carry trailing bytes (10-12)
         .IRQ_SERVICE      (2),
         .POLITE_ATTACH    (1),
-        .ERRCNT_READ      (`A2_INSTR_DP_DIAG),   // DIAG: on.  Was 0: DPCD symbol-error-count read: nothing in this top reads debug_errcnt0/1 (dp_test does)
+        .ERRCNT_READ      (`A2_INSTR_DP_DIAG),   // DPCD symbol-error-count read, only for the diag counters
         .LINK_CHECK       (1),
         .LINK_CHECK_CLKS  (27'd19999999),   // 200 ms
         .ECHO_SINK_ADJUST (1),
@@ -2254,7 +2254,12 @@ module top #(
     wire [7:0]  key1_sync1         = 8'd0;
     // No USB host on this board: the two USB debug registers carry the IIgs
     // detector status and the raw bank-qualifier pins instead.
-    wire [7:0]  dbg_usb_line_w     = gs_status_w;
+    // Telemetry that only reads live with A2_INSTR_DP_DIAG. Until 12-30 these
+    // wires were used before their declarations, so Gowin tied the registers
+    // to undriven nets and pruned the logic; making them live costs about
+    // 345 LUTs on the IIgs core, so it stays behind the flag.
+`define A2_DIAG_LIVE(x) ((`A2_INSTR_DP_DIAG != 0) ? (x) : '0)
+    wire [7:0]  dbg_usb_line_w     = `A2_DIAG_LIVE(gs_status_w);
     // 0x7B: {M2SEL seen low, M2B0 seen high, M2B0 seen low, /RES seen low,
     //        $C029 READ seen, $C029 WRITE seen, M2SEL now, M2B0 now} — the
     //        "seen" bits are sticky since configuration (M2B0 is a ~140 ns
@@ -2288,10 +2293,10 @@ module top #(
     //   0x7C = sink caps profile   0x7D = SINK_STATUS (0x205)
     //   0x20 = {edid_giveup, defer_cnt[6:0]}      0x21 = teardown[7:0]
     //   0x22 = {locks[3:0], aux_err[7:4] (kicks)}
-    wire [47:0] usb_dbg_desc_sync1 = {dp_dbg_sink_w, dp_dbg_caps_w, dp_dbg_state_w, dp_dbg_chstate_w};
-    wire [7:0]  usb_dbg_flags_sync1 = {1'b0, dp_dbg_defer_w};
-    wire [7:0]  usb_cnt_start_sync1 = dp_dbg_teardown_w[7:0];
-    wire [7:0]  usb_cnt_rdy_sync1   = {dp_dbg_locks_w, dp_dbg_aux_err_w[7:4]};   // [7:4] = 'kicks' class (re-roll nudge 10-12)
+    wire [47:0] usb_dbg_desc_sync1 = `A2_DIAG_LIVE({dp_dbg_sink_w, dp_dbg_caps_w, dp_dbg_state_w, dp_dbg_chstate_w});
+    wire [7:0]  usb_dbg_flags_sync1 = `A2_DIAG_LIVE({1'b0, dp_dbg_defer_w});
+    wire [7:0]  usb_cnt_start_sync1 = `A2_DIAG_LIVE(dp_dbg_teardown_w[7:0]);
+    wire [7:0]  usb_cnt_rdy_sync1   = `A2_DIAG_LIVE({dp_dbg_locks_w, dp_dbg_aux_err_w[7:4]});   // [7:4] = 'kicks' class (re-roll nudge 10-12)
 
     // ---- A2_INSTR_DP_DIAG: sticky link / scan-out counters (a2p25_profile.vh) ----
     // Management clock: link establishes, and the sink's symbol-error counts.
@@ -2731,10 +2736,10 @@ module top #(
         .dbg_c029_cnt_i(`A2_DBG(doc_dbg_stale_fetch_w)),
         .dbg_c029_last_i(`A2_DBG(doc_dbg_prime_miss_w)),
         .dbg_vgc_hsync_i(`A2_DBG(vgc_dbg_missed_hsync_w)),
-        .dbg_shadow_drop_i(`A2_DBG(shadow_dbg_drop_w)),
+        .dbg_shadow_drop_i(`A2_DBG(`A2_DIAG_LIVE(shadow_dbg_drop_w))),
         .dbg_fb_flags_i(`A2_DBG(fb_dbg_flags_w)),
         .dbg_resp_ovfl_i(`A2_DBG(dbg_resp_ovfl_sync1)),
-        .dbg_shadow_rd_i(`A2_DBG(shadow_dbg_rd_state_w)),
+        .dbg_shadow_rd_i(`A2_DBG(`A2_DIAG_LIVE(shadow_dbg_rd_state_w))),
         .dbg_vgc_starved_i(`A2_DBG(vgc_dbg_starved_w)),
         .dbg_usb_line_i(ENABLE_CLOCK_SYNC ? sync_dbg_w : `A2_DBG(dbg_usb_line_w)),   // 0x79
         .dbg_usb_pc_i(`A2_DBG(dbg_usb_pc_w)),

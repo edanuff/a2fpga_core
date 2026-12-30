@@ -97,8 +97,11 @@
 // from a stream or readout fault on a card in the field, and it costs nothing
 // at 0. A size pass may set it to 0; it must not delete the logic behind it
 // (top.sv "A2_INSTR_DP_DIAG", framebuffer_1080p.sv dbg_nr_event_o).
-// At 1 it costs about 380 LUTs and 340 registers. See boards/a2p25/docs/DP_DIAG_COUNTERS.md.
-`define A2_INSTR_DP_DIAG          1
+// Default 0: the production builds carry none of it (measured 12-30 against
+// main 53c4e65e: II variant +43 LUTs / -5 registers, IIgs variant -67 LUTs /
+// -55 registers, i.e. synthesis noise). At 1 it costs about
+// 380 LUTs and 340 registers on the II variant. See boards/a2p25/docs/DP_DIAG_COUNTERS.md.
+`define A2_INSTR_DP_DIAG          0
 
 // ---- variant: Apple II / II+ / //e (a2p25_ii.gprj lists hdl/a2p25_ii_defines.v
 // first, which defines A2P25_VARIANT_II). The default above is the IIgs
