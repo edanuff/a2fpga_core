@@ -620,7 +620,8 @@ module top #(
 
     apple_memory #(
         .VGC_MEMORY(SHR_ENABLE),
-        .SHADOW_WR_PRESTORE(1)   // short push-enable path, see apple_memory
+        .SHADOW_WR_PRESTORE(1),  // short push-enable path, see apple_memory
+        .SHADOW_WR_ADDR_REG(1)   // registered shadow-write address ahead of the coalescing compare
     ) apple_memory (
         .a2bus_if(a2bus_if),
         .a2mem_if(a2mem_if),
@@ -1780,7 +1781,8 @@ module top #(
         .CLK_HZ     (CLOCK_SPEED_HZ),
         .ADDR_WIDTH (21),
         .LATENCY    (6),
-        .WBUF_WORDS (4 * FB_WIDE_MERGE)   // longest write: FB_WIDE_MERGE merged 4-word pixel groups
+        .WBUF_WORDS (4 * FB_WIDE_MERGE),  // longest write: FB_WIDE_MERGE merged 4-word pixel groups
+        .SHORT_ENABLES (1)                // short read-target and command-phase enables (clk_mem timing)
     ) i_hr_ctrl (
         .clk (clk_logic_w), .clk_mem (clk_mem_w), .clk_mem_90 (clk_mem_90_w), .clk_cap (clk_mem_w),
         .rst_n (hr_rst_n_w),
