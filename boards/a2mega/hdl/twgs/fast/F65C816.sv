@@ -473,65 +473,76 @@ module F65C816
          // P[0]=carry, P[8]=emulation BEFORE the swap. After XCE: new_E=old_C, new_C=old_E.
          // Force when: entering emulation (P[0]=1), OR leaving emulation (P[8]=1, SP was
          // constrained to 0x01xx). Only skip when both=0 (native with C=0, stays native).
-         if (IR == 8'hFB & (P[0] == 1'b1 | P[8] == 1'b1) & MC.LOAD_P == 3'b101)
+         // (S7: under the step enable, as every other register load in this module is.  The stock term
+         // has none and loads in any clk; the constraints give a path between core registers
+         // two clks, true only of a load at the step's own edge.  The values are the same.)
+         // (The step enable stands alone, outermost, around both branches.  Written as a term of
+         // the first branch's condition it is not taken as the clock enable of X[15:8] and
+         // Y[15:8]: those sixteen registers then hold through their D inputs, and synthesis is
+         // free to build that hold from logic which reconverges on a net that is given two
+         // clks to settle.)
+         if (EN_r == 1'b1)
          begin
-            X[15:8] <= 8'h00;
-            Y[15:8] <= 8'h00;
-            SP <= SP_n;
-            oldXF <= 1'b1;
-         end
-         else if (EN_r == 1'b1)
-         begin
-            if (MC.LOAD_AXY == 3'b110)
-            begin
-               if (MC.BYTE_SEL[1] == 1'b1 & XF == 1'b0 & EF == 1'b0)
-               begin
-                  X[15:8] <= AluR[15:8];
-                  X[7:0] <= AluR[7:0];
-               end
-               else if (MC.BYTE_SEL[0] == 1'b1 & (XF == 1'b1 | EF == 1'b1))
-               begin
-                  X[7:0] <= AluR[7:0];
-                  X[15:8] <= 8'h00;
-               end
-            end
-            if (MC.LOAD_AXY == 3'b101)
-            begin
-               if (IR == 8'hEB)
-               begin
-                  A[15:8] <= A[7:0];
-                  A[7:0] <= A[15:8];
-               end
-               else if ((MC.BYTE_SEL[1] == 1'b1 & MF == 1'b0 & EF == 1'b0) | (MC.BYTE_SEL[1] == 1'b1 & w16 == 1'b1))
-               begin
-                  A[15:8] <= AluR[15:8];
-                  A[7:0] <= AluR[7:0];
-               end
-               else if (MC.BYTE_SEL[0] == 1'b1 & (MF == 1'b1 | EF == 1'b1))
-                  A[7:0] <= AluR[7:0];
-            end
-            if (MC.LOAD_AXY == 3'b111)
-            begin
-               if (MC.BYTE_SEL[1] == 1'b1 & XF == 1'b0 & EF == 1'b0)
-               begin
-                  Y[15:8] <= AluR[15:8];
-                  Y[7:0] <= AluR[7:0];
-               end
-               else if (MC.BYTE_SEL[0] == 1'b1 & (XF == 1'b1 | EF == 1'b1))
-               begin
-                  Y[7:0] <= AluR[7:0];
-                  Y[15:8] <= 8'h00;
-               end
-            end
-
-            oldXF <= XF;
-            if (XF == 1'b1 & oldXF == 1'b0 & EF == 1'b0)
+            if (IR == 8'hFB & (P[0] == 1'b1 | P[8] == 1'b1) & MC.LOAD_P == 3'b101)
             begin
                X[15:8] <= 8'h00;
                Y[15:8] <= 8'h00;
+               SP <= SP_n;
+               oldXF <= 1'b1;
             end
+            else
+            begin
+               if (MC.LOAD_AXY == 3'b110)
+               begin
+                  if (MC.BYTE_SEL[1] == 1'b1 & XF == 1'b0 & EF == 1'b0)
+                  begin
+                     X[15:8] <= AluR[15:8];
+                     X[7:0] <= AluR[7:0];
+                  end
+                  else if (MC.BYTE_SEL[0] == 1'b1 & (XF == 1'b1 | EF == 1'b1))
+                  begin
+                     X[7:0] <= AluR[7:0];
+                     X[15:8] <= 8'h00;
+                  end
+               end
+               if (MC.LOAD_AXY == 3'b101)
+               begin
+                  if (IR == 8'hEB)
+                  begin
+                     A[15:8] <= A[7:0];
+                     A[7:0] <= A[15:8];
+                  end
+                  else if ((MC.BYTE_SEL[1] == 1'b1 & MF == 1'b0 & EF == 1'b0) | (MC.BYTE_SEL[1] == 1'b1 & w16 == 1'b1))
+                  begin
+                     A[15:8] <= AluR[15:8];
+                     A[7:0] <= AluR[7:0];
+                  end
+                  else if (MC.BYTE_SEL[0] == 1'b1 & (MF == 1'b1 | EF == 1'b1))
+                     A[7:0] <= AluR[7:0];
+               end
+               if (MC.LOAD_AXY == 3'b111)
+               begin
+                  if (MC.BYTE_SEL[1] == 1'b1 & XF == 1'b0 & EF == 1'b0)
+                  begin
+                     Y[15:8] <= AluR[15:8];
+                     Y[7:0] <= AluR[7:0];
+                  end
+                  else if (MC.BYTE_SEL[0] == 1'b1 & (XF == 1'b1 | EF == 1'b1))
+                  begin
+                     Y[7:0] <= AluR[7:0];
+                     Y[15:8] <= 8'h00;
+                  end
+               end
 
-            SP <= SP_n;
+               oldXF <= XF;
+               if (XF == 1'b1 & oldXF == 1'b0 & EF == 1'b0)
+               begin
+                  X[15:8] <= 8'h00;
+                  Y[15:8] <= 8'h00;
+               end
+
+               SP <= SP_n;
+            end
          end
       end
 

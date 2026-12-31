@@ -135,6 +135,14 @@ table) and rerun it; do not hand-edit the tables.
     sum.
   - `NA_OUT_B` is `NA_OUT[13:0]` again from gates of its own, for a memory
     whose read-address loads are far apart.
+  - The XCE force (`X` / `Y` high bytes, `SP` high, `oldXF`) is under the clock
+    enable (`EN_r`), as every register load in the core is except the microcode
+    ROM's output registers, which are timed at one clk. The stock term has no
+    enable and loads in the middle of a step of two clks or more, where the
+    accelerator's constraints give paths between core registers two clks. The
+    values loaded at the step's edge are the same; `SPW[15:8]`, which nothing
+    reads, can differ after an XCE that changes `SP`'s high byte, until the next
+    step outside a reset sequence.
   - Memory contract (bench `+datalate`, probe `CPU_PROBE_DATALATE`): read
     port addressed by `NA_OUT`, clock-enabled by `RDY_OUT`; write port at
     `A_OUT`/`D_OUT`/`WE` on the step edge; a one-entry bypass serves a read of
