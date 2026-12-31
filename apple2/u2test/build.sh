@@ -15,7 +15,7 @@ ld65 -C u2test.cfg -m build/u2test.map -o build/U2TEST.SYSTEM build/u2test.o
 echo "build/U2TEST.SYSTEM: $(wc -c < build/U2TEST.SYSTEM | tr -d ' ') bytes"
 
 python3 mkdisk.py build/U2TEST.SYSTEM u2test.po u2test.dsk
-echo "u2test.po, u2test.dsk: volume /U2TEST with U2TEST.SYSTEM (not bootable)"
+echo "u2test.po, u2test.dsk: volume /U2TEST with U2TEST.SYSTEM (not bootable: prints how to start it)"
 
 if [ -n "$PRODOS_IMAGE" ]; then
     python3 mkdisk.py build/U2TEST.SYSTEM build/u2test_boot.po build/u2test_boot.dsk \

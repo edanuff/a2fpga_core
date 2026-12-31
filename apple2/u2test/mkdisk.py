@@ -75,6 +75,25 @@ def read_file(img, name):
     raise SystemExit("no file %s in the boot source image" % name)
 
 
+def message_boot_block():
+    """Boot block for the program-only image: say so and drop to the monitor.
+
+    Both the Disk II and the block-device boot ROMs load block 0 at $0800
+    and jump to $0801.
+    """
+    text = "\rU2TEST IS NOT A BOOT DISK.\rBOOT PRODOS, THEN RUN\r-/U2TEST/U2TEST.SYSTEM\r\r"
+    code = bytes([0x01,                  # $0800 sector count for the Disk II ROM
+                  0xA2, 0x00,            # $0801 ldx #0
+                  0xBD, 0x13, 0x08,      # $0803 lda $0813,x
+                  0xF0, 0x06,            # $0806 beq $080E
+                  0x20, 0xED, 0xFD,      # $0808 jsr COUT
+                  0xE8,                  # $080B inx
+                  0xD0, 0xF5,            # $080C bne $0803
+                  0x4C, 0x69, 0xFF,      # $080E jmp MONZ
+                  0x00, 0x00])
+    return code + bytes(ord(c) | 0x80 for c in text) + b"\x00"
+
+
 class Volume:
     def __init__(self):
         self.img = bytearray(BLOCKS * 512)
@@ -155,6 +174,8 @@ def main():
         vol.put(0, src[:1024])
         data, ftype, aux = read_file(src, "PRODOS")
         vol.add("PRODOS", data, ftype, aux)
+    else:
+        vol.put(0, message_boot_block())
     with open(args.program, "rb") as f:
         vol.add("U2TEST.SYSTEM", f.read(), 0xFF, 0x2000)
     img = vol.finish()

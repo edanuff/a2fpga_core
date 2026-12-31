@@ -42,7 +42,7 @@ Needs cc65 (`ca65`, `ld65`; `brew install cc65`) and Python 3. It writes
 - `u2test.po` and `u2test.dsk`, the same 140 KB ProDOS volume `/U2TEST` in block order and in
   DOS 3.3 sector order, holding only the program. These two are committed.
 
-ProDOS is Apple's and is not kept in this repository, so the committed images do not boot. To
+ProDOS is Apple's and is not kept in this repository, so the committed images do not boot: started from, they print how to run the program and stop in the monitor. To
 make ones that boot straight into the test, name any ProDOS 8 disk image; its boot blocks and
 `PRODOS` file are copied:
 
