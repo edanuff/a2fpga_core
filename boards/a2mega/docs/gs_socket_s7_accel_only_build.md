@@ -62,6 +62,12 @@ RAM that nothing has written since power-up reads differently from the
 copy than from the machine - about 23,000 bytes on this power-up, and
 the Control Panel reads one such line (section 3m, "The cause"). x0,
 q1 and p1 have it too. Not fixed.**
+**2026-12-30, the full core (`a2mega_138B.gprj`): the accelerator's clock
+from 105 to 115 MHz, section 3s.** Three placements with no violation,
+one of them run on board #2 (BenchmarkV2 55.44 MHz); merged with main
+and placed three times again with no violation. The committed build of
+record is of the merge and has not run on a card.
+
 Parents: [`gs_socket_s7_accelerator_scoping.md`](gs_socket_s7_accelerator_scoping.md)
 (what the accelerator is) and
 [`gs_socket_s7_fast_core_exploration.md`](gs_socket_s7_fast_core_exploration.md)
@@ -4405,7 +4411,11 @@ first had missed.
     tables are the same in every roll.
   - *Clock crossings.* 76 signals enter `clk_gs` from outside it. In the
     synthesized netlist of each of the three rolls all 67 first-stage
-    flops have exactly one reader, the next stage (roll 2's netlist kept
+    flops have exactly one reader, the next stage. (The scan lists 68
+    entries. The other is the PHY's `wd_again`, whose clock enable takes
+    the PLL's lock and start-up terms from outside `clk_gs` and which has
+    eight readers; the PHY differs from the base commit's by a comment
+    only.) (Roll 2's netlist kept
     from the roll; rolls 1 and 3 synthesized again with their build
     stamps, and roll 2 done the same way reproduces the roll's netlist
     in every plain line but comments, the date and the source paths; the
@@ -4449,6 +4459,17 @@ first had missed.
   logic; the DDR3 port's gray pointers cross unregistered.
 - No simulation here has a placement's delays in it, and none models an
   unsettled flop.
+- The fall-back rates (`A2MEGA_GS_ACCEL_110`, `_105`, `_100`) have been
+  simulated and never synthesized.
+- Left open by a review of the two bench commits (`f68c8d20`,
+  `594c1bf9`), which found nothing in them that must be fixed: no
+  cut-short copy case puts the abort in the clk of a strobe, the
+  alignment a real /RES gives, and two fault copies of that kind pass
+  both benches; neither bench checks the index sequence or the last clk
+  of the near memory's emptying, and three fault copies there pass; and
+  `f3_xvslow`'s check on the last byte holds by the phase the copy
+  starts in (above). These are the review's own findings, not checked
+  again here; its second reader had not reported when this was written.
 - Found in passing and left as they are: `tb_cpu_bench.sv` does not end
   under Verilator 5.054; `tb_gs_socket.sv` has three declarations set once
   at time zero under Verilator 5.054, which leave one check unable to fail
@@ -4456,17 +4477,18 @@ first had missed.
   `gen_fast_mcode.py` no longer reproduces `mcode.sv`;
   `tools/roll_timing.py`'s hold columns (above); `tools/roll_farm.sh`
   keeps no synthesized netlist, and calls a tree dirty for its
-  documentation; `tools/flash.sh` as it is on this branch takes the first
-  ESP32 on USB and has no way to name one (below; main has `USB_SERIAL=`
-  for it since `a433fa42`, the same evening).
+  documentation; `tools/flash.sh` as it was on this branch before the
+  merge with main took the first ESP32 on USB and had no way to name one
+  (below; main has `USB_SERIAL=` for it since `a433fa42`, the same
+  evening, and the merge brings it).
 
 **On the card.** Run 3 was written to board #2 (the 138K card, ESP32
 `90:DA:72:49:CE:08`) on 2026-12-30 at 21:00 over USB, the Apple off, at
 the first attempt and with the read-back verify. Two cards were on the
 Mac's USB (an a2p25 being flashed by other work), so the loader was
-pinned to this one's serial number through a wrapper; this branch's
-`tools/flash.sh` by itself would have taken whichever came first (main's
-takes `USB_SERIAL=`, `a433fa42`). It replaced build stamp
+pinned to this one's serial number through a wrapper; the branch's
+`tools/flash.sh` of that evening would by itself have taken whichever
+came first (main's takes `USB_SERIAL=`, `a433fa42`). It replaced build stamp
 `20261227234040` (the 105 MHz build of 2026-12-27, still in
 `fb_merge_0f607f8f_04-1`, and the image to go back to). The card then
 reads build stamp `20261230191611`, and telemetry word 12 `2CEC057E`:
@@ -4539,19 +4561,21 @@ read register `7E` and the counters before anything is flashed again.
 
 **Merged with main: what is built, and the build of record.** The three
 placements above are of `c4b6f64f` on its own base (`3e42fe9d`). Main
-moved twice on 2026-12-30 while this section was written, each time in
-files of this project, so each merge was built.
+had moved past that base in files of this project by the time the
+candidate was built, and moved in them again after the first merge was
+made, so two merges were built.
 
 - **Main at `bdfa63f2`** (23 commits; nine files of this project: the
   a2p25's features behind parameters, in the bus, the memory, the
   DisplayPort AUX channel and transmitter, the DOC's fetch cache and the
   frame buffer). The merge (`9057a8de`, never pushed) synthesized with
-  run 2's build stamp has run 2's counts in every one of the 284
-  instances of the synthesis report (31,963 LUTs, 29,841 registers,
-  3,333 ALUs, 236 block RAMs); the netlists differ in names only (the new
-  generate blocks' prefixes, renumbered nets). Placed with run 3's stamp
-  it gives run 3's bitstream: all 36,571 data lines of the `.fs` equal,
-  the one differing line the "Created Time" comment. So the image on
+  the candidate's run 2 stamp (`20261230191610`) has that run's counts
+  in every one of the 284 instances of the synthesis report (31,963
+  LUTs, 29,841 registers, 3,333 ALUs, 236 block RAMs); the netlists
+  differ in names only (the new generate blocks' prefixes, renumbered
+  nets). Placed with the candidate's run 3 stamp it gives that run's
+  bitstream: all 36,570 data lines of the `.fs` equal, the one differing
+  line the "Created Time" comment. So the image on
   board #2 is also a build of that merge, and those nine files add
   nothing to this core. (The synthesized counts move with the build stamp
   alone: `c4b6f64f` gives 32,391, 31,963 and 31,943 LUTs with its three
@@ -4565,26 +4589,43 @@ files of this project, so each merge was built.
   a2p25 timing features this core leaves at 0: the first is pruned
   whole; the second leaves two flops in this core's controller
   (`st_idle`, `st_xfer`, declared `syn_preserve`), each read by its own
-  next-state LUT and nothing else. With run 2's stamp: 31,905 LUTs,
-  29,848 registers. No file under `hdl/twgs` differs from this branch
-  and the accelerator's benches compile none of the three, so the 1,417
-  runs above are of the accelerator as merged. Of the other benches
-  run on the merged tree, four pass (`sim/apple_memory`,
-  `sim/hyperram_ctrl`, `sim/apple_bus`, the slot-capture bench),
-  `run_fb_starve_sim.sh` runs to its end (it prints figures and gives no
-  verdict; no pixel word dropped) and one fails:
+  next-state LUT and nothing else. With the same stamp as above (the
+  candidate's run 2, like for like): 31,905 LUTs and 29,848 registers in
+  all. Those totals are not a measure of what the two pull requests
+  added: nearly all of the 58 fewer LUTs are inside the accelerator,
+  whose sources are the same in both merges (the mapper moves logic
+  across module boundaries from one netlist to the next), and two of the
+  seven more registers are the two flops. No file under `hdl/twgs`
+  differs from this branch and the accelerator's benches compile none of
+  the three, so the 1,417 runs above are of the accelerator as merged.
+  Of the other benches run on the merged tree, eight pass
+  (`sim/apple_memory`, `sim/hyperram_ctrl`, `sim/apple_bus`, the
+  slot-capture bench, `sim/aux_interface`, `sim/doc5503`'s
+  `run_fetch_cache_ram.sh`, `sim/framebuffer_1080p`'s `run.sh` and
+  `run_wr_fifo.sh`), `run_fb_starve_sim.sh` runs to its end (it prints
+  figures and gives no verdict; no pixel word dropped) and one fails:
   `run_osd_text_bank_sim.sh`, 8 errors in 274 checks. It fails with the
-  same count on main at `0147af7d`,
-  `b9df9df6` and `bdfa63f2` and on this branch before the merge
-  (`fc7085d7`), in clean checkouts, so it is older than this change and
-  than the merge; it was not looked into here.
+  same count on main at `0147af7d`, `b9df9df6` and `bdfa63f2` and on this
+  branch before the merge (`fc7085d7`), in clean checkouts, so it is
+  older than this change and than the merge; it was not looked into
+  here. Three that need `iverilog` were not run, the tool not being on
+  the build machine (`sim/doc5503`'s `run.sh` and `run_fetch_cache.sh`,
+  `boards/a2mega/tests`' `psram_test_top`). `sim/hyperram_ctrl` steps the
+  controller as it was before pull request 107 beside the new one with
+  the parameter at 0 and at 1, and its list has no row for this core's
+  own parameters (`PROTOCOL` 2 with `HS_RETIME` 1); run here with them,
+  three seeds of three million clks each: no difference on any output.
+- **Main at `f0e68853`** (pull request 108, 00:05 on 2026-12-31, after
+  the placements below): files of the a2p25 and of its bench only, none
+  of this project's, so the placements are of this project's source as
+  it is on main after the merge.
 
 Three placements of the merge with `0147af7d` (`1bb27050`; the same farm
 and tool, 23:41 to 23:54): no setup or hold violation on any clock in
 any; `hr_pin_check` passes in all; the same 2 and 20 warning lines.
-Synthesized again with each run's stamp, each netlist has the same 67
-first-stage flops with one reader and the same one exception as
-`c4b6f64f`'s.
+Synthesized again with each run's stamp, each netlist gives the same
+list as `c4b6f64f`'s three: 67 first-stage flops with one reader, and
+the PHY's `wd_again` (above).
 
 | run | build stamp | `clk_gs` | `clk_sym` | `clk_pix` | `clk_mem` | bitstream sha256 |
 |---|---|---|---|---|---|---|
@@ -4596,9 +4637,13 @@ Kept in `/Volumes/Storage/a2fpga_rolls/gs115merge_1bb27050_04-1`
 (`PROVENANCE.txt`). Run 2 is the build of record committed with this
 change (`boards/a2mega/impl/pnr/a2mega_138B.fs`). **It has not run on a
 card.** What ran on board #2 is run 3 of `c4b6f64f`: this accelerator at
-115 MHz without the SuperSprite's menu change. The build of record
-before it (`bcc28711`: that change at 105 MHz) had not run on a card
-either, by its own commit message.
+115 MHz without pull requests 106 and 107, that is, without the
+SuperSprite's menu change and without the HyperRAM controller's two
+added flops (the commit message of the build of record names only the
+first). The build of record before it (`bcc28711`: the SuperSprite
+change at 105 MHz) had not run on a card either, by its own commit
+message. Owed on a card with this image, beside the list above: the
+DisplayPort link coming up, and the SuperSprite under the menu.
 
 ## 4. What is verified, and what is not
 

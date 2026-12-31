@@ -1,6 +1,6 @@
 # Peripheral Card Emulation
 
-> Status (2026-12-29): Z80 SoftCard added (off in every profile; simulated at RTL and gate level, timing closed on the a2mega 138K and the a2n20v2, not yet run on hardware). Wired on the a2mega, a2p25, a2n20v2 and a2n20v2-Enhanced (fits its dualrate project, not its framebuffer one).
+> Status (2026-12-30): the a2mega's card-on timing figures marked as the 105 MHz constraint's (the accelerator's clock is 115 MHz since). 2026-12-29: Z80 SoftCard added (off in every profile; simulated at RTL and gate level, timing closed on the a2mega 138K and the a2n20v2, not yet run on hardware). Wired on the a2mega, a2p25, a2n20v2 and a2n20v2-Enhanced (fits its dualrate project, not its framebuffer one).
 > 2026-10-25: catalog re-read from the board tops and `hdl/slots/slots.hex`. Disk II,
 > the ProDOS hard disk and Uthernet II ship on the coprocessor boards; CardROM is excised.
 

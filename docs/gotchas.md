@@ -1,6 +1,6 @@
 # Gotchas & Hard-Won Lessons
 
-> Status (2026-12-15): current (2026-11-13: two Gowin synthesis entries; 2026-12-15: two for V1.9.12.04-1; 2026-11-30: the OSD is the video bank, and what an MCU write stream costs a shared memory). The Ensoniq-on-DDR3 entry below was rewritten; everything
+> Status (2026-12-30): current (2026-11-13: two Gowin synthesis entries; 2026-12-15: two for V1.9.12.04-1; 2026-12-30: slack and Fmax across GowinIDE V1.9.12.02; 2026-11-30: the OSD is the video bank, and what an MCU write stream costs a shared memory). The Ensoniq-on-DDR3 entry below was rewritten; everything
 > else was reviewed against the code in the 2026-10 audit and stands.
 
 Non-obvious traps that have each cost real debugging time. Read the relevant section before
