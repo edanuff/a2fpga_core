@@ -3,9 +3,11 @@
 #
 #   ./build.sh                               program-only images u2test.po / u2test.dsk
 #   PRODOS_IMAGE=/path/to/prodos.dsk ./build.sh
-#                                            also build/u2test_boot.po / .dsk, which boot
-#                                            straight into the test (PRODOS is copied from
-#                                            the image named; it is not kept in this repo)
+#                                            also u2test_boot.po / .dsk, which boot straight
+#                                            into the test (boot blocks and PRODOS are copied
+#                                            from the image named). Without it the committed
+#                                            u2test_boot.* are left as they are: rebuild them
+#                                            whenever u2test.s changes.
 set -e
 cd "$(dirname "$0")"
 mkdir -p build
@@ -18,7 +20,9 @@ python3 mkdisk.py build/U2TEST.SYSTEM u2test.po u2test.dsk
 echo "u2test.po, u2test.dsk: volume /U2TEST with U2TEST.SYSTEM (not bootable: prints how to start it)"
 
 if [ -n "$PRODOS_IMAGE" ]; then
-    python3 mkdisk.py build/U2TEST.SYSTEM build/u2test_boot.po build/u2test_boot.dsk \
+    python3 mkdisk.py build/U2TEST.SYSTEM u2test_boot.po u2test_boot.dsk \
         --boot-from "$PRODOS_IMAGE"
-    echo "build/u2test_boot.po, build/u2test_boot.dsk: bootable"
+    echo "u2test_boot.po, u2test_boot.dsk: bootable"
+else
+    echo "PRODOS_IMAGE not set: u2test_boot.po / .dsk NOT rebuilt"
 fi

@@ -7,8 +7,7 @@ Without --boot-from the volume holds only the program (start it from a
 ProDOS that is already running). With --boot-from, the boot blocks and the
 PRODOS file are copied from the given ProDOS disk image (.po/.hdv in block
 order, .dsk/.do in DOS 3.3 sector order), which makes the image boot
-straight into the test. ProDOS itself is Apple's and is not kept in this
-repository. Standard library only; dates are left zero so the output is
+straight into the test. Standard library only; dates are left zero so the output is
 reproducible.
 """
 import argparse

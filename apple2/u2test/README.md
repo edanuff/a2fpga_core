@@ -40,22 +40,25 @@ Needs cc65 (`ca65`, `ld65`; `brew install cc65`) and Python 3. It writes
 
 - `build/U2TEST.SYSTEM`, the SYS file (loads and runs at `$2000`);
 - `u2test.po` and `u2test.dsk`, the same 140 KB ProDOS volume `/U2TEST` in block order and in
-  DOS 3.3 sector order, holding only the program. These two are committed.
+  DOS 3.3 sector order, holding only the program. Booted, they print how to start it.
 
-ProDOS is Apple's and is not kept in this repository, so the committed images do not boot: started from, they print how to run the program and stop in the monitor. To
-make ones that boot straight into the test, name any ProDOS 8 disk image; its boot blocks and
-`PRODOS` file are copied:
+The bootable pair, `u2test_boot.po` and `u2test_boot.dsk`, also holds the boot blocks and the
+`PRODOS` file of ProDOS 2.4.2 (Apple's, not covered by this repository's licence). It is
+rebuilt only when a ProDOS 8 disk image is named, so do that after every change to the
+program:
 
 ```sh
-PRODOS_IMAGE=/path/to/ProDOS_2_4_2.dsk apple2/u2test/build.sh    # build/u2test_boot.po, .dsk
+PRODOS_IMAGE=/path/to/ProDOS_2_4_2.dsk apple2/u2test/build.sh
 ```
+
+All four images are committed.
 
 ## Run
 
 1. On the Mac: `python3 tools/u2test_server.py` (UDP port 6502; `--port N` for another, `-v`
    for more log). Allow incoming connections if macOS asks. Note the Mac's address
    (`ipconfig getifaddr en0`).
-2. Put an image on the card's USB stick and mount it: `build/u2test_boot.po` as the boot disk,
+2. Put an image on the card's USB stick and mount it: `u2test_boot.po` (or `.dsk`) as the boot disk,
    or `u2test.dsk` / `u2test.po` as a second drive beside a ProDOS boot volume, then from
    BASIC: `-/U2TEST/U2TEST.SYSTEM`.
 3. Answer the prompts:
@@ -152,6 +155,8 @@ Pattern: byte `i` of the data datagram at stream offset `off` is `(i & 255) ^ ke
 |---|---|
 | `u2test.s`, `u2test.cfg` | the program (ca65) and its link layout |
 | `mkdisk.py` | writes the ProDOS volume (standard library only) |
+| `u2test_boot.po`, `u2test_boot.dsk` | bootable images (ProDOS 2.4.2 + the program) |
+| `u2test.po`, `u2test.dsk` | program-only images |
 | `build.sh` | assembles and makes the images |
 | [`tools/u2test_server.py`](../../tools/u2test_server.py) | the server |
 | [`tools/u2test_client.py`](../../tools/u2test_client.py) | a host-side stand-in for the Apple II program: checks the server, measures a path without a card |
