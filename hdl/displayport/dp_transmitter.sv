@@ -159,6 +159,7 @@ module dp_transmitter #(
     parameter        MGMT_DIV_LOG2 = 0,
     // 1 = the AUX byte FIFOs in one block RAM (auxch/aux_interface.v)
     parameter        AUX_FIFO_BSRAM = 0,
+    parameter        SDP_PARITY_DB_DIRECT = 0,   // sdp_engine PARITY_DB_DIRECT (256 flops)
     parameter int BIT_WIDTH  = $clog2(H_TOTAL),
     parameter int BIT_HEIGHT = $clog2(V_TOTAL)
 )(
@@ -620,7 +621,8 @@ module dp_transmitter #(
     sdp_engine #(
         .LANE_COUNT      (LANE_COUNT),
         .AUDIO_BIT_WIDTH (AUDIO_BIT_WIDTH),
-        .AUDIO_RATE      (AUDIO_RATE)
+        .AUDIO_RATE      (AUDIO_RATE),
+        .PARITY_DB_DIRECT(SDP_PARITY_DB_DIRECT)
     ) i_sdp_engine (
         .clk          (tx_symbol_clk),
         .reset        (reset),

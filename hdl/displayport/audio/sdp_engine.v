@@ -39,7 +39,14 @@
 module sdp_engine #(
     parameter LANE_COUNT      = 2,      // 1, 2 or 4
     parameter AUDIO_BIT_WIDTH = 16,     // 16 only for now (subframe packing)
-    parameter AUDIO_RATE      = 48000
+    parameter AUDIO_RATE      = 48000,
+    // 1: the second half of the data-parity pipeline reads the payload
+    // register itself instead of a one-cycle-delayed copy of it (256 flops).
+    // The payload does not change from its load until the packet has gone
+    // out, and the parity is only consumed after the arming delay, so the
+    // result is final on the same cycle either way. 0: delayed copy, as
+    // before.
+    parameter PARITY_DB_DIRECT = 0
 )(
     input             clk,              // tx_symbol_clk
     input             reset,
@@ -158,6 +165,9 @@ module sdp_engine #(
 
     reg [255:0] db_d;
     always @(posedge clk) db_d <= db;
+    // with PARITY_DB_DIRECT, db_d is left to the simulation check below
+    // and has no load in synthesis
+    wire [255:0] db_s2 = PARITY_DB_DIRECT ? db : db_d;
 
     wire [63:0] pbdv;
     genvar gi;
@@ -165,7 +175,7 @@ module sdp_engine #(
         for (gi = 0; gi < 8; gi = gi + 1) begin : g_pbd
             reg [7:0] mid_r;
             reg [7:0] fin_r;
-            wire [7:0] fin_st = pb_group_half(mid_r, db_d[32*gi+16 +: 16]);
+            wire [7:0] fin_st = pb_group_half(mid_r, db_s2[32*gi+16 +: 16]);
             always @(posedge clk) begin
                 mid_r <= pb_group_half(8'h00, db[32*gi +: 16]);
                 fin_r <= {fin_st[3:0], fin_st[7:4]};
