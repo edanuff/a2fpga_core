@@ -5,7 +5,7 @@
 "alu": 104,
 "bsram": 0,
 "dsp": 0,
-"lut": 228,
+"lut": 233,
 "reg": 296,
 "rom16": 0,
 "ssram": 0
@@ -38,10 +38,10 @@
 "ssram": 0
 },
 "top/apple_memory": {
-"alu": 383,
+"alu": 384,
 "bsram": 0,
 "dsp": 0,
-"lut": 947,
+"lut": 940,
 "reg": 1351,
 "rom16": 0,
 "ssram": 0
@@ -50,7 +50,7 @@
 "alu": 0,
 "bsram": 0,
 "dsp": 0,
-"lut": 37,
+"lut": 40,
 "reg": 23,
 "rom16": 0,
 "ssram": 0
@@ -59,7 +59,7 @@
 "alu": 16,
 "bsram": 1,
 "dsp": 0,
-"lut": 525,
+"lut": 521,
 "reg": 252,
 "rom16": 24,
 "ssram": 0
@@ -77,7 +77,7 @@
 "alu": 0,
 "bsram": 0,
 "dsp": 0,
-"lut": 75,
+"lut": 73,
 "reg": 35,
 "rom16": 0,
 "ssram": 0
@@ -95,7 +95,7 @@
 "alu": 36,
 "bsram": 0,
 "dsp": 0,
-"lut": 111,
+"lut": 109,
 "reg": 54,
 "rom16": 0,
 "ssram": 0
@@ -104,7 +104,7 @@
 "alu": 36,
 "bsram": 0,
 "dsp": 0,
-"lut": 113,
+"lut": 114,
 "reg": 54,
 "rom16": 0,
 "ssram": 0
@@ -113,7 +113,7 @@
 "alu": 29,
 "bsram": 9,
 "dsp": 0,
-"lut": 286,
+"lut": 289,
 "reg": 203,
 "rom16": 0,
 "ssram": 0
@@ -131,7 +131,7 @@
 "alu": 0,
 "bsram": 0,
 "dsp": 0,
-"lut": 35,
+"lut": 51,
 "reg": 39,
 "rom16": 0,
 "ssram": 0
@@ -140,7 +140,7 @@
 "alu": 0,
 "bsram": 0,
 "dsp": 0,
-"lut": 37,
+"lut": 46,
 "reg": 40,
 "rom16": 0,
 "ssram": 0
@@ -149,7 +149,7 @@
 "alu": 38,
 "bsram": 1,
 "dsp": 0,
-"lut": 110,
+"lut": 109,
 "reg": 133,
 "rom16": 0,
 "ssram": 0
@@ -185,7 +185,7 @@
 "alu": 0,
 "bsram": 0,
 "dsp": 0,
-"lut": 2,
+"lut": 3,
 "reg": 14,
 "rom16": 0,
 "ssram": 0
@@ -194,8 +194,17 @@
 "alu": 12,
 "bsram": 0,
 "dsp": 1,
-"lut": 344,
+"lut": 341,
 "reg": 349,
+"rom16": 0,
+"ssram": 0
+},
+"top/g_w5100_ext.buf_store": {
+"alu": 142,
+"bsram": 0,
+"dsp": 0,
+"lut": 562,
+"reg": 501,
 "rom16": 0,
 "ssram": 0
 },
@@ -257,7 +266,7 @@
 "alu": 108,
 "bsram": 0,
 "dsp": 1,
-"lut": 433,
+"lut": 434,
 "reg": 373,
 "rom16": 0,
 "ssram": 0
@@ -266,7 +275,7 @@
 "alu": 75,
 "bsram": 0,
 "dsp": 0,
-"lut": 445,
+"lut": 441,
 "reg": 240,
 "rom16": 0,
 "ssram": 0
@@ -275,7 +284,7 @@
 "alu": 16,
 "bsram": 0,
 "dsp": 0,
-"lut": 37,
+"lut": 33,
 "reg": 23,
 "rom16": 0,
 "ssram": 0
@@ -321,7 +330,7 @@
 "bsram": 0,
 "dsp": 0,
 "lut": 203,
-"reg": 111,
+"reg": 110,
 "rom16": 0,
 "ssram": 0
 },
@@ -338,7 +347,7 @@
 "alu": 16,
 "bsram": 0,
 "dsp": 0,
-"lut": 45,
+"lut": 44,
 "reg": 0,
 "rom16": 0,
 "ssram": 0
@@ -347,7 +356,7 @@
 "alu": 16,
 "bsram": 0,
 "dsp": 0,
-"lut": 45,
+"lut": 44,
 "reg": 0,
 "rom16": 0,
 "ssram": 0
@@ -365,7 +374,7 @@
 "alu": 0,
 "bsram": 0,
 "dsp": 0,
-"lut": 11,
+"lut": 12,
 "reg": 169,
 "rom16": 0,
 "ssram": 0
@@ -374,8 +383,8 @@
 "alu": 114,
 "bsram": 0,
 "dsp": 0,
-"lut": 591,
-"reg": 338,
+"lut": 576,
+"reg": 340,
 "rom16": 0,
 "ssram": 0
 },
@@ -392,7 +401,7 @@
 "alu": 0,
 "bsram": 0,
 "dsp": 0,
-"lut": 111,
+"lut": 113,
 "reg": 72,
 "rom16": 0,
 "ssram": 0
@@ -410,7 +419,7 @@
 "alu": 0,
 "bsram": 0,
 "dsp": 0,
-"lut": 28,
+"lut": 30,
 "reg": 0,
 "rom16": 0,
 "ssram": 0
@@ -428,7 +437,7 @@
 "alu": 0,
 "bsram": 0,
 "dsp": 0,
-"lut": 189,
+"lut": 190,
 "reg": 132,
 "rom16": 0,
 "ssram": 0
@@ -437,7 +446,7 @@
 "alu": 0,
 "bsram": 0,
 "dsp": 0,
-"lut": 4,
+"lut": 3,
 "reg": 3,
 "rom16": 0,
 "ssram": 0
@@ -446,7 +455,7 @@
 "alu": 11,
 "bsram": 0,
 "dsp": 0,
-"lut": 46,
+"lut": 45,
 "reg": 132,
 "rom16": 0,
 "ssram": 0
@@ -464,7 +473,7 @@
 "alu": 216,
 "bsram": 0,
 "dsp": 0,
-"lut": 1176,
+"lut": 1186,
 "reg": 1230,
 "rom16": 0,
 "ssram": 0
@@ -500,7 +509,7 @@
 "alu": 0,
 "bsram": 0,
 "dsp": 0,
-"lut": 27,
+"lut": 30,
 "reg": 26,
 "rom16": 0,
 "ssram": 0
@@ -554,7 +563,7 @@
 "alu": 0,
 "bsram": 0,
 "dsp": 0,
-"lut": 68,
+"lut": 66,
 "reg": 50,
 "rom16": 0,
 "ssram": 0
@@ -572,8 +581,8 @@
 "alu": 0,
 "bsram": 0,
 "dsp": 0,
-"lut": 944,
-"reg": 604,
+"lut": 946,
+"reg": 525,
 "rom16": 0,
 "ssram": 0
 },
@@ -599,7 +608,7 @@
 "alu": 12,
 "bsram": 0,
 "dsp": 0,
-"lut": 425,
+"lut": 422,
 "reg": 169,
 "rom16": 0,
 "ssram": 0
@@ -608,7 +617,7 @@
 "alu": 0,
 "bsram": 0,
 "dsp": 0,
-"lut": 300,
+"lut": 296,
 "reg": 169,
 "rom16": 0,
 "ssram": 0
@@ -617,7 +626,7 @@
 "alu": 0,
 "bsram": 0,
 "dsp": 0,
-"lut": 296,
+"lut": 290,
 "reg": 165,
 "rom16": 0,
 "ssram": 0
@@ -635,8 +644,8 @@
 "alu": 0,
 "bsram": 0,
 "dsp": 0,
-"lut": 566,
-"reg": 201,
+"lut": 575,
+"reg": 220,
 "rom16": 0,
 "ssram": 0
 },
@@ -644,7 +653,7 @@
 "alu": 19,
 "bsram": 0,
 "dsp": 0,
-"lut": 408,
+"lut": 422,
 "reg": 220,
 "rom16": 0,
 "ssram": 0
@@ -653,7 +662,7 @@
 "alu": 19,
 "bsram": 0,
 "dsp": 0,
-"lut": 432,
+"lut": 421,
 "reg": 220,
 "rom16": 0,
 "ssram": 0
@@ -671,7 +680,7 @@
 "alu": 31,
 "bsram": 0,
 "dsp": 0,
-"lut": 90,
+"lut": 92,
 "reg": 43,
 "rom16": 0,
 "ssram": 0
@@ -680,7 +689,7 @@
 "alu": 0,
 "bsram": 0,
 "dsp": 0,
-"lut": 103,
+"lut": 101,
 "reg": 86,
 "rom16": 0,
 "ssram": 0
@@ -695,11 +704,11 @@
 "ssram": 0
 },
 "top/u_core": {
-"alu": 26,
+"alu": 29,
 "bsram": 0,
 "dsp": 0,
-"lut": 943,
-"reg": 1126,
+"lut": 970,
+"reg": 1236,
 "rom16": 0,
 "ssram": 0
 },
@@ -722,11 +731,11 @@
 "ssram": 0
 },
 "top/u_framebuffer": {
-"alu": 175,
+"alu": 174,
 "bsram": 4,
 "dsp": 0,
-"lut": 596,
-"reg": 608,
+"lut": 588,
+"reg": 610,
 "rom16": 0,
 "ssram": 0
 },
@@ -779,7 +788,7 @@
 "alu": 18,
 "bsram": 0,
 "dsp": 0,
-"lut": 171,
+"lut": 177,
 "reg": 104,
 "rom16": 0,
 "ssram": 0
@@ -803,39 +812,39 @@
 "ssram": 0
 },
 "top/u_shim": {
-"alu": 7,
+"alu": 8,
 "bsram": 0,
 "dsp": 0,
-"lut": 230,
+"lut": 229,
 "reg": 103,
 "rom16": 0,
 "ssram": 0
 },
 "top/uthernet2": {
 "alu": 0,
-"bsram": 9,
+"bsram": 1,
 "dsp": 0,
 "lut": 94,
-"reg": 34,
+"reg": 42,
 "rom16": 0,
 "ssram": 0
 }
 },
 "pnr_totals": {
 "BSRAM": [
-42,
+34,
 56
 ],
 "CLS": [
-10620,
+10708,
 11520
 ],
 "Logic": [
-15441,
+16212,
 23040
 ],
 "Register": [
-11478,
+12040,
 23280
 ]
 },
