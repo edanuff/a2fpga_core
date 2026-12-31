@@ -5,34 +5,34 @@
 1. PnR Messages
 
   <Report Title>: PnR Report
-  <Design File>: /Volumes/Storage/a2fpga_rolls/fb_merge_0f607f8f_04-1/roll_1/boards/a2mega/impl/gwsynthesis/a2mega_138B.vg
-  <Physical Constraints File>: /Volumes/Storage/a2fpga_rolls/fb_merge_0f607f8f_04-1/roll_1/boards/a2mega/hdl/a2mega_138b.cst
-  <Timing Constraints File>: /Volumes/Storage/a2fpga_rolls/fb_merge_0f607f8f_04-1/roll_1/boards/a2mega/hdl/a2mega_138b.sdc
+  <Design File>: /Users/edanuff/GitHub/a2fpga_core/.claude/worktrees/a2p25-radio-rebuild-000992/boards/a2mega/impl/gwsynthesis/a2mega_138B.vg
+  <Physical Constraints File>: /Users/edanuff/GitHub/a2fpga_core/.claude/worktrees/a2p25-radio-rebuild-000992/boards/a2mega/hdl/a2mega_138b.cst
+  <Timing Constraints File>: /Users/edanuff/GitHub/a2fpga_core/.claude/worktrees/a2p25-radio-rebuild-000992/boards/a2mega/hdl/a2mega_138b.sdc
   <Tool Version>: V1.9.12.04-1
   <Part Number>: GW5AST-LV138PG484AC1/I0
   <Device>: GW5AST-138
   <Device Version>: B
-  <Created Time>:Sun Dec 27 23:50:39 2026
+  <Created Time>:Wed Dec 30 23:08:30 2026
 
 
 2. PnR Details
 
   Running placement:
-    Placement Phase 0: CPU time = 0h 0m 45s, Elapsed time = 0h 0m 45s
+    Placement Phase 0: CPU time = 0h 0m 35s, Elapsed time = 0h 0m 36s
     Placement Phase 1: CPU time = 0h 0m 3s, Elapsed time = 0h 0m 3s
-    Placement Phase 2: CPU time = 0h 1m 6s, Elapsed time = 0h 1m 7s
-    Placement Phase 3: CPU time = 0h 2m 45s, Elapsed time = 0h 2m 46s
-    Total Placement: CPU time = 0h 4m 39s, Elapsed time = 0h 4m 42s
+    Placement Phase 2: CPU time = 0h 0m 53s, Elapsed time = 0h 0m 54s
+    Placement Phase 3: CPU time = 0h 2m 15s, Elapsed time = 0h 2m 17s
+    Total Placement: CPU time = 0h 3m 46s, Elapsed time = 0h 3m 50s
  Running routing:
-    Routing Phase 0: CPU time = 0h 0m 1s, Elapsed time = 0h 0m 1s
-    Routing Phase 1: CPU time = 0h 2m 48s, Elapsed time = 0h 2m 51s
-    Routing Phase 2: CPU time = 0h 0m 1s, Elapsed time = 0h 0m 1s
+    Routing Phase 0: CPU time = 0h 0m 0.392s, Elapsed time = 0h 0m 0.433s
+    Routing Phase 1: CPU time = 0h 2m 28s, Elapsed time = 0h 2m 31s
+    Routing Phase 2: CPU time = 0h 0m 0.377s, Elapsed time = 0h 0m 0.378s
     Routing Phase 3: CPU time = 0h 0m 0s, Elapsed time = 0h 0m 0s
-    Total Routing: CPU time = 0h 2m 50s, Elapsed time = 0h 2m 53s
+    Total Routing: CPU time = 0h 2m 29s, Elapsed time = 0h 2m 32s
  Generate output files:
-    CPU time = 0h 0m 19s, Elapsed time = 0h 0m 20s
+    CPU time = 0h 0m 6s, Elapsed time = 0h 0m 6s
 
- Total Time and Memory Usage: CPU time = 0h 7m 48s, Elapsed time = 0h 7m 54s, Peak memory usage = 1907MB
+ Total Time and Memory Usage: CPU time = 0h 6m 22s, Elapsed time = 0h 6m 28s, Peak memory usage = 1928MB
 
 
 3. Resource Usage Summary
@@ -40,12 +40,12 @@
   --------------------------------------------------------------------------------
   Resources                   | Usage                               | Utilization
   --------------------------------------------------------------------------------
-  Logic                       | 35706/138240                        |  26%
-    --LUT,ALU,ROM16           | 35706(31888 LUT, 3794 ALU, 24 ROM16)| -
+  Logic                       | 35581/138240                        |  26%
+    --LUT,ALU,ROM16           | 35581(32016 LUT, 3541 ALU, 24 ROM16)| -
     --SSRAM(RAM16)            | 0                                   | -
-  Register                    | 29883/139095                        |  22%
+  Register                    | 29830/139095                        |  22%
     --Logic Register as Latch | 0/138240                            |  0%
-    --Logic Register as FF    | 29883/138240                        |  22%
+    --Logic Register as FF    | 29830/138240                        |  22%
     --I/O Register as Latch   | 0/855                               |  0%
     --I/O Register as FF      | 0/855                               |  0%
   CLS                         | 31981/69120                         |  47%
@@ -63,7 +63,8 @@
     --IODELAY                 | 26
   BSRAM                       | 250/340                             | 74%
     --SP                      | 3
-    --SDPB                    | 183
+    --SDPB                    | 181
+    --SDPX9B                  | 2
     --DPB                     | 28
     --DPX9B                   | 2
     --pROM                    | 10
@@ -111,14 +112,14 @@
   -------------------------------------------
   Signal         | Global Clock   | Location
   -------------------------------------------
-  clk_d          | PRIMARY        |  PTR0 PTR1 PBR1 PBR2 PBR3
+  clk_d          | PRIMARY        |  PTR1 PBR1 PBR2 PBR3
   clk_logic_pll_w| PRIMARY        |  PTR0 PTR1 PTR2 PTR3 PBR0 PBR1 PBR2 PBR3
-  clk_mem_w      | PRIMARY        |  PBR1 PBR2
+  clk_mem_w      | PRIMARY        |  PBR1
   clk_x1_w       | PRIMARY        |  PTR0 PTR1 PTR2 PBR0
   clk_pixel_w    | PRIMARY        |  PBR1 PBR2 PBR3
   clk_gs_w       | PRIMARY        |  PTR0 PTR1 PTR2 PBR0 PBR1 PBR2
   u_board_plls/clk_pixel_pll_w| PRIMARY        |  PBR0
-  i_dp/tx_symbol_clk| PRIMARY        |  PTR0 PTR1 PBR1 PBR2 PBR3
+  i_dp/tx_symbol_clk| PRIMARY        |  PTR0 PTR1 PTR2 PBR1 PBR2 PBR3
   video_reset_n_r| LW             |  -
   a2bus_if.device_reset_n| LW             |  -
   n843_7         | LW             |  -
@@ -126,7 +127,7 @@
   hr_rst_sync_r[2]| LW             |  -
   u_framebuffer/rstn_clk_sync_r[1]| LW             |  -
   i_dp/afe_drp_clk| LW             |  -
-  u_acc/n180_5   | LW             |  -
+  u_acc/n194_5   | LW             |  -
   memory_clk_w   | HCLK           | BANK7_HCLK1 BANK6_HCLK0
   ===========================================
 
@@ -138,12 +139,9 @@ Port Name          | Diff Pair | Loc./Bank     | Constraint | Dir.  | Site     |
 --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 clk                | -         | V22/4         | Y          | in    | IOB104[B] | EMCCLK          | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
 rst                | -         | F4/7          | Y          | in    | IOL1[A]  | -               | LVCMOS15   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 1.5        | MEDIUM        | NONE         
-a2_rw_n            | -         | G18/3         | Y          | in    | IOR107[B] | -               | LVCMOS33   | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
 a2_inh_n           | -         | G21/2         | Y          | in    | IOR53[A] | -               | LVCMOS33   | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
 a2_reset_n         | -         | G22/2         | Y          | in    | IOR53[B] | -               | LVCMOS33   | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
 bus_pwr_active     | -         | V19/4         | Y          | in    | IOB114[B] | SGCLKC_4/BPLL2_C_FB1/BPLL3_C_FB1 | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
-a2_rdy_n           | -         | F18/2         | Y          | in    | IOR35[A] | -               | LVCMOS33   | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
-a2_dma_n           | -         | C22/2         | Y          | in    | IOR42[A] | -               | LVCMOS33   | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
 a2_nmi_n           | -         | B22/2         | Y          | in    | IOR42[B] | -               | LVCMOS33   | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
 a2_mb20            | -         | F19/2         | Y          | in    | IOR33[A] | FBTEST_R0       | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
 a2_sync_n          | -         | F20/2         | Y          | in    | IOR33[B] | CLKTEST_R0      | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
@@ -153,22 +151,6 @@ a2_dma_in_n        | -         | D21/2         | Y          | in    | IOR51[B] |
 a2_phi1            | -         | H19/3         | Y          | in    | IOR80[B] | MGCLKC_3/RPLL2_C_FB1/RPLL3_C_FB1 | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
 a2_q3              | -         | H20/3         | Y          | in    | IOR69[A] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
 a2_7M              | -         | G20/3         | Y          | in    | IOR69[B] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
-a2_a[0]            | -         | T20/4         | Y          | in    | IOB102[B] | D08/SO          | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
-a2_a[1]            | -         | R19/4         | Y          | in    | IOB99[B] | D07/SSPI_WPN    | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
-a2_a[2]            | -         | P19/4         | Y          | in    | IOB99[A] | D06/SSPI_CLK    | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
-a2_a[3]            | -         | N22/3         | Y          | in    | IOR89[A] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
-a2_a[4]            | -         | M22/3         | Y          | in    | IOR89[B] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
-a2_a[5]            | -         | M21/3         | Y          | in    | IOR71[A] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
-a2_a[6]            | -         | L21/3         | Y          | in    | IOR71[B] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
-a2_a[7]            | -         | L19/3         | Y          | in    | IOR85[A] | SGCLKT_2/RPLL2_T_IN0/RPLL3_T_IN0 | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
-a2_a[8]            | -         | L20/3         | Y          | in    | IOR85[B] | SGCLKC_2/RPLL2_C_IN0/RPLL3_C_IN0 | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
-a2_a[9]            | -         | K21/3         | Y          | in    | IOR76[A] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
-a2_a[10]           | -         | K22/3         | Y          | in    | IOR76[B] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
-a2_a[11]           | -         | J22/3         | Y          | in    | IOR74[A] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
-a2_a[12]           | -         | H22/3         | Y          | in    | IOR74[B] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
-a2_a[13]           | -         | J20/3         | Y          | in    | IOR78[A] | SGCLKT_3/RPLL2_T_FB0/RPLL3_T_FB0 | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
-a2_a[14]           | -         | J21/3         | Y          | in    | IOR78[B] | SGCLKC_3/RPLL2_C_FB0/RPLL3_C_FB0 | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
-a2_a[15]           | -         | G17/3         | Y          | in    | IOR107[A] | ADCINCK1        | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
 dp_hpd             | -         | A19/2         | Y          | in    | IOR38[B] | -               | LVCMOS33   | OFF   | DOWN      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
 button             | -         | AB13/5        | Y          | in    | IOB89[B] | -               | LVCMOS33   | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
 dip_switches_n[0]  | -         | J16/3         | Y          | in    | IOR109[A] | -               | LVCMOS33   | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
@@ -185,7 +167,6 @@ gs_res_n           | -         | AB16/5        | Y          | in    | IOB80[A] |
 gs_abort_n         | -         | M13/3         | Y          | in    | IOR56[A] | -               | LVCMOS33   | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
 gs_be              | -         | Y17/5         | Y          | in    | IOB91[A] | -               | LVCMOS33   | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
 a2_bus_oe          | -         | U21/4         | Y          | out   | IOB97[B] | D05/SI          | LVCMOS33   | 8     | UP        | OFF       | OFF        | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
-a2_irq_n           | -         | E18/2         | Y          | out   | IOR35[B] | -               | LVCMOS33   | 8     | UP        | OFF       | OFF        | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
 a2_res_out_n       | -         | F21/2         | Y          | out   | IOR55[A] | -               | LVCMOS33   | 8     | UP        | OFF       | OFF        | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
 a2_int_out_n       | -         | E22/2         | Y          | out   | IOR49[A] | -               | LVCMOS33   | 8     | UP        | OFF       | OFF        | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
 a2_dma_out_n       | -         | E21/2         | Y          | out   | IOR51[A] | -               | LVCMOS33   | 8     | UP        | OFF       | OFF        | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
@@ -250,6 +231,26 @@ gs_d_dir           | -         | W21/4         | Y          | out   | IOB124[A] 
 gs_data_oe_n       | -         | V20/4         | Y          | out   | IOB120[B] | SGCLKC_5/BPLL2_C_IN0/BPLL3_C_IN0 | LVCMOS33   | 8     | UP        | OFF       | OFF        | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
 gs_addr_oe_n       | -         | W22/4         | Y          | out   | IOB124[B] | D10             | LVCMOS33   | 8     | UP        | OFF       | OFF        | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
 gs_oe_n            | -         | U17/4         | Y          | out   | IOB112[A] | D28             | LVCMOS33   | 8     | UP        | OFF       | OFF        | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
+a2_rw_n            | -         | G18/3         | Y          | io    | IOR107[B] | -               | LVCMOS33   | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
+a2_rdy_n           | -         | F18/2         | Y          | io    | IOR35[A] | -               | LVCMOS33   | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
+a2_irq_n           | -         | E18/2         | Y          | io    | IOR35[B] | -               | LVCMOS33   | 8     | UP        | OFF       | OFF        | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
+a2_dma_n           | -         | C22/2         | Y          | io    | IOR42[A] | -               | LVCMOS33   | OFF   | UP        | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
+a2_a[0]            | -         | T20/4         | Y          | io    | IOB102[B] | D08/SO          | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
+a2_a[1]            | -         | R19/4         | Y          | io    | IOB99[B] | D07/SSPI_WPN    | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
+a2_a[2]            | -         | P19/4         | Y          | io    | IOB99[A] | D06/SSPI_CLK    | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
+a2_a[3]            | -         | N22/3         | Y          | io    | IOR89[A] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
+a2_a[4]            | -         | M22/3         | Y          | io    | IOR89[B] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
+a2_a[5]            | -         | M21/3         | Y          | io    | IOR71[A] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
+a2_a[6]            | -         | L21/3         | Y          | io    | IOR71[B] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
+a2_a[7]            | -         | L19/3         | Y          | io    | IOR85[A] | SGCLKT_2/RPLL2_T_IN0/RPLL3_T_IN0 | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
+a2_a[8]            | -         | L20/3         | Y          | io    | IOR85[B] | SGCLKC_2/RPLL2_C_IN0/RPLL3_C_IN0 | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
+a2_a[9]            | -         | K21/3         | Y          | io    | IOR76[A] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
+a2_a[10]           | -         | K22/3         | Y          | io    | IOR76[B] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
+a2_a[11]           | -         | J22/3         | Y          | io    | IOR74[A] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
+a2_a[12]           | -         | H22/3         | Y          | io    | IOR74[B] | -               | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
+a2_a[13]           | -         | J20/3         | Y          | io    | IOR78[A] | SGCLKT_3/RPLL2_T_FB0/RPLL3_T_FB0 | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
+a2_a[14]           | -         | J21/3         | Y          | io    | IOR78[B] | SGCLKC_3/RPLL2_C_FB0/RPLL3_C_FB0 | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
+a2_a[15]           | -         | G17/3         | Y          | io    | IOR107[A] | ADCINCK1        | LVCMOS33   | OFF   | NONE      | OFF       | ON         | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
 a2_d[0]            | -         | N18/3         | Y          | io    | IOR92[A] | -               | LVCMOS33   | 8     | NONE      | OFF       | OFF        | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
 a2_d[1]            | -         | N19/3         | Y          | io    | IOR92[B] | -               | LVCMOS33   | 8     | NONE      | OFF       | OFF        | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
 a2_d[2]            | -         | M18/3         | Y          | io    | IOR87[A] | -               | LVCMOS33   | 8     | NONE      | OFF       | OFF        | OFF        | OFF        | OFF             | OFF           | 3.3        | MEDIUM        | NONE         
