@@ -38,7 +38,11 @@ module dp_dphy_tx #(
     // Settle times in tx_clk (101.25 MHz) cycles. Defaults ~100 us each;
     // the TB overrides with small values.
     parameter DRV_SETTLE_CYCLES = 20'd10125,
-    parameter HS_SETTLE_CYCLES  = 20'd10125
+    parameter HS_SETTLE_CYCLES  = 20'd10125,
+    // D-PHY data lanes that exist for this link (bit k = lane k). A lane
+    // left out has no gearbox, sends 16'h0 and keeps its driver and HS
+    // enables low for the life of the link. 4'b1111 = all four, as before.
+    parameter [3:0] LANE_EN     = 4'b1111
 ) (
     input  logic        tx_clk_i,        // tx_clk_o from Gowin_MIPI_DPHY
     input  logic        rst_n_i,         // sync reset, tx_clk domain
@@ -89,6 +93,7 @@ module dp_dphy_tx #(
             3'd2:    lane_mask = 4'b0011;
             default: lane_mask = 4'b1111;   // 4 lanes
         endcase
+        lane_mask = lane_mask & LANE_EN;
     end
 
     // ---- enable sequencing FSM ----
@@ -106,7 +111,7 @@ module dp_dphy_tx #(
     // Each ACTIVE cycle: append 20 bits (when sym_vld_i) at offset gb_cnt,
     // emit low 16, shift down. gb_cnt cycles 4,8,12,16,0,... (pull skipped
     // in the cycle after gb_cnt reaches 16).
-    logic [35:0] gb_buf_r  [0:3];
+    wire  [35:0] gb_buf_r  [0:3];     // per-lane registers, in g_merge below
     logic [5:0]  gb_cnt_r;
 
     logic [19:0] lane_pair [0:3];
@@ -118,12 +123,27 @@ module dp_dphy_tx #(
     // Combinational next-state of the gearbox datapath
     logic [5:0]  eff_cnt;
     logic [35:0] gb_merged [0:3];
+    // The buffers are per lane and generated only for lanes in LANE_EN (a
+    // register that is merely held at 0 is still kept by the tool).
     genvar gi;
     generate
         for (gi = 0; gi < 4; gi = gi + 1) begin : g_merge
-            assign gb_merged[gi] = sym_vld_i
-                ? (gb_buf_r[gi] | ({16'd0, lane_pair[gi]} << gb_cnt_r))
-                : gb_buf_r[gi];
+            if (LANE_EN[gi]) begin : g_on
+                assign gb_merged[gi] = sym_vld_i
+                    ? (gb_buf_r[gi] | ({16'd0, lane_pair[gi]} << gb_cnt_r))
+                    : gb_buf_r[gi];
+                logic [35:0] buf_r;
+                always_ff @(posedge tx_clk_i) begin
+                    if (!rst_n_i || state_r == S_IDLE)
+                        buf_r <= 36'd0;
+                    else if (state_r == S_ACTIVE && link_en_i && !gb_short_w)
+                        buf_r <= gb_merged[gi] >> 16;
+                end
+                assign gb_buf_r[gi] = buf_r;
+            end else begin : g_off
+                assign gb_merged[gi] = 36'd0;
+                assign gb_buf_r[gi]  = 36'd0;
+            end
         end
     endgenerate
     assign eff_cnt = gb_cnt_r + (sym_vld_i ? 6'd20 : 6'd0);
@@ -151,7 +171,6 @@ module dp_dphy_tx #(
             d1ln_hstxd_o   <= 16'h0;
             d2ln_hstxd_o   <= 16'h0;
             d3ln_hstxd_o   <= 16'h0;
-            for (li = 0; li < 4; li = li + 1) gb_buf_r[li] <= 36'd0;
         end else begin
             case (state_r)
                 S_IDLE: begin
@@ -159,7 +178,6 @@ module dp_dphy_tx #(
                     phy_active_o <= 1'b0;
                     sym_req_o    <= 1'b0;
                     gb_cnt_r     <= 6'd0;
-                    for (li = 0; li < 4; li = li + 1) gb_buf_r[li] <= 36'd0;
                     if (link_en_i) begin
                         // drivers on first (UG296E Fig 4-1 ordering:
                         // txdpen before hstxen)
@@ -214,8 +232,6 @@ module dp_dphy_tx #(
                             d1ln_hstxd_o <= lane_mask[1] ? gb_merged[1][15:0] : 16'h0;
                             d2ln_hstxd_o <= lane_mask[2] ? gb_merged[2][15:0] : 16'h0;
                             d3ln_hstxd_o <= lane_mask[3] ? gb_merged[3][15:0] : 16'h0;
-                            for (li = 0; li < 4; li = li + 1)
-                                gb_buf_r[li] <= gb_merged[li] >> 16;
                             gb_cnt_r     <= eff_cnt - 6'd16;
                             hstxd_vld_o  <= 1'b1;
                             phy_active_o <= 1'b1;

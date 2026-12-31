@@ -2191,7 +2191,8 @@ module top #(
         .REVERSE_LANES (1),          // DP lane n = D-PHY lane 3-n (netlist, verified)
         .LANE_MAP      (8'h00),
         .POL_INV       (4'h0),
-        .PROBE         (0)
+        .PROBE         (0),
+        .DP_LANES      (2)           // the link is two lanes: D-PHY lanes 1 and 0 (DP 2 and 3) stay off
     ) i_phy (
         .mgmt_clk        (dp_mgmt_clk_w),
         .clk_dphy_ref    (clk54_pll_w),
