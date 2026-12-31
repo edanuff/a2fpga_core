@@ -73,6 +73,14 @@ module esp32_ospi_connector #(
     // gave up cannot complete a later request. CAP0 bit 4 advertises it. An
     // ACK write with bit 5 = 0 is not checked.
     parameter HDD_ACK_TAG = 0,
+    // 1: SPACE 5 is the HDD card's one 512-byte sector buffer (hdd_block_buf,
+    // one block RAM; hdd.sv DIRECT_BUF = 1 on the other port) instead of a
+    // 32-bit window the card copies to and from (two block RAMs here plus the
+    // card's own). The unit bit of the window address is ignored: the card
+    // runs one request at a time. The MCU's writes land only while a read
+    // request is pending, so a late block cannot touch what the 6502 is
+    // putting in the buffer. HDD_UNITS = 2 only.
+    parameter HDD_DIRECT = 0,
     // Register groups a board may leave out (default 1 = built). With 0 the
     // registers keep their addresses, writes are accepted and ignored, and
     // reads return 0; the outputs they drive hold their reset values. Each
@@ -1453,36 +1461,58 @@ REG_HDD0_REQ_CTL: reg_rdata = {2'b0, hdd_tag_w, hdd_rd_w[2] | hdd_wr_w[2],
     // writes are accumulated into words — SPACE 5 writes must be sequential
     // and 4-byte aligned, which the 512-byte block streams are.
     // =========================================================================
-    reg [31:0] hdd_mem [0:511] /* synthesis syn_ramstyle = "block_ram" */;
-    reg [23:0] hdd_acc_r;
-    reg [31:0] hdd_esp_q32;
-    reg [31:0] hdd_card_q32;
-
+    wire [31:0] hdd_esp_q32;        // what the SPACE 5 read mux picks a byte lane from
     wire hdd_esp_wr_w = mem_wr_en && (mem_space == SPACE_HDD);
-    wire hdd_esp_word_wr_w = hdd_esp_wr_w && (mem_wr_addr[1:0] == 2'd3);
-    wire [8:0] hdd_esp_addr_w = hdd_esp_wr_w ? {1'b0, mem_wr_addr[9:2]}
-                                             : {1'b0, mem_rd_addr[9:2]};
 
-    always @(posedge clk) begin
-        if (hdd_esp_wr_w && mem_wr_addr[1:0] != 2'd3)
-            hdd_acc_r[mem_wr_addr[1:0]*8 +: 8] <= mem_wr_data;
-    end
+    generate if (HDD_DIRECT == 0) begin : g_hdd_window
+        reg [31:0] hdd_mem [0:511] /* synthesis syn_ramstyle = "block_ram" */;
+        reg [23:0] hdd_acc_r;
+        reg [31:0] esp_q32_r;
+        reg [31:0] hdd_card_q32;
 
-    always @(posedge clk) begin : hdd_port_esp
-        if (hdd_esp_word_wr_w)
-            hdd_mem[hdd_esp_addr_w] <= {mem_wr_data, hdd_acc_r};
-        else
-            hdd_esp_q32 <= hdd_mem[hdd_esp_addr_w];
-    end
+        wire hdd_esp_word_wr_w = hdd_esp_wr_w && (mem_wr_addr[1:0] == 2'd3);
+        wire [8:0] hdd_esp_addr_w = hdd_esp_wr_w ? {1'b0, mem_wr_addr[9:2]}
+                                                 : {1'b0, mem_rd_addr[9:2]};
 
-    always @(posedge clk) begin : hdd_port_card
-        if (hdd_ram_if.wr)
-            hdd_mem[{1'b0, hdd_ram_if.addr[7:0]}] <= hdd_ram_if.data;
-        else
-            hdd_card_q32 <= hdd_mem[{1'b0, hdd_ram_if.addr[7:0]}];
-    end
+        always @(posedge clk) begin
+            if (hdd_esp_wr_w && mem_wr_addr[1:0] != 2'd3)
+                hdd_acc_r[mem_wr_addr[1:0]*8 +: 8] <= mem_wr_data;
+        end
 
-    assign hdd_ram_if.q = hdd_card_q32;
+        always @(posedge clk) begin : hdd_port_esp
+            if (hdd_esp_word_wr_w)
+                hdd_mem[hdd_esp_addr_w] <= {mem_wr_data, hdd_acc_r};
+            else
+                esp_q32_r <= hdd_mem[hdd_esp_addr_w];
+        end
+
+        always @(posedge clk) begin : hdd_port_card
+            if (hdd_ram_if.wr)
+                hdd_mem[{1'b0, hdd_ram_if.addr[7:0]}] <= hdd_ram_if.data;
+            else
+                hdd_card_q32 <= hdd_mem[{1'b0, hdd_ram_if.addr[7:0]}];
+        end
+
+        assign hdd_esp_q32  = esp_q32_r;
+        assign hdd_ram_if.q = hdd_card_q32;
+    end else begin : g_hdd_direct
+        // One byte-wide buffer shared with the card. The byte address carries
+        // the lane, so every lane of hdd_esp_q32 is the byte that was read.
+        wire [7:0] esp_q8_w, card_q8_w;
+        hdd_block_buf u_hdd_buf (
+            .clk        (clk),
+            .esp_we     (hdd_esp_wr_w && (|hdd_rd_w)),
+            .esp_addr   (hdd_esp_wr_w ? mem_wr_addr[8:0] : mem_rd_addr[8:0]),
+            .esp_wdata  (mem_wr_data),
+            .esp_q      (esp_q8_w),
+            .card_we    (hdd_ram_if.wr),
+            .card_addr  (hdd_ram_if.addr[8:0]),
+            .card_wdata (hdd_ram_if.data[7:0]),
+            .card_q     (card_q8_w)
+        );
+        assign hdd_esp_q32  = {4{esp_q8_w}};
+        assign hdd_ram_if.q = {24'b0, card_q8_w};
+    end endgenerate
     assign hdd_ram_if.available = 1'b1;
     reg hdd_ram_ready_r;
     always @(posedge clk or negedge rst_n) begin
@@ -1606,4 +1636,35 @@ REG_HDD0_REQ_CTL: reg_rdata = {2'b0, hdd_tag_w, hdd_rd_w[2] | hdd_wr_w[2],
         .xfer_start_addr(xfer_start_addr_w)
     );
 
+endmodule
+
+// ---------------------------------------------------------------------------
+// HDD_DIRECT: the HDD card's 512-byte sector buffer, one block RAM, both
+// ports on clk. Each port writes or else reads (q holds during a write; Gowin
+// DPB has no read-before-write and neither side needs it).
+//   esp:  the MCU's SPACE 5 bytes        card: the 6502's NEXTBYTE pointer
+// ---------------------------------------------------------------------------
+module hdd_block_buf (
+    input  wire       clk,
+    input  wire       esp_we,
+    input  wire [8:0] esp_addr,
+    input  wire [7:0] esp_wdata,
+    output wire [7:0] esp_q,
+    input  wire       card_we,
+    input  wire [8:0] card_addr,
+    input  wire [7:0] card_wdata,
+    output wire [7:0] card_q
+);
+    reg [7:0] mem [0:511] /* synthesis syn_ramstyle = "block_ram" */;
+    reg [7:0] esp_q_r, card_q_r;
+    always @(posedge clk) begin : port_esp
+        if (esp_we) mem[esp_addr] <= esp_wdata;
+        else        esp_q_r <= mem[esp_addr];
+    end
+    always @(posedge clk) begin : port_card
+        if (card_we) mem[card_addr] <= card_wdata;
+        else         card_q_r <= mem[card_addr];
+    end
+    assign esp_q  = esp_q_r;
+    assign card_q = card_q_r;
 endmodule

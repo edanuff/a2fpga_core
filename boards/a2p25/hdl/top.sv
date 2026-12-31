@@ -1441,7 +1441,8 @@ module top #(
 
     HDD #(
         .ENABLE(HDD_ENABLE),
-        .ID(HDD_ID)
+        .ID(HDD_ID),
+        .DIRECT_BUF(1'b1)       // with the connector's HDD_DIRECT: one shared sector buffer
     ) hdd (
         .a2bus_if(a2bus_if),
         .slot_if(slot_if),
@@ -2670,6 +2671,7 @@ module top #(
         // no event log, the W5100 bridge's scratch bytes are never read, Disk II
         // ignores the volume size, the F18A GPU port is a placeholder, and there
         // is no CPU socket or slot-capture instrument.
+        .HDD_DIRECT     (1),    // with hdd.sv DIRECT_BUF
         .REGS_SYSTIME   (`A2_INSTR_EVENT_LOG),
         .REGS_SCRATCH14 (0),
         .REGS_VOL_SIZE  (0),
