@@ -4,7 +4,7 @@
 // held a few clks after hold, then one read of idle_a_o completed every few clks
 // (the address sampled when the read is issued, no sooner than two clks after the
 // last one's strobe - the PHY's issue point; the strobe when it completes).
-// The "machine" is a 16 MB map with a ROM whose identification bytes the test
+// The "machine" is the top 256 KB of the map (banks FC-FF) with a ROM whose identification bytes the test
 // sets: banks FE/FF always, banks FC/FD on a ROM 3; a ROM 01's FC/FD read FF.
 //
 // Checked for each case: rom3_o, ver_o, id_ok_o; that every image byte written is
@@ -12,10 +12,12 @@
 // count of the image's reads (128 KB from FE0000, or 256 KB from FC0000); that
 // rom3_o moves only while the core is held; and the sum.
 //
-// And a copy over a complete image cut short (2026-12-30): ready_i low for two clks
-// before the first read, among the image's reads and while the near memory is
-// emptied.  busy_o, valid_o and usable_o are then 0 (the module's own assertion on
-// usable_o is live in all three), and the next copy is a complete one.
+// And a copy over a complete image cut short (2026-12-30): ready_i low for two clks,
+// or the broker's held, in each state the copy can be left from (waiting for the
+// hold, the park read, the three identification reads, the image's reads, the
+// emptying of the near memory).  busy_o, valid_o and usable_o are then 0 (the
+// module's own assertion on usable_o is live throughout), and the next copy is a
+// complete one.
 //
 // Run: ./run_gs_romcopy_sim.sh
 `timescale 1ns/1ps
@@ -23,7 +25,7 @@ module tb_gs_romcopy;
     logic clk = 0, rst_n = 0;
     always #5 clk = ~clk;
 
-    logic        start = 0, ready = 1;
+    logic        start = 0, ready = 1, kill = 0;      // kill: the broker's held dropped for a moment
     logic [7:0]  mach [0:(1<<18)-1];         // FC0000-FFFFFF as the machine reads
     logic [7:0]  img_lo [0:(1<<18)-1], img_no [0:(1<<18)-1];
     bit          wr_lo [0:(1<<18)-1], wr_no [0:(1<<18)-1];
@@ -44,7 +46,8 @@ module tb_gs_romcopy;
             .rom_we_o(we[g]), .rom_wa_o(wa[g]), .rom_wd_o(wd[g]),
             .busy_o(busy[g]), .valid_o(valid[g]), .usable_o(usable[g]),
             .rom3_o(rom3[g]), .ver_o(ver[g]), .id_ok_o(idok[g]), .sum_o(sum[g]), .copies_o(copies[g]));
-        // the broker: held three clks after hold; a read issued, completed four clks later
+        // the broker: held on the fourth clk after hold; a read issued two clks after the last
+        // one's strobe, completed two clks after its issue
         int          hc, rc;
         logic [23:0] ra;
         int          n_rd;
@@ -54,7 +57,7 @@ module tb_gs_romcopy;
             stb[g] <= 1'b0;
             rom3_q <= rom3[g];
             if (rom3_q !== rom3[g] && !(held[g] & hold[g])) begin $display("ERROR: rom3_o moved outside a hold (%0d)", g); errors++; end
-            if (!hold[g]) begin hc <= 0; held[g] <= 1'b0; rc <= 0; end
+            if (!hold[g] || kill) begin hc <= 0; held[g] <= 1'b0; rc <= 0; end
             else begin
                 if (hc < 3) hc <= hc + 1; else held[g] <= 1'b1;
                 if (held[g]) begin
@@ -111,17 +114,22 @@ module tb_gs_romcopy;
         $display("%-22s rom3 %b/%b ver %02h id_ok %b reads %0d/%0d", name, rom3[0], rom3[1], ver[0], idok[0], g_i[0].n_rd, g_i[1].n_rd);
     endtask
 
-    // a copy over a complete image cut short: ready_i low for two clks before the first
-    // read (where 0), among the image's reads (1), while the near memory is emptied (2)
-    task automatic cut(input string name, input int where);
+    // a copy over a complete image cut short: ready_i low for two clks (or, by_held, the
+    // broker's held) before the first read (where 0), among the image's reads (1), while
+    // the near memory is emptied (2), at once with the hold not yet answered (3), after
+    // the park read (4), the first identification read (5) and the second (6): every
+    // state the copy can be left from
+    task automatic cut(input string name, input int where, input bit by_held = 0);
         @(posedge clk); start <= 1; @(posedge clk); start <= 0;
         wait (busy[0] && busy[1]);
         if (!usable[0] || !usable[1]) begin $display("ERROR %s: a copy over a complete image is not usable", name); errors++; end
         if (where == 0)      wait (held[0] && held[1]);
         else if (where == 1) wait (g_i[0].n_rd >= 1000 && g_i[1].n_rd >= 1000);
-        else                 wait (flush[0] && flush[1]);
+        else if (where == 2) wait (flush[0] && flush[1]);
+        else if (where >= 4) wait (g_i[0].n_rd >= where - 3 && g_i[1].n_rd >= where - 3);
         repeat (2) @(posedge clk);
-        ready <= 0; repeat (2) @(posedge clk); ready <= 1;
+        if (by_held) begin kill <= 1; repeat (2) @(posedge clk); kill <= 0; end
+        else         begin ready <= 0; repeat (2) @(posedge clk); ready <= 1; end
         repeat (4) @(posedge clk);
         for (int g = 0; g < 2; g++)
             if (busy[g] !== 1'b0 || valid[g] !== 1'b0 || usable[g] !== 1'b0) begin
@@ -150,6 +158,27 @@ module tb_gs_romcopy;
         one("ROM 01 after that cut", 8'h06, 8'hE0, 8'h01, 0);
         cut("cut in the flush",          2);
         one("ROM 3 after that cut",  8'h06, 8'hE0, 8'h03, 1);
+        one("ROM 01 before more cuts", 8'h06, 8'hE0, 8'h01, 0);
+        cut("cut before the hold is answered", 3);
+        one("ROM 01 after that cut", 8'h06, 8'hE0, 8'h01, 0);
+        cut("cut at the first id read", 4);
+        one("ROM 01 after that cut", 8'h06, 8'hE0, 8'h01, 0);
+        cut("cut at the second id read", 5);
+        one("ROM 01 after that cut", 8'h06, 8'hE0, 8'h01, 0);
+        cut("cut at the version read", 6);
+        one("ROM 01 after that cut", 8'h06, 8'hE0, 8'h01, 0);
+        cut("held lost before the first read", 0, 1);
+        one("ROM 01 after that cut", 8'h06, 8'hE0, 8'h01, 0);
+        cut("held lost at the first id read", 4, 1);
+        one("ROM 01 after that cut", 8'h06, 8'hE0, 8'h01, 0);
+        cut("held lost at the second id read", 5, 1);
+        one("ROM 01 after that cut", 8'h06, 8'hE0, 8'h01, 0);
+        cut("held lost at the version read", 6, 1);
+        one("ROM 01 after that cut", 8'h06, 8'hE0, 8'h01, 0);
+        cut("held lost among the reads", 1, 1);
+        one("ROM 01 after that cut", 8'h06, 8'hE0, 8'h01, 0);
+        cut("held lost in the flush", 2, 1);
+        one("ROM 01 after that cut", 8'h06, 8'hE0, 8'h01, 0);
         if (errors == 0) $display("PASS"); else $display("FAIL: %0d errors", errors);
         $finish;
     end

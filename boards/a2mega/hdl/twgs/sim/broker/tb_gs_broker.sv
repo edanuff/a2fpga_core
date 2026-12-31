@@ -193,6 +193,8 @@ module tb_gs_broker #(
     logic [NEAR_AW-1:0] copy_fidx;
     longint      n_copy = 0, n_copy_tail = 0, n_copy_cur = 0, n_copy_rep = 0, n_tail_at_hold = 0;
     int          n_copy_id = 0;                // reads of the ROM's identification bytes in the hold so far
+    longint      n_last_rep = 0;               // reads of the image's last byte again
+    bit          do_lastrep = 0;               // +lastrep: the run is there for the image's last byte read again, and has to have it
     int          n_copies_want = 1;
     bit          do_recopy = 0, do_holdstall = 0, recopy_done = 0, hold_cyc_q = 0;
     int          recopy_at = 20000;       // +recopyat=N: the second copy is asked for after step N
@@ -413,6 +415,19 @@ module tb_gs_broker #(
             for (int i = 0; i < (1<<NEAR_AW); i++) if (nmt[i] != NM_EMPTY) n_left++;
             if (n_left != 0) begin $display("ERROR: %0d near memory entries left after a ROM copy", n_left); $finish; end
             if (copy_rom3 != rom3m) begin $display("ERROR: the ROM was read as a ROM %0s's, the machine's is a ROM %0s", copy_rom3 ? "3" : "01", rom3m ? "3" : "01"); $finish; end
+        end
+    end
+    // The image's reads whose strobe found the queue full: the copy takes the byte or
+    // not in the clk after the strobe. (The first four strobes of a copy are the park
+    // read and the three identification reads, which no queue holds up.) Each one is a
+    // byte read again, and nothing else is: compared at the end of the run.
+    longint n_busy_stb = 0; int hold_stb = 0; logic copy_stb_q = 1'b0;
+    always_ff @(posedge clk) begin
+        copy_stb_q <= copy_stb;
+        if (!copy_busy) hold_stb <= 0;
+        else if (copy_stb_q) begin
+            hold_stb <= hold_stb + 1;
+            if (hold_stb >= 4 && !copy_flush && (ROM_X & xq_wbusy)) n_busy_stb <= n_busy_stb + 1;
         end
     end
     gs_accel_romcopy #(.ROM_LO(ROM_LO), .NEAR_AW(NEAR_AW), .SIM_PRESET(ROM_PRESET)) u_copy (
@@ -1305,7 +1320,7 @@ module tb_gs_broker #(
                 hold_cyc_q = iss_hold;
                 if (iss_hold) begin
                     // the ROM copy: reads of the image's addresses, in order, nothing else
-                    // (and while the near memory is emptied afterwards: reads of its first byte again)
+                    // (and while the near memory is emptied afterwards: reads of FE/0000)
                     // (first a read of the park address, then the three bytes that say which ROM it
                     // is: FF/FBB3, FF/FBC0, FF/FB59)
                     if (n_copy_id < 4) begin
@@ -1314,9 +1329,11 @@ module tb_gs_broker #(
                         n_copy_id++;
                     end else if (n_copy_cur >= (copy_lo ? (1 << 18) : (1 << 17))) begin
                         // (the image's last byte is read again for a full queue as any other is:
-                        // FFFFFF once more, before the first read of the emptying and not after.
-                        // 2026-12-30: the 100 MHz build with the slow expansion memory does it)
-                        if (ROM_X && rw_l && a24 == 24'hFFFFFF && n_copy_tail == n_tail_at_hold) n_copy_rep++;
+                        // FFFFFF again, before the first read of the emptying and not after.
+                        // 2026-12-30: the 100 MHz build with the slow expansion memory does it.
+                        // How many times is not judged here: at the end of the run the bytes
+                        // read again have to be as many as the strobes that found the queue full)
+                        if (ROM_X && rw_l && a24 == 24'hFFFFFF && n_copy_tail == n_tail_at_hold) begin n_copy_rep++; n_last_rep++; end
                         else begin
                             if (!rw_l || a24 != 24'hFE0000)
                                 err($sformatf("held after the copy: socket cycle %s %06h", rw_l ? "R" : "W", a24));
@@ -1834,6 +1851,7 @@ module tb_gs_broker #(
         if ($test$plusargs("recopy")) begin do_recopy = 1; n_copies_want = 2; end
         if ($test$plusargs("holdstall")) do_holdstall = 1;
         void'($value$plusargs("recopyat=%d", recopy_at));
+        do_lastrep = $test$plusargs("lastrep");
         void'($value$plusargs("mode=%s", mode_s));
         void'($value$plusargs("tap=%d", tb_tap));
         void'($value$plusargs("ph2pulse=%d", ph2_pulse_n));
@@ -2092,6 +2110,17 @@ module tb_gs_broker #(
             if (n_bad != 0) err($sformatf("ROM copy: %0d bytes of the image differ from the machine's ROM", n_bad));
             if (n_copy != n_copies_want * (copy_lo ? (1 << 18) : (1 << 17))) err($sformatf("ROM copy: %0d socket reads, want %0d", n_copy, n_copies_want * (copy_lo ? (1 << 18) : (1 << 17))));
             if (!brk_fast) err("ROM copy: the design did not go on in fast mode");
+            begin
+                // the copy's own sum is the machine's ROM's (a byte taken twice, or not at all, moves it)
+                logic [15:0] s_ref;
+                s_ref = 0;
+                for (i = 0; i < (1<<17); i++) s_ref += 16'(rom_ref[i]);
+                if (copy_lo) for (i = 0; i < (1<<17); i++) s_ref += 16'(rom_ref_lo[i]);
+                if (copy_sum !== s_ref) err($sformatf("ROM copy: sum %04h, the machine's ROM sums to %04h", copy_sum, s_ref));
+            end
+            // a byte is read again when its strobe found the queue full, and only then
+            if (n_copy_rep != n_busy_stb) err($sformatf("ROM copy: %0d bytes read again, %0d strobes found the queue full", n_copy_rep, n_busy_stb));
+            if (do_lastrep && n_last_rep == 0) err("+lastrep: the image's last byte was not read again for a full queue");
             if (rom3m) begin
                 $display("---- ROM 3: banks FC/FD %s; %0d far reads of the ROM image from the expansion memory",
                          copy_lo ? "in the card's image" : "socket cycles (the image has no room)", n_xrom);
@@ -2108,8 +2137,8 @@ module tb_gs_broker #(
                 $display("---- ROM copy: %0d holds began under a stalled idle cycle", n_holdstall);
                 if (n_holdstall == 0) err("+holdstall: no hold began under a stalled idle cycle");
             end
-            $display("---- ROM copy: %0d bytes through the socket, sum %04h, image identical to the machine's ROM: %s; %0d bytes read again for a full queue",
-                     n_copy, copy_sum, n_bad == 0 ? "yes" : "NO", n_copy_rep);
+            $display("---- ROM copy: %0d bytes through the socket, sum %04h, image identical to the machine's ROM: %s; %0d bytes read again for a full queue (%0d strobes found it full; the last byte %0d times)",
+                     n_copy, copy_sum, n_bad == 0 ? "yes" : "NO", n_copy_rep, n_busy_stb, n_last_rep);
         end
         if (cfg_rules) begin
             $display("---- speed rules: %0d steps paced by them (causes seen %05b: $C026/$C027 a moment ago, slot 6 by its detect bit, slot 5 by its detect bit, slot 6 with the 3.5 drive selected, CYAREG bit 7 clear); fast steps with a latch set and no rule: slot 5's %0d, slot 6's %0d; polls of $C027 %0.2f us apart or more",

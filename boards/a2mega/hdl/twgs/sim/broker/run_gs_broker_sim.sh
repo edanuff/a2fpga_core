@@ -392,6 +392,10 @@ if [[ "$SUITE" == "program" || "$SUITE" == "all" ]]; then
     # (a slow expansion memory: the copy's bytes for banks FC/FD wait for room in its queue)
     run s3_xslow    ${BB}_2j $T3 +mode=copy  +expect +irq +exp=126 +mbexp=126 +xgap=40 +xlat=90 +steps=120000
     run f3_xslow    ${BB}_2g $T3 +mode=copy  +expect +irq +exp=126 +mbexp=126 +xgap=40 +xlat=90 +steps=120000
+    # (a memory that takes more than two PHI2 cycles a byte at any of the suite's clocks: every byte of
+    # the image finds the queue full at least once, the last one too, which the pace above gives at
+    # 100 MHz only. +lastrep: the run fails if the last byte was not read again)
+    run f3_xvslow   ${BB}_2g $T3 +mode=copy  +expect +irq +exp=126 +mbexp=126 +xgap=100 +xlat=90 +steps=200000 +lastrep
     # ... the same machine with the whole image in the expansion memory (FAR_DDR)
     run f3_copy     ${BB}_2g $T3 +mode=copy  +expect +irq +exp=126 +mbexp=126
     run f3_copy_rst ${BB}_2g $T3 +mode=copy  +expect +irq +exp=126 +mbexp=126 +slow=2 +reset
