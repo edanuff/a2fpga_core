@@ -4450,15 +4450,17 @@ first had missed.
   `gen_fast_mcode.py` no longer reproduces `mcode.sv`;
   `tools/roll_timing.py`'s hold columns (above); `tools/roll_farm.sh`
   keeps no synthesized netlist, and calls a tree dirty for its
-  documentation; `tools/flash.sh` takes the first ESP32 on USB and has no
-  way to name one (below).
+  documentation; `tools/flash.sh` as it is on this branch takes the first
+  ESP32 on USB and has no way to name one (below; main has `USB_SERIAL=`
+  for it since `a433fa42`, the same evening).
 
 **On the card.** Run 3 was written to board #2 (the 138K card, ESP32
 `90:DA:72:49:CE:08`) on 2026-12-30 at 21:00 over USB, the Apple off, at
 the first attempt and with the read-back verify. Two cards were on the
 Mac's USB (an a2p25 being flashed by other work), so the loader was
-pinned to this one's serial number through a wrapper; `tools/flash.sh` by
-itself would have taken whichever came first. It replaced build stamp
+pinned to this one's serial number through a wrapper; this branch's
+`tools/flash.sh` by itself would have taken whichever came first (main's
+takes `USB_SERIAL=`, `a433fa42`). It replaced build stamp
 `20261227234040` (the 105 MHz build of 2026-12-27, still in
 `fb_merge_0f607f8f_04-1`, and the image to go back to). The card then
 reads build stamp `20261230191611`, and telemetry word 12 `2CEC057E`:
