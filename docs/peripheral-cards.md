@@ -318,7 +318,9 @@ off), 5,244 registers (34%, against 4,410) and 41 of 46 BSRAM (against 40). That
      All six rolls are 0 setup / 0 hold. These clocks run at hundredths to tenths of a
      nanosecond on this board with or without the card (the accelerator's `u_brk`
      `ea_r → fx_c` cone is the `clk_gs` floor; an earlier card-on roll missed it by 0.15 ns),
-     so a card-on build needs its own three rolls.
+     so a card-on build needs its own three rolls. (These figures are from the 105 MHz
+     `clk_gs` constraint. The accelerator's clock is 115 MHz since 2026-12-30, and no
+     card-on build has been rolled at it.)
    - **One board path outside the card**: the HyperRAM calibration readout's two-flop
      synchronizer (`dbg_slotcap_cal_s0`) missed hold by 0.018 ns in two card-on rolls. Its
      first stage is now a false path in `a2mega_138b.sdc`, like the SDC's other quasi-static

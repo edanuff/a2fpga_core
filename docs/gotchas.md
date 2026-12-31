@@ -28,6 +28,20 @@ working in these areas. **When you discover a new one, add it here** — that's 
   independent, so a test of the RAM by itself passes. `syn_ramstyle = "block_ram"` does not help.
   `hdl/support/sdpram32.sv` has been four byte lanes since 2026-12-15 (same behaviour, checked by
   `sim/sdpram32/run.sh`; same BSRAM count on both versions).
+- **Slack and Fmax are not comparable across GowinIDE V1.9.12.02.** For the Arora V parts in
+  use (C1/I0), V1.9.12.02 and later time the default (commercial) corner with commercial-grade
+  delay data, "Slow 0.873V 0C C1/I0": every cell and wire delay is 0.900 of what V1.9.12.01 and
+  V1.9.11.03 Education report for the same netlist (those label the corner "Slow 0.855V 0C
+  C1/I0" and use what the newer tools call the industrial -40 C figures). Release note
+  RN100-1.9.12.02E: "Updated commercial-grade delay data for Arora V devices". A build that
+  closes on the newer tools is signed off for a junction of 0-85 C and a core of 0.873 to
+  0.927 V (the older tools' corners: 0.855 and 0.945 V), and can miss by a tenth of its period
+  on the older ones. The old figures are one pair of
+  SDC lines away (`set_operating_conditions -grade i -model slow -speed 0 -setup` and the
+  `-model fast ... -hold` twin). **The a2mega 138K core depends on it since 2026-12-30:** its
+  accelerator clock is constrained at 115 MHz, which the older tools hold only to about 105
+  (`boards/a2mega/hdl/a2mega_138b.sdc` says what to change together). Fork notes:
+  `boards/a2mega/docs/gs_socket_s7_accel_only_build.md`, section 3s.
 - **Derive every output clock of one PLL from the PLL's input in the SDC.** V1.9.12.04-1 adds the
   PLL delay to generated clocks (3.6 ns fast corner on the GW2AR `CLKOUT`; V1.9.11.03 Education
   and V1.9.12.01 used 0), but a `CLKOUTD` clock written with `-source` = the `CLKOUT` pin gets
