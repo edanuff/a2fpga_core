@@ -4342,9 +4342,15 @@ the bench has to fail.
   again are as many as the strobes that found the queue full.
 - **The last byte against a full queue at every clock.** `f3_xslow` has
   it at 100 MHz and at no other rate. `f3_xvslow` is a memory that takes
-  more than two PHI2 cycles a byte, so every byte finds the queue full at
-  least once (410,000 to 511,000 repeats at 115 to 100 MHz, the last byte
-  once or twice), and the run fails if the last byte was not read again.
+  more than two PHI2 cycles a byte, so nearly every byte finds the queue
+  full at least once (410,000 to 511,000 repeats at 115 to 100 MHz, the
+  last byte once or twice), and the run fails if the last byte was not
+  read again. Not every byte, as this section first said: a reviewer's
+  instrumented copy counted 90 to 716 of the 262,144 taken at their first
+  strobe, and which ones depends on the phase the copy starts in. So
+  the last byte's place among the repeated ones holds at the suite's four
+  clocks as the suite stands, and a change to the cycle count before the
+  copy could move it and fail this run on a correct copier.
 - **A full queue in the ROM copy bench.** It tied the queue's flag low.
   It now makes two copies with the queue full at chosen strobes (the
   image's first byte, every address ending in 7, twice running at those
@@ -4530,6 +4536,69 @@ an hour or more, warm and from cold; a floppy boot under the speed
 rules; a ROM 3 machine; the firmware of this change; the core's voltage
 at the die (0.873 to 0.927 V is what the sign-off assumes). On a fault:
 read register `7E` and the counters before anything is flashed again.
+
+**Merged with main: what is built, and the build of record.** The three
+placements above are of `c4b6f64f` on its own base (`3e42fe9d`). Main
+moved twice on 2026-12-30 while this section was written, each time in
+files of this project, so each merge was built.
+
+- **Main at `bdfa63f2`** (23 commits; nine files of this project: the
+  a2p25's features behind parameters, in the bus, the memory, the
+  DisplayPort AUX channel and transmitter, the DOC's fetch cache and the
+  frame buffer). The merge (`9057a8de`, never pushed) synthesized with
+  run 2's build stamp has run 2's counts in every one of the 284
+  instances of the synthesis report (31,963 LUTs, 29,841 registers,
+  3,333 ALUs, 236 block RAMs); the netlists differ in names only (the new
+  generate blocks' prefixes, renumbered nets). Placed with run 3's stamp
+  it gives run 3's bitstream: all 36,571 data lines of the `.fs` equal,
+  the one differing line the "Created Time" comment. So the image on
+  board #2 is also a build of that merge, and those nine files add
+  nothing to this core. (The synthesized counts move with the build stamp
+  alone: `c4b6f64f` gives 32,391, 31,963 and 31,943 LUTs with its three
+  stamps. A first comparison, across two stamps, read as 283 LUTs added
+  by main and was wrong.)
+- **Main at `0147af7d`** (the fork's pull requests 106 and 107, merged at
+  23:30 and 23:37; three files of this project). `top.sv`: the
+  SuperSprite mix and its border give way to the Apple plane under the
+  ESP32 menu, which is new logic in this core. `apple_memory.sv`
+  (`SHADOW_WR_ADDR_REG`) and `hyperram_ctrl.sv` (`SHORT_ENABLES`) are
+  a2p25 timing features this core leaves at 0: the first is pruned
+  whole; the second leaves two flops in this core's controller
+  (`st_idle`, `st_xfer`, declared `syn_preserve`), each read by its own
+  next-state LUT and nothing else. With run 2's stamp: 31,905 LUTs,
+  29,848 registers. No file under `hdl/twgs` differs from this branch
+  and the accelerator's benches compile none of the three, so the 1,417
+  runs above are of the accelerator as merged. Of the other benches
+  run on the merged tree, four pass (`sim/apple_memory`,
+  `sim/hyperram_ctrl`, `sim/apple_bus`, the slot-capture bench),
+  `run_fb_starve_sim.sh` runs to its end (it prints figures and gives no
+  verdict; no pixel word dropped) and one fails:
+  `run_osd_text_bank_sim.sh`, 8 errors in 274 checks. It fails with the
+  same count on main at `0147af7d`,
+  `b9df9df6` and `bdfa63f2` and on this branch before the merge
+  (`fc7085d7`), in clean checkouts, so it is older than this change and
+  than the merge; it was not looked into here.
+
+Three placements of the merge with `0147af7d` (`1bb27050`; the same farm
+and tool, 23:41 to 23:54): no setup or hold violation on any clock in
+any; `hr_pin_check` passes in all; the same 2 and 20 warning lines.
+Synthesized again with each run's stamp, each netlist has the same 67
+first-stage flops with one reader and the same one exception as
+`c4b6f64f`'s.
+
+| run | build stamp | `clk_gs` | `clk_sym` | `clk_pix` | `clk_mem` | bitstream sha256 |
+|---|---|---|---|---|---|---|
+| 1 | `20261230234134` | +0.059 ns | +0.091 | +1.071 | +1.891 | `76d0ce48c68ca30e...` |
+| 2 | `20261230234135` | +0.217 ns | +0.945 | +0.851 | +1.224 | `7a5cf9ec8c67caa2...` |
+| 3 | `20261230234136` | +0.025 ns | +0.807 | +0.335 | +1.078 | `03fc719a6befad3c...` |
+
+Kept in `/Volumes/Storage/a2fpga_rolls/gs115merge_1bb27050_04-1`
+(`PROVENANCE.txt`). Run 2 is the build of record committed with this
+change (`boards/a2mega/impl/pnr/a2mega_138B.fs`). **It has not run on a
+card.** What ran on board #2 is run 3 of `c4b6f64f`: this accelerator at
+115 MHz without the SuperSprite's menu change. The build of record
+before it (`bcc28711`: that change at 105 MHz) had not run on a card
+either, by its own commit message.
 
 ## 4. What is verified, and what is not
 
