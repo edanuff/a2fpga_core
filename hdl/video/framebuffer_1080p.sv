@@ -173,7 +173,10 @@ module framebuffer_1080p #(
     output logic [7:0]  dbg_rd_fifo_drop_o,       // Read beats dropped because rd_fifo was full
     output logic [7:0]  dbg_line_not_ready_total_o, // Cumulative not-ready since reset (sticky)
     output logic [7:0]  dbg_beat_extra_o,          // Sticky: ready beats with none expected (duplicates)
-    output logic [7:0]  dbg_beat_timeout_o         // Sticky: 19µs stalls awaiting beats (losses)
+    output logic [7:0]  dbg_beat_timeout_o,        // Sticky: 19µs stalls awaiting beats (losses)
+    // DIAG: the last not-ready event: {first line of the active area (0 = yes),
+    // fetch running, line the bank held (1FF = none yet), display line}
+    output logic [19:0] dbg_nr_event_o
 );
 
     // =========================================================================
@@ -839,6 +842,7 @@ module framebuffer_1080p #(
     // Cumulative not-ready events since reset (sticky, saturating) — catches
     // rare events between overlay glances.
     reg [7:0] dbg_line_not_ready_total_r;
+    reg [19:0] dbg_nr_event_r = 20'd0;
     reg [7:0] dbg_ready_phase_err_r;
     reg [7:0] dbg_rd_fifo_max_r;
     reg [7:0] dbg_rd_fifo_drop_r;
@@ -1023,6 +1027,16 @@ module framebuffer_1080p #(
             // which line each bank holds, which stays true regardless of
             // write-side frame phase. display_line_prev_r/display_active_prev_r
             // are likewise display-side state and keep running.
+            // (12-29: they did not. This branch replaces the one below for
+            // the frame-start cycle, so a fetch that completed in that exact
+            // cycle never tagged its bank: the display then counted a
+            // not-ready line four lines later with the right data in the
+            // bank, about once a raster beat. Keep them running here.)
+            if (fetch_done_pulse_w)
+                completed_line_r[last_fetched_line_r[BANK_BITS-1:0]] <= last_fetched_line_r;
+            if (display_in_active_w)
+                display_line_prev_r <= display_fb_line_w;
+            display_active_prev_r <= display_in_active_w;
         end else begin
             if (fb_vsync_r) begin
                 if (dbg_vsync_raw_r != 8'hFF)
@@ -1071,6 +1085,8 @@ module framebuffer_1080p #(
                     dbg_line_not_ready_r <= dbg_line_not_ready_r + 8'd1;
                 if (dbg_line_not_ready_total_r != 8'hFF)
                     dbg_line_not_ready_total_r <= dbg_line_not_ready_total_r + 8'd1;
+                dbg_nr_event_r <= {display_active_prev_r, fetch_state_r == FETCH_RUN,
+                                   completed_line_for_display_w, display_fb_line_w};
             end
 
             if (display_in_active_w && (line_lag_clamped_w > dbg_line_lag_max_r))
@@ -1259,6 +1275,7 @@ module framebuffer_1080p #(
     assign dbg_line_not_ready_o = dbg_line_not_ready_frame_r;
     assign dbg_line_lag_max_o = dbg_line_lag_frame_r;
     assign dbg_line_not_ready_total_o = dbg_line_not_ready_total_r;
+    assign dbg_nr_event_o = dbg_nr_event_r;
     assign dbg_ready_phase_err_o = dbg_ready_phase_err_r;
     assign dbg_rd_fifo_max_o = dbg_rd_fifo_max_r;
     assign dbg_rd_fifo_drop_o = dbg_rd_fifo_drop_r;

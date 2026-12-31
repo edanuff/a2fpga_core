@@ -101,6 +101,9 @@ fi
 echo ">> ${cmd[*]}"
 [[ "${DRY_RUN:-}" == "1" ]] && { echo "-- DRY RUN -- not executed."; exit 0; }
 
+# Keep a copy of what goes onto the card (tools/flash_archive.py).
+python3 "$repo_root/tools/flash_archive.py" "$fs" "$board:usb" "flash.sh:$mode" || true
+
 if [[ "$esp32s3" == "1" && "$mode" == "flash" ]]; then
     # Protocol (validated 2026-08-17, test log #10/#11): single attempt;
     # on failure, verify the chain is still healthy (failures are benign
