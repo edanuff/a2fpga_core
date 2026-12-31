@@ -62,6 +62,8 @@ so the directory-vs-filename mismatch (e.g. `a2n20v2-Enhanced` → `a2n20v2_enha
 handled for you; boards with several projects need `GPRJ=`. Use `DRY_RUN=1` to preview
 the command without running it. `build.sh` reports timing violations and fails if the
 build is not clean.
+With more than one a2mega/a2p25 on USB, set `USB_SERIAL=<serial>` (the card's ESP32 MAC as USB
+shows it): without it the loader takes the first ESP32 it finds.
 
 Claude Code users get the same workflows as the `/build` and `/flash` skills
 (`.claude/skills/`). The manual `gw_sh` invocation is documented below for reference.
