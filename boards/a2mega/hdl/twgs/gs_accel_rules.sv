@@ -67,7 +67,8 @@
 //
 module gs_accel_rules #(
     parameter int ADB_CLKS = 2048        // the machine's pace this long after $C026/$C027: several polls' time
-                                         // (19.5 us at 105 MHz), and short, as every interrupt reads $C027 once
+                                         // (19.5 us: 2048 clks at 105 MHz - gs_accel sets the count from its clk
+                                         // rate), and short, as every interrupt reads $C027 once
 ) (
     input  logic        clk,
     input  logic        rst_n,

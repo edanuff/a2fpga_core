@@ -49,7 +49,10 @@
 // a ROM 01 machine's.  A ROM 3's image is 256 KB from FC0000, twice the cycles,
 // where the image's memory holds it (ROM_LO); otherwise, and for a ROM 01, it
 // is the 128 KB from FE0000.  rom3_o moves only while the core is held, with
-// the whole of the copy and of the near memory's emptying still to come.
+// the whole of the copy and of the near memory's emptying still to come (or,
+// if the socket is lost in the clk after the version byte's read, in the first
+// clk of the core's reset: the copy is then cut short and the value is the
+// machine's all the same).
 //
 // valid_o says a complete image has been copied since power-up; it drops
 // when a new copy starts and when one is cut short (the socket lost, /RES).
@@ -115,9 +118,25 @@ module gs_accel_romcopy #(
         f_last <= (f == '1);
     end
 
+    // The broker's strobe, its byte and "ready" a clk late, from registers of the copy's
+    // own: every clock enable in here then hangs off registers (the strobe has the PHI2
+    // fall event in front of it, and so has ready_i).  n then moves two clks after the
+    // fall event; the PHY samples the next read's address at its issue point, never
+    // sooner than two clks after one (OUT_DELAY 1, out_extra 0).
+    logic       stb_q, ready_q;
+    logic [7:0] d_q;
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin stb_q <= 1'b0; ready_q <= 1'b0; end
+        else        begin stb_q <= idle_stb_i; ready_q <= ready_i; end
+    end
+    always_ff @(posedge clk) d_q <= idle_d_i;
+
     assign hold_o         = (cs != C_IDLE);
     assign busy_o         = (cs != C_IDLE);
-    assign usable_o       = valid_o | ((cs != C_IDLE) & was_valid);
+    // (usable_o = valid_o | ((cs != C_IDLE) & was_valid) as ONE register, made from the next
+    // values: it reaches the PHY's issue-delay load through gs_accel's mode in one clk)
+    logic usable_q;
+    assign usable_o       = usable_q;
     assign idle_a_o       = {6'b111111, n};
     assign nm_flush_o     = (cs == C_FLUSH);
     assign nm_flush_idx_o = f;
@@ -126,17 +145,17 @@ module gs_accel_romcopy #(
         if (!rst_n) begin
             cs <= C_IDLE; n <= '0; f <= '0; f2 <= 1'b0; we_sr <= '0;
             rom_we_o <= 1'b0; rom_wa_o <= '0; rom_wd_o <= '0;
-            valid_o <= SIM_PRESET; sum_o <= '0; copies_o <= '0; was_valid <= 1'b0;
+            valid_o <= SIM_PRESET; usable_q <= SIM_PRESET; sum_o <= '0; copies_o <= '0; was_valid <= 1'b0;
             rom3_o <= SIM_PRESET & ROM3; ver_o <= '0; id_ok_o <= 1'b0;
         end else begin
             we_sr    <= {we_sr[2:0], 1'b0};
             rom_we_o <= we_sr[1] | we_sr[2];
             unique case (cs)
-                C_IDLE: if (start_i & ready_i) begin
+                C_IDLE: if (start_i & ready_q) begin
                     cs <= C_WAIT; n <= 18'h30000; sum_o <= '0; valid_o <= 1'b0; was_valid <= valid_o;
                 end
                 C_WAIT: begin
-                    if (!ready_i)    cs <= C_IDLE;
+                    if (!ready_q)    begin cs <= C_IDLE; usable_q <= 1'b0; end
                     else if (held_i) cs <= C_PARK;
                 end
                 // The hold's first read is of FF0000, the broker's own idle address, and is not
@@ -145,35 +164,35 @@ module gs_accel_romcopy #(
                 // must be the cycle's own (0000, as they were when the image's first byte, at
                 // FE0000, was the first read).
                 C_PARK: begin
-                    if (!ready_i | !held_i) cs <= C_IDLE;
-                    else if (idle_stb_i) begin n <= ID_A0; cs <= C_ID0; end
+                    if (!ready_q | !held_i) begin cs <= C_IDLE; usable_q <= 1'b0; end
+                    else if (stb_q) begin n <= ID_A0; cs <= C_ID0; end
                 end
                 // the machine's ROM version (every completed read is of n, as in C_COPY: n moves
                 // only with a read's strobe)
                 C_ID0: begin
-                    if (!ready_i | !held_i) cs <= C_IDLE;
-                    else if (idle_stb_i) begin id_ok_o <= (idle_d_i == 8'h06); n <= ID_A1; cs <= C_ID1; end
+                    if (!ready_q | !held_i) begin cs <= C_IDLE; usable_q <= 1'b0; end
+                    else if (stb_q) begin id_ok_o <= (d_q == 8'h06); n <= ID_A1; cs <= C_ID1; end
                 end
                 C_ID1: begin
-                    if (!ready_i | !held_i) cs <= C_IDLE;
-                    else if (idle_stb_i) begin id_ok_o <= id_ok_o & (idle_d_i == 8'hE0); n <= ID_AV; cs <= C_IDV; end
+                    if (!ready_q | !held_i) begin cs <= C_IDLE; usable_q <= 1'b0; end
+                    else if (stb_q) begin id_ok_o <= id_ok_o & (d_q == 8'hE0); n <= ID_AV; cs <= C_IDV; end
                 end
                 C_IDV: begin
-                    if (!ready_i | !held_i) cs <= C_IDLE;
-                    else if (idle_stb_i) begin
-                        ver_o  <= idle_d_i;
-                        rom3_o <= id_ok_o & (idle_d_i == 8'h03);
-                        n      <= (ROM_LO & id_ok_o & (idle_d_i == 8'h03)) ? 18'h00000 : 18'h20000;
+                    if (!ready_q | !held_i) begin cs <= C_IDLE; usable_q <= 1'b0; end
+                    else if (stb_q) begin
+                        ver_o  <= d_q;
+                        rom3_o <= id_ok_o & (d_q == 8'h03);
+                        n      <= (ROM_LO & id_ok_o & (d_q == 8'h03)) ? 18'h00000 : 18'h20000;
                         cs     <= C_COPY;
                     end
                 end
                 C_COPY: begin
-                    if (!ready_i | !held_i) cs <= C_IDLE;
-                    else if (idle_stb_i & ~wbusy_i) begin
+                    if (!ready_q | !held_i) begin cs <= C_IDLE; usable_q <= 1'b0; end
+                    else if (stb_q & ~wbusy_i) begin
                         we_sr[0] <= 1'b1;
                         rom_wa_o <= n;
-                        rom_wd_o <= idle_d_i;
-                        sum_o    <= sum_o + {8'h00, idle_d_i};
+                        rom_wd_o <= d_q;
+                        sum_o    <= sum_o + {8'h00, d_q};
                         n        <= n + 18'd1;
                         // (the reads go on while the near memory is emptied, unused: of FE0000,
                         // ROM in either machine, as they were when the count was seventeen bits)
@@ -181,12 +200,12 @@ module gs_accel_romcopy #(
                     end
                 end
                 default: begin   // C_FLUSH
-                    if (!ready_i | !held_i) cs <= C_IDLE;
+                    if (!ready_q | !held_i) begin cs <= C_IDLE; usable_q <= 1'b0; end
                     else begin
                         f2 <= ~f2;
                         if (f2) f <= f + 1'b1;
                         if (f2 && f_last) begin
-                            cs <= C_IDLE; valid_o <= 1'b1;
+                            cs <= C_IDLE; valid_o <= 1'b1; usable_q <= 1'b1;
                             if (copies_o != 8'hFF) copies_o <= copies_o + 8'd1;
                         end
                     end
@@ -195,8 +214,11 @@ module gs_accel_romcopy #(
         end
     end
 `ifdef VERILATOR
+    always @(posedge clk) if (rst_n && usable_q !== (valid_o | ((cs != C_IDLE) & was_valid))) begin
+        $display("ERROR: gs_accel_romcopy: the usable register is not valid_o | (busy & was_valid)"); $finish;
+    end
     always @(posedge clk) if (rst_n) begin
-        if (cs == C_COPY && idle_stb_i && !wbusy_i && n_last !== (n == '1)) begin $display("ERROR: gs_accel_romcopy: n_last is stale"); $finish; end
+        if (cs == C_COPY && stb_q && !wbusy_i && n_last !== (n == '1)) begin $display("ERROR: gs_accel_romcopy: n_last is stale"); $finish; end
         if (cs == C_FLUSH && f2 && f_last !== (f == '1))                begin $display("ERROR: gs_accel_romcopy: f_last is stale"); $finish; end
     end
 `endif

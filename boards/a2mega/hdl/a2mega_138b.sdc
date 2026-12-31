@@ -89,18 +89,30 @@ set_clock_uncertainty 0.5 -setup -from [get_clocks {clk_mem_90}]
 // edge = the fall).  Period = the FAST cycle; sync/slow cycles only add
 // slack.  AB17 is not a dedicated clock ball on 1.0a3 - PnR routes the
 // clock generically, which is expected and harmless at 2.86 MHz.
-// clk_gs = the socket's own ~110 MHz sequencer PLL (kept off clk100,
+// clk_gs = the socket's own sequencer PLL (kept off clk100,
 // whose AUX ladder is on the knife edge).  With it the 8 PRIMARY clock
 // nets are all used and gs_ph2 takes a long-wire net - fine at 2.86 MHz.
 // Both are asynchronous to everything else: the crossings are a two-flop
 // toggle sync, quasi-static control/telemetry, and the core's quasi-static
 // outputs sampled >= 2 clk_gs after the fall by design (gs_socket_phy
 // OUT_DELAY; the core's longest path bounds its output settle at ~27 ns -
-// keep OUT_DELAY >= 2).
+// keep OUT_DELAY >= 2).  (That sentence is the S6 socket build's, whose
+// core runs on PHI2; the accelerator's core runs on clk_gs, its PHY has
+// OUT_DELAY 1 and its paths are constrained in the S7 block below.)
 // ---------------------------------------------------------------------
 create_clock -name gs_ph2 -period 349.0 -waveform {209.4 349.0} [get_ports {gs_ph2}]
-// 105 MHz accelerator clock (gowin_acc_pll): 110 did not hold with the DDR3
-create_clock -name clk_gs -period 9.524 -waveform {0 4.762} [get_pins {i_gs_pll/u_pll/PLL_inst/CLKOUT0}]
+// 115 MHz accelerator clock (top.sv GS_CLK_MDIV 23; 57.5 MHz steps) since
+// 2026-12-30.  This period is also the constraint of the fall-back rates
+// (A2MEGA_GS_ACCEL_110 / _105 / _100), which it over-constrains.  It closes
+// under the tool's commercial-grade delay data (GowinIDE V1.9.12.02 and
+// later: junction 0-85 C, core >= 0.873 V); the industrial-grade figures
+// the older tools used for this part hold about 105 MHz.  To build for
+// those, BOTH change together: the define A2MEGA_GS_ACCEL_105 in
+// hdl/a2mega_138b_defines.v (the PLL), and here period 9.524, waveform
+// {0 4.762} and the max delay below 9.524.  The period alone, with the PLL
+// left at 115 MHz, would sign off a clock the design does not run at.
+// (boards/a2mega/docs/gs_socket_s7_accel_only_build.md, section 3s)
+create_clock -name clk_gs -period 8.696 -waveform {0 4.348} [get_pins {i_gs_pll/u_pll/PLL_inst/CLKOUT0}]
 set_clock_groups -asynchronous -group [get_clocks {gs_ph2}] -group [get_clocks {clk_gs}] -group [get_clocks {clk}] -group [get_clocks {clk_logic clk_mem clk_mem_90}] -group [get_clocks {refclk135}] -group [get_clocks {clk_pix}] -group [get_clocks {clk_sym}] -group [get_clocks {cm_life}] -group [get_clocks {clk_pixel}] -group [get_clocks {clk4x}] -group [get_clocks {clk1x}]
 set_clock_uncertainty 0.5 -setup -from [get_clocks {clk_gs}]
 
@@ -150,8 +162,8 @@ set_multicycle_path 2 -setup -end -from [get_regs {u_acc/u_brk/irq_h* u_acc/u_br
 set_multicycle_path 1 -hold  -end -from [get_regs {u_acc/u_brk/irq_h* u_acc/u_brk/nmi_h* u_acc/u_brk/abort_h* u_acc/u_brk/irq_e* u_acc/u_brk/nmi_e* u_acc/u_brk/abort_e*}] -to [get_regs {u_acc/u_brk/ea_r* u_acc/u_brk/pl_int* u_acc/u_brk/pl_we* u_acc/u_brk/pl_vp_n* u_acc/u_brk/pl_io_int* u_acc/u_brk/nl_idx* u_acc/u_brk/nl_ok* u_acc/u_brk/nl_tk* u_acc/g_line.nlo*}]
 
 // ---- (stated, not relaxed) the core's clock enable is one gate behind registers,
-// and reaches the core in one clk
-set_max_delay 9.524 -from [get_regs {u_acc/u_brk/ce_c* u_acc/u_brk/ce_r* u_acc/u_brk/fa_c* u_acc/u_brk/fb_c* u_acc/u_brk/fh_c* u_acc/u_brk/fx_c*}] -to [get_regs {u_acc/u_cpu/* u_acc/u_cpu/MCode/* u_acc/u_cpu/AddrGen/*}]
+// and reaches the core in one clk (= the clk_gs period above)
+set_max_delay 8.696 -from [get_regs {u_acc/u_brk/ce_c* u_acc/u_brk/ce_r* u_acc/u_brk/fa_c* u_acc/u_brk/fb_c* u_acc/u_brk/fh_c* u_acc/u_brk/fx_c*}] -to [get_regs {u_acc/u_cpu/* u_acc/u_cpu/MCode/* u_acc/u_cpu/AddrGen/*}]
 
 // ---- the full decode of a step: from the step registers (and the memory-map
 // switches, which change three clks and more before it is used) to its registered

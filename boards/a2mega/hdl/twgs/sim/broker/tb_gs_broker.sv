@@ -126,15 +126,26 @@ module tb_gs_broker #(
 
     //---------------------------------------------------------------- params
     localparam real T14    = 69.841;   // 14.31818 MHz
+    // (a rate is written with an even number of ps in its half period: with an odd one PH2's
+    // pin edges land exactly on clk edges now and then, and the native runs' pin comparison
+    // with the S6 reference fails on the simulator's order of the two - 8.889 does, 8.888 not)
 `ifdef CLK100
     localparam real TCLK   = 10.0;     // 100 MHz accelerator domain
+    localparam int  CLK_KHZ = 100000;
 `elsif CLK105
-    localparam real TCLK   = 9.524;    // 105 MHz: the accelerator-only build's alternative (gowin_acc_pll)
+    localparam real TCLK   = 9.524;    // 105 MHz: the board's accelerator clock from 2026-11-13 to 2026-12-30 (A2MEGA_GS_ACCEL_105)
+    localparam int  CLK_KHZ = 105000;
 `elsif CLK110
-    localparam real TCLK   = 9.091;    // 110 MHz: the socket PLL of the board builds (gowin_gs_pll)
+    localparam real TCLK   = 9.091;    // 110 MHz: the socket PLL (gowin_gs_pll); A2MEGA_GS_ACCEL_110
+    localparam int  CLK_KHZ = 110000;
+`elsif CLK115
+    localparam real TCLK   = 8.696;    // 115 MHz: the board's accelerator clock (top.sv GS_CLK_MDIV 23)
+    localparam int  CLK_KHZ = 115000;
 `else
     localparam real TCLK   = 9.259;    // 108 MHz
+    localparam int  CLK_KHZ = 108000;
 `endif
+    localparam int ADB_CLKS = (CLK_KHZ * 195 + 9999) / 10000;   // the rules' keyboard-micro window, 19.5 us, as gs_accel sets it
     localparam real T_XCVR = 5.0;      // 74ALVC164245 / LV1T125 tpd
     localparam real T_XEN  = 6.0;      // enable / disable
     // W65C816S, 4 MHz grade (datasheet table 4-2)
@@ -180,8 +191,10 @@ module tb_gs_broker #(
     logic [17:0] copy_wa;
     logic [15:0] copy_sum;
     logic [NEAR_AW-1:0] copy_fidx;
-    longint      n_copy = 0, n_copy_tail = 0, n_copy_cur = 0, n_copy_rep = 0;
+    longint      n_copy = 0, n_copy_tail = 0, n_copy_cur = 0, n_copy_rep = 0, n_tail_at_hold = 0;
     int          n_copy_id = 0;                // reads of the ROM's identification bytes in the hold so far
+    longint      n_last_rep = 0;               // reads of the image's last byte again
+    bit          do_lastrep = 0;               // +lastrep: the run is there for the image's last byte read again, and has to have it
     int          n_copies_want = 1;
     bit          do_recopy = 0, do_holdstall = 0, recopy_done = 0, hold_cyc_q = 0;
     int          recopy_at = 20000;       // +recopyat=N: the second copy is asked for after step N
@@ -301,9 +314,18 @@ module tb_gs_broker #(
     logic [4:0]  tb_tap = 5'd0;       // gs_accel's read-data sweep (its instrument is not checked here)
     logic [31:0] stat_steps, stat_sock, stat_posted, stat_pwwait;
 
+`ifdef ISSUE0
+    // the card's issue point since 2026-12-05 (gs_accel.sv, its PHY instance): OUT_DELAY 1
+    // and out_extra 0, the address a clk earlier in fast mode; a step at the machine's pace
+    // is clamped to 1
+    gs_socket_phy #(.OUT_DELAY(1), .CORE_SUBST(1'b0), .WDATA_LATE(1'b1), .PH2_SAMPLED(1'b1)) u_phy (
+        .force_slow_i(1'b0),
+        .clk(clk), .rst_n(rst_n), .armed_i(armed), .listen_i(1'b0), .out_extra_i(native_w ? 4'd1 : 4'd0),
+`else
     gs_socket_phy #(.CORE_SUBST(1'b0), .WDATA_LATE(1'b1), .PH2_SAMPLED(1'b1)) u_phy (  // the broker substitutes internal I/O cycles itself; no flop on the PH2 pin
         .force_slow_i(1'b0),
         .clk(clk), .rst_n(rst_n), .armed_i(armed), .listen_i(1'b0), .out_extra_i(4'd0),
+`endif
         .cpu_clk_o(), .cpu_rst_n_o(),
         .cpu_a_i(phy_a), .cpu_d_out_i(phy_d_out), .cpu_we_n_i(phy_we_n), .cpu_vp_n_i(phy_vp_n),
         .cpu_vpa_i(phy_vpa), .cpu_vda_i(phy_vda),
@@ -393,6 +415,19 @@ module tb_gs_broker #(
             for (int i = 0; i < (1<<NEAR_AW); i++) if (nmt[i] != NM_EMPTY) n_left++;
             if (n_left != 0) begin $display("ERROR: %0d near memory entries left after a ROM copy", n_left); $finish; end
             if (copy_rom3 != rom3m) begin $display("ERROR: the ROM was read as a ROM %0s's, the machine's is a ROM %0s", copy_rom3 ? "3" : "01", rom3m ? "3" : "01"); $finish; end
+        end
+    end
+    // The image's reads whose strobe found the queue full: the copy takes the byte or
+    // not in the clk after the strobe. (The first four strobes of a copy are the park
+    // read and the three identification reads, which no queue holds up.) Each one is a
+    // byte read again, and nothing else is: compared at the end of the run.
+    longint n_busy_stb = 0; int hold_stb = 0; logic copy_stb_q = 1'b0;
+    always_ff @(posedge clk) begin
+        copy_stb_q <= copy_stb;
+        if (!copy_busy) hold_stb <= 0;
+        else if (copy_stb_q) begin
+            hold_stb <= hold_stb + 1;
+            if (hold_stb >= 4 && !copy_flush && (ROM_X & xq_wbusy)) n_busy_stb <= n_busy_stb + 1;
         end
     end
     gs_accel_romcopy #(.ROM_LO(ROM_LO), .NEAR_AW(NEAR_AW), .SIM_PRESET(ROM_PRESET)) u_copy (
@@ -661,6 +696,9 @@ module tb_gs_broker #(
                          (nm_wen && nm_wa[NEAR_AW-1:4] == nm_ra[NEAR_AW-1:4])) ? ~nmd[nm_ra] : nmd[nm_ra];
             nm_rtag  <= nmt[nm_ra >> 4];
         end
+        // (the data at nm_wa, as before 2026-12-30: gs_accel's blocks take nm_dwa_o, the address
+        // without the flush's index, so the pin comparison checks the one against the other.
+        // Leave this model where it is.)
         if (nm_dwen)  nmd[nm_wa] <= nm_wdata;
         if (nm_lfill) for (int k = 0; k < 16; k++) nmd[{nm_wa[NEAR_AW-1:4], 4'(k)}] <= far_line[8*k +: 8];
         if (nm_wen)   nmt[nm_wa >> 4] <= nm_wtag;
@@ -1056,7 +1094,7 @@ module tb_gs_broker #(
         if (!rst_n) begin tr_issue_q <= 1'b0; tr_last <= '0; end
         else begin tr_issue_q <= issue_evt; if (issue_evt) tr_last <= phy_a; end
     end
-    gs_accel_rules u_rules_tb (
+    gs_accel_rules #(.ADB_CLKS(ADB_CLKS)) u_rules_tb (
         .clk(clk), .rst_n(rst_n), .cpu_rst_n_i(cpu_rst_n), .en_i(cfg_rules),
         .bus_evt_i(tr_issue_q), .bus_a_i(tr_last), .cyareg_i(tr_cyareg), .sel35_i(tr_misc[7]), .shadow6_i(tr_shadow[6]),
         .motor_o(tr_motor), .slow_o(tr_slow)
@@ -1278,11 +1316,11 @@ module tb_gs_broker #(
             if (done) begin
                 // ---- is this the cycle the program is owed, or an idle one?
                 in_run = 1;
-                if (iss_hold && !hold_cyc_q) begin n_copy_cur = 0; n_copy_id = 0; end      // the first cycle of a hold: a new copy
+                if (iss_hold && !hold_cyc_q) begin n_copy_cur = 0; n_copy_id = 0; n_tail_at_hold = n_copy_tail; end      // the first cycle of a hold: a new copy
                 hold_cyc_q = iss_hold;
                 if (iss_hold) begin
                     // the ROM copy: reads of the image's addresses, in order, nothing else
-                    // (and while the near memory is emptied afterwards: reads of its first byte again)
+                    // (and while the near memory is emptied afterwards: reads of FE/0000)
                     // (first a read of the park address, then the three bytes that say which ROM it
                     // is: FF/FBB3, FF/FBC0, FF/FB59)
                     if (n_copy_id < 4) begin
@@ -1290,9 +1328,17 @@ module tb_gs_broker #(
                             err($sformatf("held: socket cycle %s %06h is not the ROM's identification byte %0d", rw_l ? "R" : "W", a24, n_copy_id));
                         n_copy_id++;
                     end else if (n_copy_cur >= (copy_lo ? (1 << 18) : (1 << 17))) begin
-                        if (!rw_l || a24 != 24'hFE0000)
-                            err($sformatf("held after the copy: socket cycle %s %06h", rw_l ? "R" : "W", a24));
-                        n_copy_tail++;
+                        // (the image's last byte is read again for a full queue as any other is:
+                        // FFFFFF again, before the first read of the emptying and not after.
+                        // 2026-12-30: the 100 MHz build with the slow expansion memory does it.
+                        // How many times is not judged here: at the end of the run the bytes
+                        // read again have to be as many as the strobes that found the queue full)
+                        if (ROM_X && rw_l && a24 == 24'hFFFFFF && n_copy_tail == n_tail_at_hold) begin n_copy_rep++; n_last_rep++; end
+                        else begin
+                            if (!rw_l || a24 != 24'hFE0000)
+                                err($sformatf("held after the copy: socket cycle %s %06h", rw_l ? "R" : "W", a24));
+                            n_copy_tail++;
+                        end
                     end else if (ROM_X && rw_l && n_copy_cur > 0 && a24 == (copy_lo ? 24'hFC0000 : 24'hFE0000) + 24'(n_copy_cur - 1)) begin
                         // (the image, or half of it, goes to the expansion memory's queue: a byte
                         // read while the queue was nearly full is not taken, and is read again)
@@ -1665,11 +1711,15 @@ module tb_gs_broker #(
         assign {am_ready, am_rvalid} = '0; assign am_rdata = '0;
         assign am_busy_w = 1'b0;
     end
-    gs_accel #(.NEAR_KW(NEAR_KW), .EXP_BANKS(ACC_EXP), .EXP_DDR(EXP_DDR), .NEAR_SPLIT(NEAR_SPLIT), .NEAR_LINE(NEAR_LINE), .SLOW_COPY(SLOW_COPY), .FAR_DDR(FAR_DDR), .ROM_BRAM(ROM_BRAM), .ROM_SPLIT(ROM_SPLIT), .TRACE(ACC_TRACE), .SIM_ROM_VALID(ROM_PRESET)) u_acc (
+    gs_accel #(.CLK_KHZ(CLK_KHZ), .NEAR_KW(NEAR_KW), .EXP_BANKS(ACC_EXP), .EXP_DDR(EXP_DDR), .NEAR_SPLIT(NEAR_SPLIT), .NEAR_LINE(NEAR_LINE), .SLOW_COPY(SLOW_COPY), .FAR_DDR(FAR_DDR), .ROM_BRAM(ROM_BRAM), .ROM_SPLIT(ROM_SPLIT), .TRACE(ACC_TRACE), .SIM_ROM_VALID(ROM_PRESET)) u_acc (
         .exp_ready_i(1'b1), .m_req_o(am_req), .m_ready_i(am_ready), .m_we_o(am_we), .m_addr_o(am_addr),
         .m_wdata_o(am_wdata), .m_rvalid_i(am_rvalid), .m_rdata_i(am_rdata),
         .clk(clk), .rst_n(rst_n),
+`ifdef ISSUE0
+        .arm_i(armed), .listen_i(1'b0), .out_extra_i(4'd0),   // (the connector's power-up value since 2026-12-05)
+`else
         .arm_i(armed), .listen_i(1'b0), .out_extra_i(4'd1),   // (= the issue point of OUT_DELAY 2, every build before 2026-12-04)
+`endif
         .cfg_fast_i(cfg_copy | ~native_i), .cfg_cardmem_i(cfg_copy | ~mem_bypass_i),
         .cfg_cxrom_i(cfg_cxrom[0]), .cfg_copy_i(copy_req), .cfg_slow_i(slow_req), .cfg_rules_i(cfg_rules), .clear_i(1'b0),
         .trace_freeze_i(1'b0), .trace_rq_i(24'h0), .sweep_tap_i(tb_tap),
@@ -1801,6 +1851,7 @@ module tb_gs_broker #(
         if ($test$plusargs("recopy")) begin do_recopy = 1; n_copies_want = 2; end
         if ($test$plusargs("holdstall")) do_holdstall = 1;
         void'($value$plusargs("recopyat=%d", recopy_at));
+        do_lastrep = $test$plusargs("lastrep");
         void'($value$plusargs("mode=%s", mode_s));
         void'($value$plusargs("tap=%d", tb_tap));
         void'($value$plusargs("ph2pulse=%d", ph2_pulse_n));
@@ -2059,6 +2110,17 @@ module tb_gs_broker #(
             if (n_bad != 0) err($sformatf("ROM copy: %0d bytes of the image differ from the machine's ROM", n_bad));
             if (n_copy != n_copies_want * (copy_lo ? (1 << 18) : (1 << 17))) err($sformatf("ROM copy: %0d socket reads, want %0d", n_copy, n_copies_want * (copy_lo ? (1 << 18) : (1 << 17))));
             if (!brk_fast) err("ROM copy: the design did not go on in fast mode");
+            begin
+                // the copy's own sum is the machine's ROM's (a byte taken twice, or not at all, moves it)
+                logic [15:0] s_ref;
+                s_ref = 0;
+                for (i = 0; i < (1<<17); i++) s_ref += 16'(rom_ref[i]);
+                if (copy_lo) for (i = 0; i < (1<<17); i++) s_ref += 16'(rom_ref_lo[i]);
+                if (copy_sum !== s_ref) err($sformatf("ROM copy: sum %04h, the machine's ROM sums to %04h", copy_sum, s_ref));
+            end
+            // a byte is read again when its strobe found the queue full, and only then
+            if (n_copy_rep != n_busy_stb) err($sformatf("ROM copy: %0d bytes read again, %0d strobes found the queue full", n_copy_rep, n_busy_stb));
+            if (do_lastrep && n_last_rep == 0) err("+lastrep: the image's last byte was not read again for a full queue");
             if (rom3m) begin
                 $display("---- ROM 3: banks FC/FD %s; %0d far reads of the ROM image from the expansion memory",
                          copy_lo ? "in the card's image" : "socket cycles (the image has no room)", n_xrom);
@@ -2075,8 +2137,8 @@ module tb_gs_broker #(
                 $display("---- ROM copy: %0d holds began under a stalled idle cycle", n_holdstall);
                 if (n_holdstall == 0) err("+holdstall: no hold began under a stalled idle cycle");
             end
-            $display("---- ROM copy: %0d bytes through the socket, sum %04h, image identical to the machine's ROM: %s; %0d bytes read again for a full queue",
-                     n_copy, copy_sum, n_bad == 0 ? "yes" : "NO", n_copy_rep);
+            $display("---- ROM copy: %0d bytes through the socket, sum %04h, image identical to the machine's ROM: %s; %0d bytes read again for a full queue (%0d strobes found it full; the last byte %0d times)",
+                     n_copy, copy_sum, n_bad == 0 ? "yes" : "NO", n_copy_rep, n_busy_stb, n_last_rep);
         end
         if (cfg_rules) begin
             $display("---- speed rules: %0d steps paced by them (causes seen %05b: $C026/$C027 a moment ago, slot 6 by its detect bit, slot 5 by its detect bit, slot 6 with the 3.5 drive selected, CYAREG bit 7 clear); fast steps with a latch set and no rule: slot 5's %0d, slot 6's %0d; polls of $C027 %0.2f us apart or more",

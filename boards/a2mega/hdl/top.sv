@@ -2899,7 +2899,8 @@ module top #(
     // IIgs CPU-socket 65C816 (drop-in iteration) - 138B builds only
     // =========================================================================
 `ifdef GS_SOCKET
-    // Sequencer clock: a ~110 MHz PLL of its own (gowin_gs_pll), so the
+    // Sequencer clock: a PLL of its own (the S6 socket build: gowin_gs_pll,
+    // ~110 MHz; with the accelerator: gowin_acc_pll, below), so the
     // socket adds nothing to clk100, whose AUX ladder sits on the timing
     // knife edge (sharing clk100 cost a roll: AUX at -1.07 ns).  The die's 8
     // PRIMARY clock nets are then all taken and the fabric-routed PHI2 clock
@@ -2909,19 +2910,35 @@ module top #(
 `ifdef A2MEGA_GS_ACCEL
     // =================================================================
     // S7: the in-socket 65C816 accelerator (hdl/twgs/gs_accel.sv), as the
-    // accelerator-only build (hdl/accel_only/accel_only_top.sv) wires it,
+    // accelerator-only build wired it (hdl/accel_only/accel_only_top.sv,
+    // removed 2026-12-06),
     // with the DDR3 as ITS memory: the expansion banks 02-7F and the copy
     // of the Mega II's RAM behind the near memory, through a two-port
     // ddr3_ports of its own on the DDR3 IP (port 1 idle). The slot-side
-    // spine (framebuffer, shadow, DOC) is on the PSRAM. Clock 105 MHz
-    // (gowin_acc_pll): 110 did not hold with the DDR3 (scoping 10.7).
+    // spine (framebuffer, shadow, DOC) is on the PSRAM.
+    //
+    // Clock (gowin_acc_pll): 50 MHz * GS_CLK_MDIV / 10, two clks a step.
+    // 115 MHz (57.5 MHz steps) since 2026-12-30; every build from 2026-11-13
+    // to then ran at 105 MHz.  115 closes under the tool's commercial-grade
+    // delay data (GowinIDE V1.9.12.02 and later, junction 0-85 C, core
+    // >= 0.873 V: docs/gs_socket_s7_accel_only_build.md, section 3s) and not
+    // under the industrial-grade figures the older tools used for this part.
+    // The lower rates stay as defines for a fall-back: one line in
+    // hdl/a2mega_138b_defines.v and no other edit.  The project's SDC carries
+    // the 115 MHz period, which over-constrains them.
     // =================================================================
     wire clk_gs_w, gs_pll_lock_w;
 `ifdef A2MEGA_GS_ACCEL_100
-    gowin_acc_pll #(.MDIV(20)) i_gs_pll (.lock(gs_pll_lock_w), .clkout(clk_gs_w), .clkin(clk));   // 100 MHz (50 MHz steps)
+    localparam int GS_CLK_MDIV = 20;   // 100 MHz (50 MHz steps)
+`elsif A2MEGA_GS_ACCEL_105
+    localparam int GS_CLK_MDIV = 21;   // 105 MHz (52.5 MHz steps)
+`elsif A2MEGA_GS_ACCEL_110
+    localparam int GS_CLK_MDIV = 22;   // 110 MHz (55 MHz steps)
 `else
-    gowin_acc_pll i_gs_pll (.lock(gs_pll_lock_w), .clkout(clk_gs_w), .clkin(clk));   // 105 MHz
+    localparam int GS_CLK_MDIV = 23;   // 115 MHz (57.5 MHz steps)
 `endif
+    localparam int GS_CLK_KHZ  = 5000 * GS_CLK_MDIV;
+    gowin_acc_pll #(.MDIV(GS_CLK_MDIV)) i_gs_pll (.lock(gs_pll_lock_w), .clkout(clk_gs_w), .clkin(clk));
 
     // control: connector (clk_logic) -> accelerator domain, quasi-static, two flops
     reg [7:0]  gs_ctrl_s0, gs_ctrl_s1;
@@ -3034,7 +3051,7 @@ module top #(
     // FAR_DDR: banks 00/01 and the ROM image are on the DDR3 too (no block-RAM far
     // memories): the accelerator's 157 blocks become ~30 and it can be placed as one
     // cluster beside its memory (docs/a2mega_psram_accel_placement.md, proposal 1).
-    gs_accel #(.EXP_DDR(1'b1), .EXP_BANKS(126), .NEAR_KW(9), .NEAR_LINE(ACC_LINE), .SLOW_COPY(ACC_LINE), .FAR_DDR(ACC_FAR_DDR), .ROM_BRAM(ACC_ROM_BRAM), .ROM_SPLIT(ACC_ROM_SPLIT), .TRACE(1'b0)) u_acc (
+    gs_accel #(.CLK_KHZ(GS_CLK_KHZ), .EXP_DDR(1'b1), .EXP_BANKS(126), .NEAR_KW(9), .NEAR_LINE(ACC_LINE), .SLOW_COPY(ACC_LINE), .FAR_DDR(ACC_FAR_DDR), .ROM_BRAM(ACC_ROM_BRAM), .ROM_SPLIT(ACC_ROM_SPLIT), .TRACE(1'b0)) u_acc (
         .exp_ready_i(calib_g1), .m_req_o(xm_req_w), .m_ready_i(acc_mem_ports[0].available), .m_we_o(xm_we_w),
         .m_addr_o(xm_addr_w), .m_wdata_o(xm_wdata_w), .m_rvalid_i(xm_rv_r), .m_rdata_i(xm_line_r),
         .clk(clk_gs_w), .rst_n(device_reset_n_w & gs_pll_lock_w),

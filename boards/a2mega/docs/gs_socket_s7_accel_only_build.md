@@ -62,6 +62,12 @@ RAM that nothing has written since power-up reads differently from the
 copy than from the machine - about 23,000 bytes on this power-up, and
 the Control Panel reads one such line (section 3m, "The cause"). x0,
 q1 and p1 have it too. Not fixed.**
+**2026-12-30, the full core (`a2mega_138B.gprj`): the accelerator's clock
+from 105 to 115 MHz, section 3s.** Three placements with no violation,
+one of them run on board #2 (BenchmarkV2 55.44 MHz); merged with main
+and placed three times again with no violation. The committed build of
+record is of the merge and has not run on a card.
+
 Parents: [`gs_socket_s7_accelerator_scoping.md`](gs_socket_s7_accelerator_scoping.md)
 (what the accelerator is) and
 [`gs_socket_s7_fast_core_exploration.md`](gs_socket_s7_fast_core_exploration.md)
@@ -92,7 +98,9 @@ accelerator and nothing else:
 Clocks: the 50 MHz crystal; `clk_logic` (the board PLL's 54 MHz) for the
 connector; `clk_gs` for the accelerator, from `gowin_gs_pll`, **the S6 socket
 PLL, unchanged: 110 MHz**, so the core steps at **55 MHz**. (With the DDR3,
-section 3b, the build is at 105 MHz and 52.5 MHz steps.)
+section 3b, the build went to 105 MHz and 52.5 MHz steps, from
+`gowin_acc_pll`. The accelerator in the full core, `a2mega_138B.gprj`, is
+at 115 MHz and 57.5 MHz steps since 2026-12-30: section 3s.)
 
 > The decision recorded on 2026-11-12 was "108 MHz", made on the statement
 > that S6's PHY had run on hardware at 108 MHz. It ran on this PLL, which is
@@ -121,7 +129,7 @@ Requests in register 29:
 
 | bit | name | effect |
 |---|---|---|
-| 0 | FAST | local steps at 55 MHz. Needs CARDMEM. |
+| 0 | FAST | local steps at half of `clk_gs`: 55 MHz in this section's build, 52.5 from section 3b, 57.5 since 2026-12-30 (section 3s). Needs CARDMEM. |
 | 1 | CARDMEM | the card's memory is the memory of record. In native mode its byte goes to the core and is compared with the socket's (the verify count). |
 | 2 | CXROM | internal `$C100–$CFFF` firmware served from the image. Taken when the core is in reset or held (so: at /RES, or set it with COPY). |
 | 3 | COPY | 0 → 1: read the ROM image through the socket. The core is held between two steps for about 46 ms. |
@@ -148,7 +156,9 @@ the core, 2 posted writes, 3 clks waited for the write buffer, 4 local
 reads in place, 5 local reads that waited, 6 `{verify count, 00, mode}`,
 7 address of the last verify mismatch, 8 `{copies, the byte read at FF/FB59
 (section 3p; 00 before 2026-12-26), sum of the image's bytes mod 65536}`, 9 `{shadow, CYAREG, SLTROMSEL, STATEREG}`, 10 the other
-switches, 11 PHY bus cycles; with section 3h's build 13 `{E0/E1 verify
+switches, 11 PHY bus cycles, 12 `{the clk rate in 10 kHz units (section 3s;
+0000 before 2026-12-30), 0, EXP_DDR, queue overflowed, memory ready,
+EXP_BANKS}` (`2CEC057E` on a good start at 115 MHz); with section 3h's build 13 `{E0/E1 verify
 count, 00, 0000, built with the copy, the copy whole, SLOW requested, SLOW
 in effect}` and 14 the address of the last E0/E1 mismatch. LEDs (active low): heartbeat, socket ours,
 core running, fast.
@@ -420,7 +430,8 @@ that could write there waits at its strobe.
 a queue that has never overflowed, as well as a ROM image. If the DDR3
 does not come up, the card is S6 on the new core and stays so. Telemetry
 word 12 is `{EXP_DDR, queue overflowed, memory ready, EXP_BANKS}`: `057E`
-on a good start. The DDR3's sequencer state and retry count are in the
+on a good start. (Since 2026-12-30 its upper half is the clk rate, section
+3s: `2CEC057E`; the firmware's own checks read the lower half.) The DDR3's sequencer state and retry count are in the
 firmware's debug registers, as in the full build.
 
 **The card's copy is what the core wrote since the socket was armed**, as
@@ -1746,7 +1757,10 @@ firmware wrote nothing: there is nothing for it to do at a reset.
 - A restart through Control-Open-Apple-Reset in fast mode has not been
   taken on hardware (a control-reset has, above).
 - The `gs` line for PHI2 still assumes a 110 MHz clock; on this 105 MHz
-  build its periods read 4.5 % short.
+  build its periods read 4.5 % short. (Changed in source 2026-12-30: the gateware
+  reports its clk rate and the firmware divides by it, section 3s. That
+  firmware has not been loaded on a card; the older one reads 4.5 % long
+  on the 115 MHz build.)
 
 ## 3m. Speed control: paced at the machine's pace, and the machine's rules (2026-11-15; simulated; three placements with no violation; sc1 flashed 15:43; the first and the motor rule seen at work with an emulated Disk II; a fault of the slot 6 rule seen and the rule changed, three placements with no violation, se2 flashed 2026-11-16; a power-up with it stopped on a verify mismatch and Arkanoid locked up, cause not known)
 
@@ -4058,6 +4072,624 @@ serving code the system has already replaced. Three limits:
 The ROM 3 boot in the bench (3q) reads nothing in FC/FD in its first
 3,000,000 steps: nothing that early calls these sets.
 
+## 3s. The clock to 115 MHz: 57.5 MHz steps (2026-12-30; simulated; three placements with no violation; run 3 on board #2: BenchmarkV2 55.44 MHz, no dashes)
+
+The accelerator's clock in the full core (`a2mega_138B.gprj`) goes from
+105 to 115 MHz. A local step is two clks, so 17.4 ns where it was 19.0:
+57.5 MHz steps against 52.5. No step path in the core, the broker or the
+memories was made faster for it (the source changes below take the ROM
+copy's paths off the front, and nothing else). The whole gain is the difference between
+two sets of delay figures in the tool, so the section says first what that
+difference is and what it assumes of the card.
+
+**The tool's delay data.** Timing closure is the tool's sum of cell and
+wire delays against the period. For this part (`GW5AST-LV138PG484AC1/I0`)
+GowinIDE V1.9.12.02 and later use different figures from the older tools,
+and the release note says so (RN100-1.9.12.02E, 2026-03-09: "Updated
+commercial-grade delay data for Arora V devices"; "STA selects different
+delay models according to the configured VCC of the device"). Measured on
+a small design for the same part:
+
+| tool, setting | corner the report names | flip-flop clk to Q |
+|---|---|---|
+| V1.9.11.03 Education, default | Slow 0.855V 0C C1/I0 | 0.382 ns |
+| V1.9.12.04-1, default | Slow 0.873V 0C C1/I0 | 0.344 ns |
+| V1.9.12.04-1, `set_operating_conditions -grade i -model slow -speed 0 -setup` | Slow 0.873V -40C I0 | 0.382 ns |
+| V1.9.12.04-1, core voltage set to 1.0 | Slow 0.97V 0C C1/I0 | 0.313 ns |
+
+The whole path scales the same way: the default of the newer tools is
+0.900 of the older tools' figures, which are what the newer tools call
+industrial grade at -40 C. (In two reports of this core, one by
+V1.9.12.01 and one by V1.9.12.04-1, 20 of 21 distinct LUT delays and 6 of
+7 clk-to-output delays are in that ratio.) It is not the project or the
+machine it is built on: the part number and the core voltage setting (0.9)
+have not changed since 2026-08-31, no SDC sets operating conditions, and
+the Education tool on the same Mac still gives the old figures.
+
+So every build since the move to V1.9.12.04-1 (2026-12-15, section 3o) is
+signed off at commercial grade, the 105 MHz ones included. In the older
+tools' terms this core holds about 105 MHz: section 3b gave up 110 MHz
+with V1.9.12.01, and V1.9.11.03 Education does not close it at 105
+(section 3o).
+
+**What that sign-off assumes.** A junction between 0 and 85 C and a core
+between 0.873 and 0.927 V: the reports' two corners are setup at "Slow
+0.873V 0C" and hold at "Fast 0.927V 85C" (the older tools': 0.855 and
+0.945 V). The 138K SOM's core regulator (Sipeed's schematic for
+the 30354 SOM, sheet 2: U3, a 0.6 V reference into 27 k over 47 k, 1 %)
+is set to 0.945 V, and reaches the core pins through a ferrite bead. That
+is 72 mV over the setup corner, which is the one the 115 MHz clock leans
+on, and 18 mV over the hold corner before whatever the bead drops. The
+voltage at the die under this core's load has not been metered.
+nand2mario's projects for this SOM, and Sipeed's examples from September
+2024 on (five of sixteen in the local clone), use the same part number
+and core voltage setting; Sipeed's launch examples of March and April
+2024 select `C2/I1`, the faster grade (nine), or the ES part (two). None
+sets operating conditions. Which mark the fitted
+chips carry has not been read; `C1/I0` is the slowest grade the part
+comes in.
+
+**How far the same source goes.** `3e42fe9d` with nothing but the PLL
+ratio and the period changed, three placements at each rate (slack is
+`clk_gs`'s worst, after the constraints' 0.5 ns):
+
+| `clk_gs` | steps | placements with no violation | `clk_gs` slack, ns |
+|---|---|---|---|
+| 110 MHz | 55 MHz | 3 of 3 | +0.013, +0.040, +0.292 |
+| 112.5 MHz | 56.25 MHz | 3 of 3 | +0.141, +0.083, +0.006 |
+| 115 MHz | 57.5 MHz | 3 of 3 | +0.018, +0.001, +0.056 |
+| 120 MHz | 60 MHz | 0 of 3 | -0.045, -0.229, -2.184 |
+| 125 MHz | 62.5 MHz | 0 of 3 | -0.070, -0.304, -0.430 |
+
+The placements asked for 125 MHz reached 123.9, 120.4 and 118.6 MHz, so a
+120 MHz bitstream can be had by rolling until one lands, which is not
+closure. These fifteen are experiments (`/Volumes/Storage/a2fpga_rolls/
+gs{110,1125,115,120,125}_3e42fe9d_04-1`, each with a `DO_NOT_FLASH.txt`):
+they have neither the rate report nor the scaled window below.
+
+**The change** (`b5de897b`).
+
+- `top.sv`: the PLL's multiplier is `GS_CLK_MDIV` (50 MHz x MDIV / 10),
+  23 unless `A2MEGA_GS_ACCEL_110`, `_105` or `_100` is defined (22, 21,
+  20), and `gs_accel` is told the rate (`CLK_KHZ`).
+- `gs_accel`: the one time in the accelerator that is counted in clks and
+  must stay a time, the speed rules' keyboard-micro window (section 3o:
+  19.5 us), is sized from the rate. `ADB_CLKS` is 2243 at 115 MHz (19.504
+  us), 2145 at 110, 2048 at 105 as before.
+- Telemetry word 12 carries the rate in its upper half, in units of 10
+  kHz: `2CEC057E` on a good start at 115 MHz, where it was `0000057E`.
+- Firmware (`telnetd.c`, the `gs` line): PHI2's period and high time are
+  counts of the card's clk, and are now divided by the rate the gateware
+  reports. The line ends `card clock 115.00 MHz`; for a bitstream that
+  reports none it assumes 105 MHz for accelerator gateware (right for
+  the builds of 2026-11-13 to 12-29, not for the few 110 MHz ones before
+  them) and 110 MHz for the S6 socket gateware, and says `(assumed: not
+  reported by this gateware)`. It compiles for the 1.0a5 board and
+  has not been loaded. Firmware from before this change works with the
+  new bitstream; its PHI2 figures read 4.5 % long (its constant is
+  110 MHz's, section 3's rate, and was 4.5 % short for every 105 MHz
+  build).
+- `a2mega_138b.sdc`: `clk_gs` at 8.696 ns, and the same figure in the
+  step's clock-enable limit. The fall-back rates are built against this
+  period, which over-constrains them. A build for the older tools needs
+  the define `A2MEGA_GS_ACCEL_105` and the period, waveform and limit at
+  105 MHz together; the file says so.
+
+**What follows the clock.** Everything in the socket PHY is a count of
+clks, so each time is 8.7 % shorter:
+
+| | clks | at 105 MHz | at 115 MHz | against |
+|---|---|---|---|---|
+| PH2's fall at the pin to the clk edge that registers the next address, fast mode (issue point 0, [the dashes' fix of 2026-12-05](a2mega_psram_accel_placement.md#round-6-2026-12-05-the-dashes-fix-merged-and-the-instrument-gated-out)) | 4 to 5 | 38.1 to 47.6 ns | 34.8 to 43.5 ns | earlier is the direction that cured the dashes; 3.3 to 4.1 ns earlier than any card had run. **On the card 2026-12-30 the desktop is clean** |
+| high samples in a row before a low one is a fall (`FALL_HIGH`) | 8 | 66.7 to 76.2 ns of high | 60.9 to 69.6 ns | PHI2 is high for 200 ns and more |
+| BE low before the card lets go (`BE_MIN_CLKS`) | 12 | 114.3 ns | 104.3 ns | the FPI's pulse, about 66 ns as measured |
+| PHI2 taken as stopped after (`ALIVE_BITS`) | 131,072 | 1.25 ms | 1.14 ms | a PHI2 period of about 1 us |
+| a stray high pulse on PH2 that is certain to be ignored | less than 1 | 9.52 ns | 8.70 ns | **the pulse of 2026-11-24 was never measured** |
+
+The speed rules pace on the machine's PHI2 and do not move. A loop that
+runs on the card with no socket cycle in it is 8.7 % shorter; the rules
+that exist for such loops (section 3m, section 3o) count PHI2 cycles or
+real time.
+
+**Three placements of that source: two of three.** One missed by 0.097 ns
+(two endpoints); the others had `clk_gs` at +0.010 and +0.018. With the
+experiment's three (the base source with only the ratio and the period
+changed), five of six placements at 115 MHz close, which is not the rule. Both failing endpoints were in one group that
+is no part of a step: **the PH2 sample registers into the ROM copy's clock
+enables** (`ph2_s_2` to `u_copy/rom3_o`, five levels, and to `u_copy/n`, seven;
+two thirds to three quarters of the delay routing; 56 paths of the group
+listed). The group was at
+-0.097, +0.472 and +0.053 in the three, with the copy's state into the
+near memory's data blocks (+0.130 at its worst) and into the PHY's issue
+wait (+0.272) behind it. A source change, not another placement:
+
+**The ROM copy off the one-clk front** (`e622d0d4`, and `c4b6f64f` for
+what was taken back).
+
+- `gs_accel_romcopy`: the broker's strobe, its byte and `ready_i` are
+  registered in the module, and the state machine reads those. Every
+  clock enable in the copy now hangs off registers, its own and the
+  broker's (`held`, the queue's `wbusy`), with the fall event no longer
+  in front of any. The
+  copy acts one clk later: its address moves two clks after the fall
+  event, which is the clk the PHY takes the next cycle's address at the
+  board's issue point (a recopy from fast mode), and no later. There is
+  no spare clk there, so a second register here would be a fault; a first
+  copy, a native or a paced one has one spare clk where it had two.
+  `usable_o` is one register, equal to `valid_o | (busy & was_valid)`
+  (asserted in simulation).
+- `gs_accel_broker`, `gs_accel`: the near memory's data blocks and the
+  step's write record take the write address without the flush's index
+  (`nm_dwa_o`). A flush writes tags alone, and no step ends and no data
+  block is written during one (asserted in simulation).
+- The ROM copy bench issues its reads two clks after a strobe, the PHY's
+  real minimum, where it had one.
+
+**A fourth change was made and taken back.** `e622d0d4` also made the
+PHY's fall event a register. To be in the clk it was in, that register
+has to be made a clk ahead, and so from `ph2_s[0]`: the one flop that
+samples the PH2 pin, which until then nothing but the next flop of the
+synchroniser read. Two flops that take an unsettled signal at one edge can
+take it differently, and the fall event is then seen in two clks running
+or not at all for that PHI2 fall. The equality that was asserted in
+simulation holds for ideal flops and says nothing about this; no
+placement does either. Three placements of `e622d0d4` closed and are not
+to be flashed (`/Volumes/Storage/a2fpga_rolls/gs115cand_e622d0d4_04-1`,
+`DO_NOT_FLASH.txt`). It was found by the independent check of that commit
+reading the source, not by a bench. `c4b6f64f` puts `gs_socket_phy.sv`
+back as it is in `b5de897b`, which is the PHY of every build that has run
+on a card since 2026-11-24 (when the PH2 pin stopped clocking a flop),
+with a comment saying why the event stays a gate. In the
+synthesized netlist of `c4b6f64f` the first flop has the one load again.
+The other three changes are what took the copy off the front, and they
+stay.
+
+**Built: three of three** (`a2mega_138B.gprj` from `c4b6f64f`, the
+documentation uncommitted; the two commits after it change benches only; `tools/roll_farm.sh`, GowinIDE V1.9.12.04-1,
+its default delay data). No setup or hold violation on any clock in any
+of the three; `hr_pin_check` passes in all; the same 22 "Undeclared
+symbol" and EX1998 lines (2 and 20) as the base commit, none in the
+accelerator. Slack is the
+worst listed path's, after the 0.5 ns the constraints take from the seven
+clocks that carry it:
+
+| run | build stamp | `clk_gs` | `clk_sym` | `clk_pix` | `clk_mem` | bitstream sha256 |
+|---|---|---|---|---|---|---|
+| 1 | `20261230191609` | +0.006 ns | +0.226 | +0.795 | +1.640 | `a21964f69ee8c14e...` |
+| 2 | `20261230191610` | +0.054 ns | +0.025 | +0.068 | +0.907 | `68758be911c114f4...` |
+| 3 | `20261230191611` | +0.018 ns | +0.783 | +1.297 | +1.600 | `a1cf94306a0042a9...` |
+
+Kept in `/Volumes/Storage/a2fpga_rolls/gs115cand_c4b6f64f_04-1`
+(`PROVENANCE.txt`). What sets `clk_gs` in all three is the step itself, two clks from a
+near-memory data block into the core's registers: through the ALU in runs
+2 and 3, the opcode into the microcode register in run 1. The copy is not at the front in any: the PH2 samples into the copy
++1.561 at the worst (one path listed, into the copy's new strobe
+register), the copy's state into the broker +1.105, and the copy's own
+counter +0.316 in run 3. 35,474 to 35,908 logic cells, 29,841 or 29,842
+registers (`b5de897b`: 29,834), 250 of 340 block RAMs.
+
+Three things about what "closed" means here:
+
+- `clk_gs` closes at the zero line. Its margin is the 0.5 ns of the
+  constraint and nothing beyond it, and it is a margin under the tool's
+  commercial figures: a junction of 0 to 85 C and 0.873 V or more at the
+  core (and no more than 0.927 V for the hold result).
+- The hold result is the tool's count of violated endpoints and its
+  total-negative-slack table, both zero. The constraints ask for a hold
+  listing only at the HyperRAM pads, so the reports give no design-wide
+  least hold slack, and the "hold" columns of the farm's `summary.txt`
+  are not one (`tools/roll_timing.py`; so before this change).
+- Run 2's DisplayPort clocks are thin (+0.025, +0.068). They are tail
+  values of path families that every roll of this core has, not something
+  the change made; run 3 is the one to put on a card, run 1 the second.
+
+**Simulated** (`sim/broker/run_gs_broker_sim.sh` with `BCLK` and `ISSUE`;
+the accelerator's files as in `c4b6f64f`, the benches as in `f68c8d20`):
+
+| clock | issue point | builds | runs | failed |
+|---|---|---|---|---|
+| 115 MHz | 0 (the card's) | all | 362 | 0 |
+| 115 MHz | 1 (every build before 2026-12-05) | board | 211 | 0 |
+| 110 MHz | 0 | board | 211 | 0 |
+| 105 MHz | 0 | board | 211 | 0 |
+| 105 MHz | 1 | board | 211 | 0 |
+| 100 MHz | 0 | board | 211 | 0 |
+
+1,417 runs. In all six the ROM 01 boot gives step hash `6012b76169ecc820`
+and 128,393 writes, and the ROM 3 boot `1b89f5bb141fcf3a` and 96,731: the
+same steps at every clock. The keyboard, arm, socket, ROM copy, trace and
+slot capture benches pass (the ROM copy bench as in `594c1bf9`, which
+changes that one file). Against the 1,411 runs of `c4b6f64f`'s own
+benches: 1,038 logs are the same but for the simulator's own lines, 373
+differ in the one line the bench now prints more of (a copy's summary),
+and six are the new run.
+
+What the card puts on the socket, worst over the board builds' runs at
+issue point 0 (the card's), against what the bench requires:
+
+| | limit | 105 MHz | 110 MHz | 115 MHz |
+|---|---|---|---|---|
+| address valid after PHI2 falls, latest (tADS) | 75 ns | 67.1 | 64.6 | 62.2 |
+| bank byte valid, latest (tBAS) | 75 ns | 68.1 | 65.6 | 63.2 |
+| write data valid after PHI2 rises, latest (tMDS) | 70 ns | 57.6 | 55.5 | 53.5 |
+| address held after PHI2 falls, least (tAH) | 20 ns | 48.1 | 46.4 | 44.8 |
+| bank byte held after PHI2 rises, least (tBH) | 20 ns | 43.1 | 40.3 | 40.3 |
+| write data held, least (tDHW) | 20 ns | 48.1 | 46.4 | 44.8 |
+
+Every figure is identical, run for run, to `e622d0d4`'s: the PHY going
+back changed nothing a bench can see. The least bank-byte hold is from a
+handful of special runs and lies 4.4 to 6.1 ns under the 4 clks + 10 ns
+of the rest (6.1 at 110 MHz, one run); the same kind of outlier is there
+at every clock of the suite, in different runs, and its cause was not
+found. At issue point 1 the least bank-byte hold is 40.0 ns at 115 MHz
+and 42.5 at 105; the other rows are no worse there.
+
+**What the benches did not do before, and do now** (`c4b6f64f`,
+`f68c8d20`, `594c1bf9`). Each was shown to matter with must-fail
+controls: copies of `gs_accel_romcopy.sv` with one fault put in, which
+the bench has to fail.
+
+- **A ROM copy cut short.** No bench took the copy's abort paths: a copy
+  of the module with the `usable` clear dropped on one of them passed the
+  33 broker runs it was put to and the ROM copy bench, and no run of the
+  suite cut a copy. The ROM copy bench now cuts a copy in every state it can be
+  left from (before the hold is answered, before the first read, at each
+  of the three identification reads, among the image's reads, in the
+  flush), by `ready_i` and by the broker's `held`, and runs a whole copy
+  after each. Of 28 fault copies on the abort paths all fail; 18 passed
+  when the bench cut three states by `ready_i` alone.
+- **Bytes read again.** When the expansion memory's write queue is full
+  at a strobe the copy reads that byte again, the image's last byte like
+  any other. The broker bench took a repeat of the last byte for a fault
+  (`f3_xslow` at 100 MHz, the only run that had it; the same failure on
+  `b5de897b` and with main's bench). `c4b6f64f` let it through, and with
+  it any number of reads of the last byte. Now a copy run ends with two
+  checks: the copy's own sum is the machine's ROM's, and the bytes read
+  again are as many as the strobes that found the queue full.
+- **The last byte against a full queue at every clock.** `f3_xslow` has
+  it at 100 MHz and at no other rate. `f3_xvslow` is a memory that takes
+  more than two PHI2 cycles a byte, so nearly every byte finds the queue
+  full at least once (410,000 to 511,000 repeats at 115 to 100 MHz, the
+  last byte once or twice), and the run fails if the last byte was not
+  read again. Not every byte, as this section first said: a reviewer's
+  instrumented copy counted 90 to 716 of the 262,144 taken at their first
+  strobe, and which ones depends on the phase the copy starts in. So
+  the last byte's place among the repeated ones holds at the suite's four
+  clocks as the suite stands, and a change to the cycle count before the
+  copy could move it and fail this run on a correct copier.
+- **A full queue in the ROM copy bench.** It tied the queue's flag low.
+  It now makes two copies with the queue full at chosen strobes (the
+  image's first byte, every address ending in 7, twice running at those
+  ending in 37 and at the last byte) and counts: 4 + the image + the
+  strobes that found it full, to the read.
+
+Of 12 fault copies in the image's reads and the emptying (a byte taken
+twice, a byte dropped, a read for nothing, the emptying's reads at wrong
+addresses), each fails at least one run of the broker suite. The three
+that act only when the last byte meets a full queue had nothing to act
+on in any run `c4b6f64f` had at 115 MHz; they fail `f3_xvslow`, and the
+ROM copy bench as well. (`f68c8d20`'s message counts four such. The fourth acts only in
+a second copy and fails `f3_recopy`, on a check older than this branch.)
+
+**Against `b5de897b`: one clk.** The copy acts one clk later. Where the
+end of a copy falls next to a PHI2 fall that clk shows at the socket, in
+one of two forms: the first cycle after the copy goes out at the fall + 3
+clks where it went out at fall + 2, or the copy ends one PHI2 cycle later
+behind one more idle read (a recopy ends with one more read of `FE0000`
+where there was an idle read of `FF0000`). Whether it falls there depends
+on the image, the configuration and the issue point: in the bench it does
+with the ROM 01 test ROM at issue point 0, and not with the ROM 3 test
+ROM or at issue point 1. On a card the phase of a copy's end against PHI2
+is to be taken as arbitrary. Neither form is new: in the runs that cut
+a copy and make it again, each timeline of `c4b6f64f` is, clk stamp for
+clk stamp, `b5de897b`'s with the cut at another delay. The steps taken and the write stream
+are the same (ten runs by their steps and writes, nine of the suite's runs
+pin by pin in every clk, four ROM boots by their logs: idle-cycle totals
+differ by 18 to 116 in 192,000 to 236,000).
+
+Two boundaries moved by that clk, neither widened. A copy request in the
+one clk the card becomes ready is ignored where it was taken, and one in
+the clk it stops being ready is taken and cut where it was ignored (for
+a first copy the firmware asks again). And whether a byte finds the queue full is decided
+with the queue's state in the clk after the strobe, where it was the
+strobe's clk; in the slow-memory runs at 115 MHz no decision changed.
+
+**Checked independently**, twice, by reviewers given the commits, the
+author's summary of each change and the logs, and told to take every
+claim to the source themselves; each first-round finding was then put to
+a second reviewer whose brief was to refute it and to name what the
+first had missed.
+
+- Of `e622d0d4`: no bench cutting a copy short (first round, upheld);
+  the one-flop synchroniser above and the 100 MHz bench fault (both found
+  by the second round, and put to no third). All three are what
+  `c4b6f64f` answers.
+- Of `c4b6f64f`: nothing that changes a synthesized file.
+  - *Placements.* The three results re-derived from the raw reports. The
+    constraints differ from the base commit's by the `clk_gs` period and
+    one `set_max_delay`, with no exception added or widened; the pin
+    tables are the same in every roll.
+  - *Clock crossings.* 76 signals enter `clk_gs` from outside it. In the
+    synthesized netlist of each of the three rolls all 67 first-stage
+    flops have exactly one reader, the next stage. (The scan lists 68
+    entries. The other is the PHY's `wd_again`, whose clock enable takes
+    the PLL's lock and start-up terms from outside `clk_gs` and which has
+    eight readers; the PHY differs from the base commit's by a comment
+    only.) (Roll 2's netlist kept
+    from the roll; rolls 1 and 3 synthesized again with their build
+    stamps, and roll 2 done the same way reproduces the roll's netlist
+    in every plain line but comments, the date and the source paths; the
+    encrypted IP blocks, 45,536 lines of 573,329, are encrypted afresh on
+    every run and cannot be compared). The copy's new registers read only
+    `clk_gs` registers.
+  - *Behaviour.* 1,410 of the 1,411 runs give the same log as
+    `e622d0d4`; the other is the 100 MHz run above. Against `b5de897b`,
+    the one clk above and nothing else.
+  - *Benches.* The three gaps the list above closes: the loosened
+    last-byte check, the abort paths a cut did not reach, no run at 115
+    MHz with the last byte against a full queue.
+
+**Not covered by any of the above.**
+
+- The accelerator's 38 socket pins carry no I/O delay constraint, as
+  before: the bench's socket times assume ideal pads, and the placement's
+  pad delays are in no report.
+- The hop from the first flop of a synchroniser to the second has no
+  constraint of its own. From the delay tables' floors the first flop has
+  2.3 ns or more to settle in an 8.7 ns clk; no report lists the path.
+- The PH2 filter is one-sided: a high pulse shorter than a clk in the low
+  phase is ignored, a single low sample in the high phase is a fall. So
+  before this change; the window of eight high samples is 61 to 70 ns
+  where it was 67 to 76.
+- A copy cut among the image's reads still raises the copy's write enable
+  for two clks after `busy_o` and `hold_o` have fallen (the write-enable
+  pipeline runs on). Older than this branch. The image is invalid by then
+  and the next copy writes all of it; with the ROM in the expansion
+  memory it is a write into that memory's queue after the hold was
+  dropped. The ROM copy bench does not look at the write port after a
+  cut, and no broker run cuts a copy.
+- The broker bench's step hash counts wait slots (a `WAI`'s), and a
+  one-clk shift at the pins changes neither the hash nor the step count:
+  equal hashes do not show equal pins. So before this change.
+- Things a reviewer noted that this change did not make and did not
+  touch: the PHY and the broker each keep their own sample chain of RDY
+  (one chain in the netlist; they must not be let drift apart); the PHY's
+  port comment calls `armed_i` asynchronous-safe and it is not (`top.sv`
+  passes a `clk_gs` register); the arm bits cross through combinational
+  logic; the DDR3 port's gray pointers cross unregistered.
+- No simulation here has a placement's delays in it, and none models an
+  unsettled flop.
+- The fall-back rates (`A2MEGA_GS_ACCEL_110`, `_105`, `_100`) have been
+  simulated and never synthesized.
+- Left open by a review of the two bench commits (`f68c8d20`,
+  `594c1bf9`): two readers, the second set to refute the first. Neither
+  found anything that must be fixed, and no new check failed the
+  unmodified design in any suite run either made (the second: all 65
+  copy runs of the program suite at 115 MHz and 54 of them at 100 MHz,
+  the two slow-memory runs at all eight clock and issue points, the nine
+  ROM-suite copy runs at full length at 115 MHz). What they leave, read
+  from their reports and not run again here:
+  - `f3_xvslow`'s check on the last byte (`+lastrep`) holds by phase and
+    not by construction (above). One more RDY stall next to the last
+    byte, put in by a switch in a copy of the bench, fails the
+    unmodified design on that check alone at 105 MHz; 23 other
+    placements of the stall pass, and no suite run has it. A later
+    change that shifts the cycle count before the copy can so fail this
+    run on a correct copier.
+  - That case belongs to the copier with the whole ROM in the expansion
+    memory (bench build 2g). The build this core selects splits the ROM
+    (`A2MEGA_GS_ACCEL_FAR_BRAM`, bench build 2j): its last byte goes to
+    block RAM with the queue long idle and cannot find it full. The
+    copier is one module in both.
+  - No cut-short case puts the abort in the clk of a strobe, which is
+    where a /RES puts it unless it ends a RDY-stalled cycle. The two
+    fault copies made for this end as the unmodified copier does with
+    the real PHY and broker: cover not had, and no fault shown.
+  - The ROM copy bench does not read the emptying's index. One fault
+    copy there is real (the index not cleared when the emptying begins;
+    after a /RES inside the emptying the next copy leaves near-memory
+    entries behind on the bench build without `NEAR_LINE`) and passes
+    every suite run, since no broker run cuts a copy. An index that
+    skips is caught by the broker bench's count of entries left, on
+    that one build only.
+- Found in passing and left as they are: `tb_cpu_bench.sv` does not end
+  under Verilator 5.054; `tb_gs_socket.sv` has three declarations set once
+  at time zero under Verilator 5.054, which leave one check unable to fail
+  and weaken another; `run_slotcap_sim.sh sticky` fails with two errors;
+  `gen_fast_mcode.py` no longer reproduces `mcode.sv`;
+  `tools/roll_timing.py`'s hold columns (above); `tools/roll_farm.sh`
+  keeps no synthesized netlist, and calls a tree dirty for its
+  documentation; `tools/flash.sh` as it was on this branch before the
+  merge with main took the first ESP32 on USB and had no way to name one
+  (below; main has `USB_SERIAL=` for it since `a433fa42`, the same
+  evening, and the merge brings it).
+
+**On the card.** Run 3 was written to board #2 (the 138K card, ESP32
+`90:DA:72:49:CE:08`) on 2026-12-30 at 21:00 over USB, the Apple off, at
+the first attempt and with the read-back verify. Two cards were on the
+Mac's USB (an a2p25 being flashed by other work), so the loader was
+pinned to this one's serial number through a wrapper; the branch's
+`tools/flash.sh` of that evening would by itself have taken whichever
+came first (main's takes `USB_SERIAL=`, `a433fa42`). It replaced build stamp
+`20261227234040` (the 105 MHz build of 2026-12-27, still in
+`fb_merge_0f607f8f_04-1`, and the image to go back to). The card then
+reads build stamp `20261230191611`, and telemetry word 12 `2CEC057E`:
+the gateware reports 115.00 MHz, memory ready, no queue overflow. Its
+firmware is older than this change and prints PHI2 4.5 % long (447.0 ns
+a cycle for 427.6); nothing but the print uses the figure.
+
+In the ROM 01 IIgs from about 21:15, a cold start with USB out: the
+machine starts, copies its ROM and arms. BenchmarkV2, one run (times in the
+program's ticks, whole; section 3h: about 49 to the second):
+
+| | ticks | "actual MHz" |
+|---|---|---|
+| sieve | 18 | 57.92 |
+| string sort | 50 | 58.46 |
+| floating point | 25 | 51.42 |
+| Gamm (FPE mix) | 84 | 48.96 |
+| Fibonacci | 88 | 57.88 |
+| integer math | 68 | 58.02 |
+| **average** | 333 in all | **55.44** |
+
+The 105 MHz build of record on this card gave 50.42 to 50.53 and 365.0 ticks:
+365.0 / 333 = 1.096, and 115 / 105 = 1.095. The desktop is clean, no
+dashes, at an issue point 3.3 to 4.1 ns earlier than the one that cured
+them. Read from the card at 21:19, 21:22 and 21:46: 527 and then 934 million
+socket cycles, no stall, the BE filter never tripped, fast mode (mode
+`9A`) at issue point 0; one complete ROM copy since power-up (how many tries it
+took is in the firmware's log, which was not read), its sum `7EE8` as on
+every ROM 01 start; both verify counts 0. The verify counts compare in
+paced and native modes only (the bring-up's two seconds before fast
+mode), and in this build count reads of the ROM image only: card RAM's
+mismatches are counted apart, in telemetry word 30, which was not read.
+They say nothing of the steps taken in fast
+mode, which the benchmark running to its end with the right ratios is
+the only evidence for so far.
+
+Two more, over telnet at 22:10 with the machine idle at its desktop
+(`card_paced_2026-12-30.log`, `card_recopy_2026-12-30.log` beside the
+rolls):
+
+- **Card memory at the machine's pace after fast mode.** `gs accel slow`
+  for 21.5 s (mode `8A`, about 52 million socket cycles, the last
+  addresses in banks 00 and 02), then `gs accel fast`: both verify counts
+  0 before, during and after. Every ROM-image byte the card gave in that
+  time was the byte on the socket. That is all the two counts can show
+  in this build (`VFY_RAM` 0): card RAM's mismatches go to word 30, which
+  was not read, and the E0/E1 count cannot move. (The count is live in
+  this mode: at 105 MHz on 2026-12-18 a slow round of 20 Control-Resets
+  ended at 2, unexplained, section 3o.)
+- **A recopy from fast mode, twenty times.** This is the case with no
+  spare clk (above), and no card had run it at any rate: the firmware
+  never asks for a second copy once fast mode has run, so it was asked
+  by hand (`gs set 29 0x33`, then `0x3B`: the copy bit down and up, about
+  0.8 to 1.05 s apart, the wait varied by 50 to 270 ms from one to the
+  next). Twenty of twenty: the copy count up by one each time
+  (1 to 21), the sum `7EE8` each time, mode `9A` after each, no stall,
+  no BE trip, the cycle count moving. `gs accel go` then gave the
+  bring-up back to the firmware, which adopts fast mode and writes
+  nothing.
+
+**Not yet run on the card:** warm resets (Control-Reset and
+Control-Open-Apple-Reset, under section 3o's conditions, with `gs accel
+rules off` as the control that must bring 0911 back); a cold start with
+USB in before power-on, in the power orders of 2026-11-24 (section 5);
+a soak of
+an hour or more, warm and from cold; a floppy boot under the speed
+rules; a ROM 3 machine; the firmware of this change; the core's voltage
+at the die (0.873 to 0.927 V is what the sign-off assumes). On a fault:
+read register `7E` and the counters before anything is flashed again.
+
+**Merged with main: what is built, and the build of record.** The three
+placements above are of `c4b6f64f` on its own base (`3e42fe9d`). Main
+had moved past that base in files of this project by the time the
+candidate was built, and moved in them twice more while the merges were
+being placed, so three merges were built. The last, `98dbd741`, is the
+source this change puts on main.
+
+- **Main at `bdfa63f2`** (23 commits; nine files of this project: the
+  a2p25's features behind parameters, in the bus, the memory, the
+  DisplayPort AUX channel and transmitter, the DOC's fetch cache and the
+  frame buffer). The merge (`9057a8de`, never pushed) synthesized with
+  the candidate's run 2 stamp (`20261230191610`) has that run's counts
+  in every one of the 284 instances of the synthesis report (31,963
+  LUTs, 29,841 registers, 3,333 ALUs, 236 block RAMs); the netlists
+  differ in names only (the new generate blocks' prefixes, renumbered
+  nets). Placed with the candidate's run 3 stamp it gives that run's
+  bitstream: all 36,570 data lines of the `.fs` equal, the one differing
+  line the "Created Time" comment. So the image on
+  board #2 is also a build of that merge, and those nine files add
+  nothing to this core. (The synthesized counts move with the build stamp
+  alone: `c4b6f64f` gives 32,391, 31,963 and 31,943 LUTs with its three
+  stamps. A first comparison, across two stamps, read as 283 LUTs added
+  by main and was wrong.)
+- **Main at `0147af7d`** (the fork's pull requests 106 and 107, merged at
+  23:30 and 23:37; three files of this project). `top.sv`: the
+  SuperSprite mix and its border give way to the Apple plane under the
+  ESP32 menu, which is new logic in this core. `apple_memory.sv`
+  (`SHADOW_WR_ADDR_REG`) and `hyperram_ctrl.sv` (`SHORT_ENABLES`) are
+  a2p25 timing features this core leaves at 0: the first is pruned
+  whole; the second leaves two flops in this core's controller
+  (`st_idle`, `st_xfer`, declared `syn_preserve`), each read by its own
+  next-state LUT and nothing else. With the same stamp as above (the
+  candidate's run 2, like for like): 31,905 LUTs and 29,848 registers in
+  all. Those totals are not a measure of what the two pull requests
+  added: nearly all of the 58 fewer LUTs are inside the accelerator,
+  whose sources are the same in both merges (the mapper moves logic
+  across module boundaries from one netlist to the next), and two of the
+  seven more registers are the two flops. No file under `hdl/twgs`
+  differs from this branch and the accelerator's benches compile none of
+  the three, so the 1,417 runs above are of the accelerator as merged.
+  Of the other benches run on the merged tree, eight pass
+  (`sim/apple_memory`, `sim/hyperram_ctrl`, `sim/apple_bus`, the
+  slot-capture bench, `sim/aux_interface`, `sim/doc5503`'s
+  `run_fetch_cache_ram.sh`, `sim/framebuffer_1080p`'s `run.sh` and
+  `run_wr_fifo.sh`), `run_fb_starve_sim.sh` runs to its end (it prints
+  figures and gives no verdict; no pixel word dropped) and one fails:
+  `run_osd_text_bank_sim.sh`, 8 errors in 274 checks. It fails with the
+  same count on main at `0147af7d`, `b9df9df6` and `bdfa63f2` and on this
+  branch before the merge (`fc7085d7`), in clean checkouts, so it is
+  older than this change and than the merge; it was not looked into
+  here. Three that need `iverilog` were not run, the tool not being on
+  the build machine (`sim/doc5503`'s `run.sh` and `run_fetch_cache.sh`,
+  `boards/a2mega/tests`' `psram_test_top`). `sim/hyperram_ctrl` steps the
+  controller as it was before pull request 107 beside the new one with
+  the parameter at 0 and at 1, and its list has no row for this core's
+  own parameters (`PROTOCOL` 2 with `HS_RETIME` 1); run here with them,
+  three seeds of three million clks each: no difference on any output.
+- **Main at `10633f93`** (pull requests 108 and 109, 00:05 and 00:43 on
+  2026-12-31, after the placements below; 108 has no file of this
+  project, 109 has two). `hdl/disk/hdd.sv` and `esp32_ospi_connector.sv`:
+  the a2p25's one HDD sector buffer shared by the card and the ESP32,
+  behind `DIRECT_BUF` and `HDD_DIRECT`, which this core leaves at 0. At
+  0 the card's buffer, the connector's window memory and their
+  registers move into named generate blocks and nothing else changes;
+  the SDC names nothing in either module. `sim/disk/run.sh`'s three
+  benches of the card as this core builds it pass on the merge (its ROM
+  test needs `py65`, which the build machine lacks, and was not run);
+  `run_direct.sh`, which is of the a2p25's mode, passes. No bench
+  compiles the connector's window.
+
+Three placements of the merge with `0147af7d` (`1bb27050`; the same farm
+and tool, 23:41 to 23:54): no setup or hold violation on any clock in
+any; `hr_pin_check` passes in all; the same 2 and 20 warning lines.
+Synthesized again with each run's stamp, each netlist gives the same
+list as `c4b6f64f`'s three: 67 first-stage flops with one reader, and
+the PHY's `wd_again` (above).
+
+| run | build stamp | `clk_gs` | `clk_sym` | `clk_pix` | `clk_mem` | bitstream sha256 |
+|---|---|---|---|---|---|---|
+| 1 | `20261230234134` | +0.059 ns | +0.091 | +1.071 | +1.891 | `76d0ce48c68ca30e...` |
+| 2 | `20261230234135` | +0.217 ns | +0.945 | +0.851 | +1.224 | `7a5cf9ec8c67caa2...` |
+| 3 | `20261230234136` | +0.025 ns | +0.807 | +0.335 | +1.078 | `03fc719a6befad3c...` |
+
+Kept in `/Volumes/Storage/a2fpga_rolls/gs115merge_1bb27050_04-1`
+(`PROVENANCE.txt`).
+
+Three placements of the merge with `10633f93` (`98dbd741`), with the
+same three stamps (00:45 to 01:01 on 2026-12-31): each bitstream equals
+the run above with its stamp in every data line (35,290, 36,061 and
+35,034 lines), the one differing line the "Created Time" comment. The
+timing reports give the figures of the table, the pin check the same
+margins, and the build logs differ from the runs' above in line numbers
+inside the two changed files and in times, nothing else: the same
+memories extracted, the same 2 and 20 warning lines. So the table is
+also `98dbd741`'s, and the three bitstreams are builds of both merges.
+Kept in `/Volumes/Storage/a2fpga_rolls/gs115merge_98dbd741_04-1`.
+
+Run 2 is the build of record committed with this change
+(`boards/a2mega/impl/pnr/a2mega_138B.fs`, the file of the first of the
+two farms). **It has not run on a
+card.** What ran on board #2 is run 3 of `c4b6f64f`: this accelerator at
+115 MHz without pull requests 106 and 107, that is, without the
+SuperSprite's menu change and without the HyperRAM controller's two
+added flops (the commit message of the build of record names only the
+first). The build of record before it (`bcc28711`: the SuperSprite
+change at 105 MHz) had not run on a card either, by its own commit
+message. Owed on a card with this image, beside the list above: the
+DisplayPort link coming up, and the SuperSprite under the menu.
+
 ## 4. What is verified, and what is not
 
 Verified in simulation (the broker suite, `hdl/twgs/sim/broker`):
@@ -4154,6 +4786,19 @@ Not verified, not done:
   seen is not exercised by the bench.
 
 ## 5. Building
+
+Since 2026-12-06 the accelerator is built in the full core, and the two
+accelerator-only projects below are no longer in the tree:
+
+    GPRJ=a2mega_138B.gprj tools/build.sh a2mega all
+    tools/roll_farm.sh a2mega -g a2mega_138B.gprj -n 3 -j 3 -c 3000 -o <a directory to keep>
+
+with GowinIDE V1.9.12.02 or later (section 3s: the 115 MHz clock closes
+with that generation's delay data and not with the older tools'). A lower
+clock is one define in `hdl/a2mega_138b_defines.v` (`A2MEGA_GS_ACCEL_110`,
+`_105` or `_100`); the SDC keeps the 115 MHz period for all of them.
+
+As it was, for the accelerator-only card:
 
     GPRJ=a2mega_accel_138B.gprj RESOURCE_BASELINE=none tools/build.sh a2mega all
     GPRJ=a2mega_accel_138B_trace.gprj RESOURCE_BASELINE=none tools/build.sh a2mega all   (section 3n)
