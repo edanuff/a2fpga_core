@@ -253,7 +253,10 @@ module aux_channel #(
     // roll (a2p25, 2026-12-09). Every *_CLKS parameter and every comment
     // below stays in 100 MHz cycles; the DL shifts scale them where they
     // are used. 0 = every constant exactly as before.
-    parameter MGMT_DIV_LOG2 = 0
+    parameter MGMT_DIV_LOG2 = 0,
+    // 1 = aux_interface keeps its two 32-byte FIFOs in one block RAM
+    // (aux_interface FIFO_IN_BSRAM): -512 flops, +1 BSRAM.
+    parameter AUX_FIFO_BSRAM = 0
 )(
         input        clk,
         // ready-to-send TRAINING_LANEx_SET values from afe_adjust_seq,
@@ -828,7 +831,8 @@ aux_interface #(
            // Blind mode: replies never come; don't hold `busy` 20 ms per
            // transaction (sim-caught watchdog collision). 799 ticks = 400 us.
            .REPLY_TIMEOUT_TICKS(BLIND_SINK != 0 ? 16'd799 : 16'd39999),
-           .MGMT_DIV_LOG2(MGMT_DIV_LOG2)
+           .MGMT_DIV_LOG2(MGMT_DIV_LOG2),
+           .FIFO_IN_BSRAM(AUX_FIFO_BSRAM)
        ) i_aux_interface(
            .clk         (clk),
            .debug_pmod  (debug_rx),   // {sync hits, rx bytes}

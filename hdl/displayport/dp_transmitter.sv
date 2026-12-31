@@ -157,6 +157,8 @@ module dp_transmitter #(
     // have no absolute timers on this clock, only toggle/level handshakes
     // to drp_clk (the bank scales its two boot timers itself).
     parameter        MGMT_DIV_LOG2 = 0,
+    // 1 = the AUX byte FIFOs in one block RAM (auxch/aux_interface.v)
+    parameter        AUX_FIFO_BSRAM = 0,
     parameter int BIT_WIDTH  = $clog2(H_TOTAL),
     parameter int BIT_HEIGHT = $clog2(V_TOTAL)
 )(
@@ -822,7 +824,7 @@ module dp_transmitter #(
     assign afe_phy_reinit = ~serdes_status[5] | ~serdes_status[2] | wdog_replay_req;
 
 
-    channel_management #(.MGMT_DIV_LOG2(MGMT_DIV_LOG2), .LINK_RATE_MBPS(LINK_RATE_MBPS),
+    channel_management #(.MGMT_DIV_LOG2(MGMT_DIV_LOG2), .AUX_FIFO_BSRAM(AUX_FIFO_BSRAM), .LINK_RATE_MBPS(LINK_RATE_MBPS),
                          .BLIND_SINK(BLIND_SINK),
                          .HPD_DISCONNECT_RESETS(HPD_DISCONNECT_RESETS),
                          .AFE_ADJUST(ENABLE_AFE_ADJUST),

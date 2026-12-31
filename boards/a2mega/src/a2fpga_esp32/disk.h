@@ -90,6 +90,10 @@ bool disk_backend_is_usb(void);
 
 /* True while a requested remount has not finished yet. */
 bool disk_remount_pending(void);
+/* The FPGA has gone unconfigured under a running machine (DONE low): hold the
+ * Apple in /RES until the reload's remount is done. No-op while the machine
+ * is already held, and where the FPGA owns the /RES line. */
+void disk_fpga_down(void);
 
 /* Async directory listing (all filesystem access runs in the disk task so
  * stdio/VFS state stays single-threaded). Begin posts a request for one

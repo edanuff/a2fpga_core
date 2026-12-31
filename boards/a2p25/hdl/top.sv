@@ -402,7 +402,10 @@ module top #(
         // This carrier's level shifters: sample M2B0 the way the rev-0 a2p25
         // bus did (2FF + phase count 12), not at the a2mega's Q3 edge.
         .M2B0_PHASE_SAMPLE(0),
-        .M2B0_COUNT(12)
+        .M2B0_COUNT(12),
+        // the latched address, R/W and /M2SEL through a second register, so
+        // the hop out of the I/O cells is not in the decode paths
+        .ADDR_FABRIC_STAGE(1)
     ) apple_bus (
         .clk_logic_i(clk_logic_w),
         .clk_pixel_i(clk_logic_w),    // F18A runs on clk_logic (54 MHz) — no separate pixel clock
@@ -616,7 +619,9 @@ module top #(
         hr_mem_ports[0:NUM_DDR3_PORTS-1]();
 
     apple_memory #(
-        .VGC_MEMORY(SHR_ENABLE)
+        .VGC_MEMORY(SHR_ENABLE),
+        .SHADOW_WR_PRESTORE(1),  // short push-enable path, see apple_memory
+        .SHADOW_WR_ADDR_REG(1)   // registered shadow-write address ahead of the coalescing compare
     ) apple_memory (
         .a2bus_if(a2bus_if),
         .a2mem_if(a2mem_if),
@@ -1075,6 +1080,9 @@ module top #(
             // every suite run (both modes). See ensoniq_ddr3_pipelined_design.md
             // for the 1-block scheduled-SDPB endpoint if BSRAM pressure returns.
             .DOC_BANKS_IN_BSRAM(1),   // RESOURCE AUDIT §7.5 measurement build: banks in BSRAM
+            // fetch-cache tags in the cache's own block RAM (512 flops otherwise;
+            // this device has no distributed RAM)
+            .DOC_CACHE_TAGS_IN_BSRAM(1),
             .GLU_WR_ACK_AVAIL(1)   // DDR3 CDC never pulses ready on writes
         ) sg (
             .a2bus_if(a2bus_if),
@@ -1773,7 +1781,8 @@ module top #(
         .CLK_HZ     (CLOCK_SPEED_HZ),
         .ADDR_WIDTH (21),
         .LATENCY    (6),
-        .WBUF_WORDS (4 * FB_WIDE_MERGE)   // longest write: FB_WIDE_MERGE merged 4-word pixel groups
+        .WBUF_WORDS (4 * FB_WIDE_MERGE),  // longest write: FB_WIDE_MERGE merged 4-word pixel groups
+        .SHORT_ENABLES (1)                // short read-target and command-phase enables (clk_mem timing)
     ) i_hr_ctrl (
         .clk (clk_logic_w), .clk_mem (clk_mem_w), .clk_mem_90 (clk_mem_90_w), .clk_cap (clk_mem_w),
         .rst_n (hr_rst_n_w),
@@ -1872,6 +1881,7 @@ module top #(
         .FB_READ_BURST_WORDS(8),
         .LINE_BANKS(4),            // 4 BSRAM blocks, not 8 (RESOURCE_AUDIT B3)
         .LINE_BUF_WIDE(1),         // read beats straight into a 32-bit-wide line buffer: no 16 x 32 flip-flop FIFO
+        .WR_FIFO_BEATS(1),         // write FIFO as 32-bit beats in one 1024 x 32 memory: 2 blocks, not 10
         .TEST_PATTERN(0),
         .TALL_VSCALE4(VIDEX_ENABLE), // the 216-line Videx plane scans out x4 (864 lines)
         .HDMI_H_TOTAL(DP_H_TOTAL),
@@ -1938,26 +1948,18 @@ module top #(
     // -----------------------------------------------------------------
 
     // AUDIO_RATE is declared with the filter stage above (48 kHz).
-    // 48 kHz strobe from the pixel clock via a sign-bit phase accumulator
-    // (exact for any ratio; neither pixel clock is an integer multiple of
-    // 48 kHz). The constants are the ratio in lowest terms — 135 MHz / 48 kHz
-    // = 5625 / 2, 138.857 MHz / 48 kHz = 20250 / 7 — which makes the same
-    // sign-test sequence as +48,000 / -f_pixel in 29 bits; the 29-bit carry
-    // chain was this core's worst clk_pix path (+0.33 ns, 9 logic levels,
-    // 2026-11-15) — same form as the a2mega.
-    localparam logic signed [15:0] AUD_ACC_INC = DP_H2088 ? 16'sd7      : 16'sd2;
-    localparam logic signed [15:0] AUD_ACC_DEC = DP_H2088 ? 16'sd20_250 : 16'sd5_625;
-    logic clk_audio_gen = 1'b0;
-    logic signed [15:0] aud_acc = -AUD_ACC_DEC;
-    always_ff @(posedge clk_pixel_w) begin
-        clk_audio_gen <= 1'b0;
-        if (!aud_acc[15]) begin
-            aud_acc       <= aud_acc + AUD_ACC_INC - AUD_ACC_DEC;
-            clk_audio_gen <= 1'b1;
-        end else begin
-            aud_acc <= aud_acc + AUD_ACC_INC;
-        end
-    end
+    // 48 kHz strobe from the pixel clock (exact for any ratio; neither pixel
+    // clock is an integer multiple of 48 kHz). The ratio in lowest terms is
+    // 135 MHz / 48 kHz = 5625 / 2, 138.857 MHz / 48 kHz = 20250 / 7.
+    // audio_strobe_div makes the strobe the 16-bit sign-bit accumulator made
+    // here until 2026-12-30, clock for clock (sim/audio_strobe), from two
+    // 6-bit counters: the accumulator's carry chain was the thinnest clk_pix
+    // path on some placements (+0.24 ns).
+    wire clk_audio_gen;
+    audio_strobe_div #(
+        .INC (DP_H2088 ? 7      : 2),
+        .DEC (DP_H2088 ? 20_250 : 5_625)
+    ) u_aud_strobe (.clk (clk_pixel_w), .strobe_o (clk_audio_gen));
     // Strobe relay (2026-12-11). The strobe is one flop next to the
     // accumulator, but its 33 loads are two clusters on the far side of the
     // die (the audio CDC mailbox and the DisplayPort sample buffer): one 5.2-5.5 ns net with no logic on it, the
@@ -2095,6 +2097,7 @@ module top #(
         .PIXEL_BITS       (24),      // the FIFO carries packed link bytes at 18 bpp
         .PREFILL_WORDS    (360),     // half a line
         .MGMT_DIV_LOG2    (DP_MGMT_DIV_LOG2),
+        .AUX_FIFO_BSRAM   (1),       // AUX byte FIFOs in one block RAM
         .BLIND_SINK       (0),
         .HPD_DISCONNECT_RESETS(1),
         .ENABLE_AFE_ADJUST(0),       // swing/pre-emphasis live in the SN75DP130
