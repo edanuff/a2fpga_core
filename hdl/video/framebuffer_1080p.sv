@@ -82,6 +82,15 @@ module framebuffer_1080p #(
     // (512 FF + a 16:1 x 32 mux where there is no LUT RAM). Same blocks,
     // same latency. Applies with TEST_PATTERN 0 only.
     parameter LINE_BUF_WIDE = 0,
+    // 1: the write FIFO stores 32-bit pixel pairs (and the entry's address
+    // as a fifth word) in one 1024 x 32 memory, two blocks on the GW5A,
+    // instead of 64 x 149 (five x32 primitives = ten blocks there). The
+    // write side stores each pair as it arrives, so the three-pair
+    // accumulator goes; the read side rebuilds an entry over five clocks.
+    // Entries, the full / busy thresholds and the order and contents of
+    // the writes on fb_write_port are the same; an entry reaches the port
+    // five to six clocks later, against the 19 clk a 4-word write takes.
+    parameter WR_FIFO_BEATS = 0,
     // Line-fetch deadline boost. 0 (default) = off: fetch_urgent_o stays low
     // and nothing below changes. N > 0: while the fetcher is working on a
     // line no more than N lines ahead of the one on the display,
@@ -314,7 +323,6 @@ module framebuffer_1080p #(
     // 18-bit arrays does not help: GowinSynthesis merges same-addressed
     // arrays back into one wide memory (measured 2026-11-15, RESOURCE_AUDIT
     // B1a); fewer blocks need the beat-organised restructure (B1b).
-    reg [148:0] wr_fifo [0:FIFO_DEPTH-1] /* synthesis syn_ramstyle="block_ram" */;
     reg [FIFO_ADDR_BITS:0] fifo_wr_ptr_r, fifo_rd_ptr_r;
     // Consumer-side copy of the write pointer, one cycle behind: (a) the
     // sync-read output register needs a cycle to present a just-written
@@ -443,17 +451,17 @@ module framebuffer_1080p #(
 
                             case (wr_accum_slot_r)
                                 2'd0: begin
-                                    wr_accum_r[0] <= pair;
+                                    if (WR_FIFO_BEATS == 0) wr_accum_r[0] <= pair;
                                     wr_accum_addr_r <= (frame_parity_r ? BUFFER_OFFSET : 21'd0) +
                                                        wr_line_base_r + {11'd0, wr_x_r[10:1]};
                                     wr_accum_slot_r <= 2'd1;
                                 end
                                 2'd1: begin
-                                    wr_accum_r[1] <= pair;
+                                    if (WR_FIFO_BEATS == 0) wr_accum_r[1] <= pair;
                                     wr_accum_slot_r <= 2'd2;
                                 end
                                 2'd2: begin
-                                    wr_accum_r[2] <= pair;
+                                    if (WR_FIFO_BEATS == 0) wr_accum_r[2] <= pair;
                                     wr_accum_slot_r <= 2'd3;
                                 end
                                 2'd3: begin
@@ -494,25 +502,101 @@ module framebuffer_1080p #(
         wr_accum_r[1],                                      // [63:32]   slot 1
         wr_accum_r[0]                                       // [31:0]    slot 0
     };
-    always @(posedge clk) begin
-        if (fifo_push_w)
-            wr_fifo[fifo_wr_ptr_r[FIFO_ADDR_BITS-1:0]] <= fifo_wdata_w;
-    end
+    wire [20:0]  fifo_addr_w;
+    wire [127:0] fifo_data_w;
+    wire         fifo_pop_w;
 
-    // FIFO drain to memory write port (128-bit wide write). Sync-read FWFT:
-    // the BSRAM output register always holds mem[fifo_rd_ptr_r] — the read
-    // address muxes ahead on a pop so back-to-back drains sustain one word
-    // per cycle. fifo_empty_w (from the delayed write pointer) guarantees
-    // the head register is valid before a pop is allowed.
-    reg [148:0] fifo_head_r;
-    always @(posedge clk) begin
-        fifo_head_r <= wr_fifo[fifo_pop_w ? fifo_rd_ptr_r[FIFO_ADDR_BITS-1:0] + 6'd1
-                                          : fifo_rd_ptr_r[FIFO_ADDR_BITS-1:0]];
-    end
+    generate if (WR_FIFO_BEATS == 0) begin : g_wrfifo_wide
+        reg [148:0] wr_fifo [0:FIFO_DEPTH-1] /* synthesis syn_ramstyle="block_ram" */;
+        always @(posedge clk) begin
+            if (fifo_push_w)
+                wr_fifo[fifo_wr_ptr_r[FIFO_ADDR_BITS-1:0]] <= fifo_wdata_w;
+        end
 
-    wire [20:0]  fifo_addr_w = fifo_head_r[148:128];
-    wire [127:0] fifo_data_w = fifo_head_r[127:0];
-    wire fifo_pop_w = !fifo_empty_w && fb_write_port.available;
+        // FIFO drain to memory write port (128-bit wide write). Sync-read FWFT:
+        // the BSRAM output register always holds mem[fifo_rd_ptr_r] — the read
+        // address muxes ahead on a pop so back-to-back drains sustain one word
+        // per cycle. fifo_empty_w (from the delayed write pointer) guarantees
+        // the head register is valid before a pop is allowed.
+        reg [148:0] fifo_head_r;
+        always @(posedge clk) begin
+            fifo_head_r <= wr_fifo[fifo_pop_w ? fifo_rd_ptr_r[FIFO_ADDR_BITS-1:0] + 6'd1
+                                              : fifo_rd_ptr_r[FIFO_ADDR_BITS-1:0]];
+        end
+
+        assign fifo_addr_w = fifo_head_r[148:128];
+        assign fifo_data_w = fifo_head_r[127:0];
+        assign fifo_pop_w  = !fifo_empty_w && fb_write_port.available;
+    end else begin : g_wrfifo_beats
+        // 128 entries of 8 words, addressed {pointer[6:0], word}: words 0..3
+        // are the pixel pairs, word 4 the address. The pointers count 0..127
+        // and at most 64 entries are queued, so the group being collected
+        // (at fifo_wr_ptr_r) never shares a location with a queued entry,
+        // also while the FIFO is full; a group dropped on full is simply
+        // overwritten by the next one, as the accumulator was.
+        //
+        // A pair is stored on an odd pixel, and the pixel after an odd one
+        // is even, so the clock after a pair is always free: the address,
+        // registered with slot 0, is stored then. The whole entry is in the
+        // memory by the clock its push moves fifo_wr_ptr_r, and the read
+        // side starts on it no earlier than the clock after
+        // fifo_wr_ptr_d1_r follows, so no word is read as it is written.
+        wire        pair_we_w = fb_we_r && !frame_pending_r && !frame_start_w && wr_x_r[0];
+        reg         addr_pend_r = 1'b0;
+        reg  [6:0]  addr_ent_r;
+        always @(posedge clk) begin
+            addr_pend_r <= pair_we_w && (wr_accum_slot_r == 2'd0);
+            addr_ent_r  <= fifo_wr_ptr_r;
+        end
+        wire        m_we_w    = pair_we_w || addr_pend_r;
+        wire [9:0]  m_waddr_w = pair_we_w ? {fifo_wr_ptr_r, 1'b0, wr_accum_slot_r}
+                                          : {addr_ent_r, 3'd4};
+        wire [31:0] m_wdata_w = pair_we_w ? {rgb666_to_565(wr_pixel_data_w), wr_pixel_even_r}
+                                          : {11'd0, wr_accum_addr_r};
+
+        // Read side: ld_r 0 = nothing loaded, 1..4 = a word arriving each
+        // clock (address, pairs 0..2), 5 = entry complete, pair 3 held on
+        // the memory's output register. A pop starts the next entry's load
+        // in the same clock.
+        reg  [2:0]  ld_r = 3'd0;
+        reg  [20:0] head_addr_r;
+        reg  [95:0] head_lo_r;
+        wire [31:0] m_q_w;
+        wire        head_valid_w = (ld_r == 3'd5);
+        assign fifo_pop_w = head_valid_w && fb_write_port.available;
+        wire [6:0]  ld_ent_w  = fifo_rd_ptr_r + {6'd0, fifo_pop_w};
+        wire        ld_start_w = (ld_r == 3'd0 || fifo_pop_w) && (fifo_wr_ptr_d1_r != ld_ent_w);
+        wire        m_re_w    = ld_start_w || (ld_r >= 3'd1 && ld_r <= 3'd4);
+        wire [9:0]  m_raddr_w = ld_start_w ? {ld_ent_w, 3'd4}
+                                           : {fifo_rd_ptr_r, 1'b0, ld_r[1:0] - 2'd1};
+        always @(posedge clk or negedge rst_n_clk) begin
+            if (!rst_n_clk) begin
+                ld_r <= 3'd0;
+            end else begin
+                if (ld_start_w)                    ld_r <= 3'd1;
+                else if (fifo_pop_w)               ld_r <= 3'd0;
+                else if (ld_r >= 3'd1 && ld_r <= 3'd4) ld_r <= ld_r + 3'd1;
+            end
+        end
+        always @(posedge clk) begin
+            case (ld_r)
+                3'd1: head_addr_r      <= m_q_w[20:0];
+                3'd2: head_lo_r[31:0]  <= m_q_w;
+                3'd3: head_lo_r[63:32] <= m_q_w;
+                3'd4: head_lo_r[95:64] <= m_q_w;
+                default: ;
+            endcase
+        end
+
+        fb_wr_fifo_ram u_ram (
+            .clk (clk),
+            .we_i (m_we_w), .waddr_i (m_waddr_w), .wdata_i (m_wdata_w),
+            .re_i (m_re_w), .raddr_i (m_raddr_w), .rdata_o (m_q_w)
+        );
+
+        assign fifo_addr_w = head_addr_r;
+        assign fifo_data_w = {m_q_w, head_lo_r};
+    end endgenerate
 
     always @(posedge clk or negedge rst_n_clk) begin
         if (!rst_n_clk) begin
@@ -1683,4 +1767,23 @@ module framebuffer_1080p #(
     assign g_o = final_rgb_w[15:8];
     assign b_o = final_rgb_w[7:0];
 
+endmodule
+
+// The beat-organised write FIFO's memory (WR_FIFO_BEATS): 1024 x 32, one
+// registered read, two blocks on the GW5A. Never read and written at the
+// same address in one clock (see g_wrfifo_beats).
+module fb_wr_fifo_ram (
+    input  wire        clk,
+    input  wire        we_i,
+    input  wire [9:0]  waddr_i,
+    input  wire [31:0] wdata_i,
+    input  wire        re_i,
+    input  wire [9:0]  raddr_i,
+    output reg  [31:0] rdata_o
+);
+    reg [31:0] mem [0:1023] /* synthesis syn_ramstyle="block_ram" */;
+    always @(posedge clk) begin
+        if (we_i) mem[waddr_i] <= wdata_i;
+        if (re_i) rdata_o <= mem[raddr_i];
+    end
 endmodule

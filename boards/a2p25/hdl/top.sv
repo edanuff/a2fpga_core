@@ -1876,6 +1876,7 @@ module top #(
         .FB_READ_BURST_WORDS(8),
         .LINE_BANKS(4),            // 4 BSRAM blocks, not 8 (RESOURCE_AUDIT B3)
         .LINE_BUF_WIDE(1),         // read beats straight into a 32-bit-wide line buffer: no 16 x 32 flip-flop FIFO
+        .WR_FIFO_BEATS(1),         // write FIFO as 32-bit beats in one 1024 x 32 memory: 2 blocks, not 10
         .TEST_PATTERN(0),
         .TALL_VSCALE4(VIDEX_ENABLE), // the 216-line Videx plane scans out x4 (864 lines)
         .HDMI_H_TOTAL(DP_H_TOTAL),
