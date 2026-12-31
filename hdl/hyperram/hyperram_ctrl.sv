@@ -292,7 +292,24 @@ module hyperram_ctrl #(
     // 0 always comes from wdata). A power of two, <= 16. The buffer is
     // flip-flops with a WBUF_WORDS:1 read mux, so a board whose longest
     // write is 4 words (no merged wide writes) passes 4: 12 entries fewer.
-    parameter WBUF_WORDS      = 16
+    parameter WBUF_WORDS      = 16,
+    // 1 = short enables for the read-target registers (rd_dat_ck, rd_ck_last,
+    // lat2x) and for the command phase. Three things change, none visible
+    // outside the controller:
+    //   - the FSM state they and the latency sample decode comes from two
+    //     dedicated flops (st_idle / st_xfer) instead of state[1:0];
+    //   - they take their request-time values on every S_IDLE cycle, not
+    //     only on the accept cycle. Nothing reads them in S_IDLE and the
+    //     accept cycle still loads the same c_* values, so the pending-
+    //     request compare leaves their enables.
+    //   - the command-phase tests of the cycle counter (cyc >= CA0 and
+    //     cyc == CA0 + 1 / 2 / 3) read a one-hot shift register started at
+    //     the accept (cy_oh / cy_ge below) instead of comparing cyc.
+    // The target enable was six LUT levels from the state register on the
+    // a2p25 (2026-12-30: +0.403 / +0.419 ns in two rolls of twelve, 9.26 ns
+    // clock); with that gone the cyc compares in front of the 16 output-data
+    // flops' enable were next (+0.430 ns, one II roll of six).
+    parameter SHORT_ENABLES  = 0
 ) (
     input  wire                      clk,
     input  wire                      clk_mem,
@@ -520,6 +537,20 @@ module hyperram_ctrl #(
     logic         xf_cap = 1'b0 /* synthesis syn_preserve = 1 */;   // capture logic
     logic         xf_tim = 1'b0 /* synthesis syn_preserve = 1 */;   // cycle flags
     logic         rdx    = 1'b0;     // state == S_XFER && !in_ca && !x_we
+    // SHORT_ENABLES: one-hot copies of two states, written wherever state is
+    logic         st_idle = 1'b0 /* synthesis syn_preserve = 1 */;  // state == S_IDLE
+    logic         st_xfer = 1'b0 /* synthesis syn_preserve = 1 */;  // state == S_XFER
+    wire          is_xfer = (SHORT_ENABLES != 0) ? st_xfer : (state == S_XFER);
+    // SHORT_ENABLES: cy_oh[i] = (cyc == i) while in S_XFER, i < CS_LEAD + 4:
+    // bit 0 is set at the accept (cyc <= 0) and the vector shifts with every
+    // S_XFER cycle, as cyc counts. cy_ge = (cyc >= CA0).
+    localparam integer NCY = CS_LEAD + 4;
+    logic [NCY-1:0] cy_oh = '0;
+    logic         cy_ge  = 1'b0;
+    wire          cyc_ge_ca0 = (SHORT_ENABLES != 0) ? cy_ge              : (cyc >= CA0);
+    wire          cyc_is_ca1 = (SHORT_ENABLES != 0) ? cy_oh[CS_LEAD + 1] : (cyc == CA0 + 8'd1);
+    wire          cyc_is_ca2 = (SHORT_ENABLES != 0) ? cy_oh[CS_LEAD + 2] : (cyc == CA0 + 8'd2);
+    wire          cyc_is_ca3 = (SHORT_ENABLES != 0) ? cy_oh[CS_LEAD + 3] : (cyc == CA0 + 8'd3);
     logic         req_seen;
     logic         x_we, x_reg, x_cal, x_probe, x_xc_r, x_det_r;
     wire          x_xc  = XC_EN && x_xc_r;   // Xccela framing / boot probe for this
@@ -639,6 +670,8 @@ module hyperram_ctrl #(
     // state machine itself covers tRWR (GAP_LOAD = 0) and the counter is
     // compiled out of the request-accept condition.
     wire          gap_ok     = (GAP_LOAD == 0) || (gap_cnt == 4'd0);
+    wire          tgt_ld     = (SHORT_ENABLES != 0) ? st_idle
+                                                     : (state == S_IDLE && req_tgl != req_seen && gap_ok);
 
     // ---- Read capture (combinational next step) ----
     // Per clk_mem cycle the IDDR gives the rising sample (earlier) then
@@ -759,6 +792,7 @@ module hyperram_ctrl #(
             if (por_cnt == 18'(POR_CYCLES)) begin
                 por_done_m <= 1'b1;
                 state      <= S_IDLE;
+                st_idle    <= 1'b1;
             end else begin
                 por_cnt <= por_cnt + 18'd1;
             end
@@ -781,10 +815,8 @@ module hyperram_ctrl #(
                 // start from their clk-side values; everything static is
                 // read from the c_* registers directly.
                 end_m1      <= c_end_m1;
-                rd_dat_ck   <= c_rd_dat_ck;
+                // rd_dat_ck / rd_ck_last / lat2x: loaded after the case
                 rd_ck_more  <= 1'b1;
-                rd_ck_last  <= c_rd_ck_last;
-                lat2x       <= c_lat2x0;
                 lat_known   <= c_lat_known0;
                 in_ca       <= 1'b1;
                 w_tail      <= 1'b0;
@@ -804,6 +836,8 @@ module hyperram_ctrl #(
                 ck_cnt      <= 8'd0;
                 cyc         <= 8'd0;
                 cyc_p1      <= 8'd1;
+                cy_oh       <= NCY'(1);
+                cy_ge       <= (CS_LEAD == 0);
                 xf_cap      <= 1'b1;
                 xf_tim      <= 1'b1;
                 rdx         <= 1'b0;
@@ -813,15 +847,19 @@ module hyperram_ctrl #(
                 rd_pad      <= 1'b0;
                 lat_ca      <= 1'b0;
                 state       <= S_XFER;
+                st_idle     <= 1'b0;
+                st_xfer     <= 1'b1;
             end
         end
 
         S_XFER: begin
             cyc    <= cyc + 8'd1;
             cyc_p1 <= cyc_p1 + 8'd1;
+            cy_oh  <= cy_oh << 1;
+            if (CS_LEAD != 0 && cy_oh[(CS_LEAD != 0) ? CS_LEAD - 1 : 0]) cy_ge <= 1'b1;
             p_cs_n <= 1'b0;
 
-            if (cyc == CA0 + 8'd2) begin
+            if (cyc_is_ca2) begin
                 in_ca <= 1'b0;
                 rdx   <= !x_we;             // x_we covers register writes
             end
@@ -830,20 +868,20 @@ module hyperram_ctrl #(
                 // ---- Command / address ----
                 p_dq_oe   <= 1'b1;
                 p_rwds_oe <= 1'b0;
-                if (cyc >= CA0) begin
+                if (cyc_ge_ca0) begin
                     p_ck_en <= 1'b1;
                     ck_cnt  <= ck_cnt + 8'd1;
                 end
-                if (cyc == CA0 + 8'd1) begin
+                if (cyc_is_ca1) begin
                     p_dq_r <= c_ca[31:24]; p_dq_f <= c_ca[23:16];
-                end else if (cyc == CA0 + 8'd2) begin
+                end else if (cyc_is_ca2) begin
                     p_dq_r <= c_ca[15:8];  p_dq_f <= c_ca[7:0];
                 end else begin
                     p_dq_r <= c_ca[47:40]; p_dq_f <= c_ca[39:32];
                 end
             end else if (x_reg) begin
                 // ---- Register write: one data clock right after CA ----
-                if (cyc == CA0 + 8'd3) begin
+                if (cyc_is_ca3) begin
                     p_dq_oe <= 1'b1;
                     p_dq_r  <= c_regdata[15:8];
                     p_dq_f  <= c_regdata[7:0];
@@ -863,6 +901,8 @@ module hyperram_ctrl #(
                     mism_m     <= 1'b0;
                     done_tgl_m <= ~done_tgl_m;
                     state      <= S_IDLE;
+                    st_idle    <= 1'b1;
+                    st_xfer    <= 1'b0;
                     xf_cap     <= 1'b0;
                     xf_tim     <= 1'b0;
                 end
@@ -903,6 +943,8 @@ module hyperram_ctrl #(
                     mism_m     <= 1'b0;
                     done_tgl_m <= ~done_tgl_m;
                     state      <= S_IDLE;
+                    st_idle    <= 1'b1;
+                    st_xfer    <= 1'b0;
                     xf_cap     <= 1'b0;
                     xf_tim     <= 1'b0;
                 end
@@ -923,6 +965,8 @@ module hyperram_ctrl #(
                 mism_m     <= !x_xc && rd_started && !rd_pad && (obs2x != lat_ca);
                 done_tgl_m <= ~done_tgl_m;
                 state      <= S_IDLE;
+                st_idle    <= 1'b1;
+                st_xfer    <= 1'b0;
                 xf_cap     <= 1'b0;
                 xf_tim     <= 1'b0;
                 if (x_probe && rd_started && !rd_pad && !obs2x &&
@@ -933,8 +977,24 @@ module hyperram_ctrl #(
             end
         end
 
-        default: state <= S_POR;
+        default: begin
+            state   <= S_POR;
+            st_idle <= 1'b0;
+            st_xfer <= 1'b0;
+        end
         endcase
+
+        // ---- this transaction's read targets, request-time values ----
+        // Out of the case so the enable is tgt_ld. SHORT_ENABLES = 0: the
+        // S_IDLE accept condition, as when these three were in the case.
+        // 1: every S_IDLE cycle (see the parameter). Ahead of the rdx /
+        // latency-sample blocks, which never run in S_IDLE, and after the
+        // capture block's Xccela trim, which needs xf_cap (clear in S_IDLE).
+        if (tgt_ld) begin
+            rd_dat_ck  <= c_rd_dat_ck;
+            rd_ck_last <= c_rd_ck_last;
+            lat2x      <= c_lat2x0;
+        end
 
         // ---- Memory read (S_XFER after the CA, not a write) ----
         // Out of the case so its decode is the rdx flop. Still ahead of the
@@ -971,6 +1031,7 @@ module hyperram_ctrl #(
                     p_cs_n  <= 1'b1;
                     gap_cnt <= 4'(GAP_LOAD);
                     state   <= S_DRAIN;
+                    st_xfer <= 1'b0;
                     rdx     <= 1'b0;
                 end
             end
@@ -997,7 +1058,7 @@ module hyperram_ctrl #(
         // ---- latency sample (RWDS during CA) ----
         // After the FSM so a 2x decision overrides a same-cycle w_lt_end
         // clear from the last 1x latency clock.
-        if (state == S_XFER && !x_reg && !x_xc && m_lat_smp) begin
+        if (is_xfer && !x_reg && !x_xc && m_lat_smp) begin
             lat_ca <= lat_smp;
             if (!lat_known) begin
                 lat2x      <= lat_smp;
@@ -1019,6 +1080,8 @@ module hyperram_ctrl #(
 
         if (!rst_n_m) begin
             state      <= S_POR;
+            st_idle    <= 1'b0;
+            st_xfer    <= 1'b0;
             xf_cap     <= 1'b0;
             xf_tim     <= 1'b0;
             rdx        <= 1'b0;

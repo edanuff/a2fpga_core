@@ -37,7 +37,18 @@ module apple_memory #(
     // address decode and the coalescing compare, then enables about 20 flops
     // and not the whole 16 x 57 array. The a2p25 passes 1: that path put one
     // place-and-route roll in three under its +0.5 ns bar (2026-12-29).
-    parameter SHADOW_WR_PRESTORE = 0
+    parameter SHADOW_WR_PRESTORE = 0,
+    // 1 = the shadow write's memory address, byte enables and "this cycle is
+    // a shadow write" decode are registered every clock, and the data strobe
+    // uses the registered copies. The bus address, R/W, /M2SEL, M2B0 and the
+    // soft switches behind them are all settled many clocks before the data
+    // strobe (the address is sampled in PHI1, the strobe is late in PHI0), so
+    // the copies hold the same values the strobe clock would compute. It cuts
+    // the bus registers, the address decode and the unified-address adder off
+    // the front of the coalescing compare (ten LUT levels to the slot enables
+    // on the a2p25 II variant, 2026-12-31: +0.126 / +0.175 ns in two rolls of
+    // six). Bus data is not registered. The a2p25 passes 1.
+    parameter SHADOW_WR_ADDR_REG = 0
 ) (
     a2bus_if.slave a2bus_if,
     a2mem_if.master a2mem_if,
@@ -310,13 +321,27 @@ module apple_memory #(
     // osd_text_bank_mux in top.sv and never reach this module. A board that
     // routes bank-1 reads here must add bank encoding first, or they hit
     // unwritten memory.
-    wire [20:0] write_addr = is_text_write ?
+    wire [20:0] write_addr_c = is_text_write ?
         {6'b0, a2bus_if.addr[15:1]} : unified_write_addr;
-    wire [3:0]  write_byte_en = is_text_write ?
+    wire [3:0]  write_byte_en_c = is_text_write ?
         4'(1 << {a2bus_if.addr[0], aux_mem_r || a2bus_if.m2b0}) : unified_byte_en;
-
-    wire write_en = write_strobe && !a2bus_if.m2sel_n &&
+    wire        write_sel_c = !a2bus_if.rw_n && !a2bus_if.m2sel_n &&
         (is_text_write || is_unified_write);
+
+    // SHADOW_WR_ADDR_REG: copies taken every clock (see the parameter)
+    reg [20:0] write_addr_q;
+    reg [3:0]  write_byte_en_q;
+    reg        write_sel_q = 1'b0;
+    always @(posedge a2bus_if.clk_logic) begin
+        write_addr_q    <= write_addr_c;
+        write_byte_en_q <= write_byte_en_c;
+        write_sel_q     <= write_sel_c;
+    end
+    wire [20:0] write_addr    = (SHADOW_WR_ADDR_REG != 0) ? write_addr_q    : write_addr_c;
+    wire [3:0]  write_byte_en = (SHADOW_WR_ADDR_REG != 0) ? write_byte_en_q : write_byte_en_c;
+
+    wire write_en = (SHADOW_WR_ADDR_REG != 0) ? (a2bus_if.data_in_strobe && write_sel_q)
+                                              : (a2bus_if.data_in_strobe && write_sel_c);
 
     // Shadow write FIFO — replaces the single-slot deferral, which LOST
     // writes in two collision cases (the cause of permanently wrong/dropped

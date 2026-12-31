@@ -8,6 +8,8 @@
 // A third pair runs with coalescing off (SHADOW_WR_COALESCE = 0).
 `timescale 1ns/1ps
 module tb_prestore_equiv;
+    parameter PRESTORE = 1;   // dut_b's options (run.sh builds every combination)
+    parameter ADDR_REG = 1;
     reg clk = 0; always #9.259 clk = ~clk;
     reg rst_n = 0;
     integer seed = 7;
@@ -70,7 +72,8 @@ module tb_prestore_equiv;
             end
         end
 
-        apple_memory #(.VGC_MEMORY(1), .SHADOW_WR_COALESCE(g == 0), .SHADOW_WR_HOLD(24),
+        // dut_a: the module from a git revision (run.sh), options off
+        apple_memory_old #(.VGC_MEMORY(1), .SHADOW_WR_COALESCE(g == 0), .SHADOW_WR_HOLD(24),
                        .SHADOW_WR_PRESTORE(0)) dut_a (
             .a2bus_if(bus_a), .a2mem_if(mem_a), .main_mem_if(wr_a), .video_mem_if(rd_a),
             .video_reset_n_i(rst_n), .video_address_i(v_addr), .video_bank_i(v_bank), .video_rd_i(v_rd),
@@ -82,7 +85,7 @@ module tb_prestore_equiv;
             .dbg_wr_sel_cnt_o(c0_a), .dbg_wr_e1_cnt_o(c1_a), .dbg_wr_push_cnt_o(c2_a),
             .dbg_wr_noe1_hi_cnt_o(c3_a), .dbg_text_ss_o(ss_a));
         apple_memory #(.VGC_MEMORY(1), .SHADOW_WR_COALESCE(g == 0), .SHADOW_WR_HOLD(24),
-                       .SHADOW_WR_PRESTORE(1)) dut_b (
+                       .SHADOW_WR_PRESTORE(PRESTORE), .SHADOW_WR_ADDR_REG(ADDR_REG)) dut_b (
             .a2bus_if(bus_b), .a2mem_if(mem_b), .main_mem_if(wr_b), .video_mem_if(rd_b),
             .video_reset_n_i(rst_n), .video_address_i(v_addr), .video_bank_i(v_bank), .video_rd_i(v_rd),
             .video_data_o(vd_b), .video_ready_o(vr_b),
