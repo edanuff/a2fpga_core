@@ -65,7 +65,7 @@
 //    a bus-turnaround pulse around the sample edge, not a DMA-only level.
 //    A 4 MHz-grade 65816 (tBVD 60 ns) drives straight through it and the
 //    FPI is built for that, so the PHY ignores BE lows shorter than
-//    BE_MIN_CLKS (~110 ns).  A sustained BE low tri-states only what a
+//    BE_MIN_CLKS (12 clks: 100 ns at 120 MHz).  A sustained BE low tri-states only what a
 //    65816 tri-states: the address/RWB shifters and our data DRIVE; the
 //    receive path is never gated (the core samples at the fall).  The
 //    core keeps running, as a real 65816 does.
@@ -109,7 +109,7 @@
 module gs_socket_phy #(
     parameter int OUT_DELAY  = 2,   // clks after the synchronised fall before core outputs are sampled
     parameter int RISE_HOLD  = 1,   // extra clks the bank byte is held after the synchronised rise
-    parameter int BE_MIN_CLKS = 12, // BE low shorter than this (~110 ns) is the FPI's per-cycle turnaround pulse: ignored
+    parameter int BE_MIN_CLKS = 12, // BE low shorter than this (100 ns at 120 MHz) is the FPI's per-cycle turnaround pulse: ignored
     parameter int ALIVE_BITS = 17,  // no PH2 fall for 2^ALIVE_BITS clks => not alive
     parameter bit CORE_SUBST = 1'b1,// 1 = substitute internal cycles aimed at I/O space here (S6: the core's
                                     // outputs come straight in); 0 = the caller already did (gs_accel_broker)

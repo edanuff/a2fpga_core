@@ -7,7 +7,7 @@
 module tb_gs_trace;
     localparam int AW = 13, N = 1 << AW;
     logic clk = 0, rst_n = 0;
-    always #4.348 clk = ~clk;   // 115 MHz
+    always #4.166 clk = ~clk;   // 120 MHz
 
     logic        run = 1, issue_evt = 0, fall_evt = 0;
     logic [23:0] a = 0;

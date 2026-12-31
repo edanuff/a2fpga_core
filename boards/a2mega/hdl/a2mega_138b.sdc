@@ -101,20 +101,27 @@ set_clock_uncertainty 0.5 -setup -from [get_clocks {clk_mem_90}]
 // OUT_DELAY 1 and its paths are constrained in the S7 block below.)
 // ---------------------------------------------------------------------
 create_clock -name gs_ph2 -period 349.0 -waveform {209.4 349.0} [get_ports {gs_ph2}]
-// 115 MHz accelerator clock (top.sv GS_CLK_MDIV 23; 57.5 MHz steps) since
-// 2026-12-30.  This period is also the constraint of the fall-back rates
-// (A2MEGA_GS_ACCEL_110 / _105 / _100), which it over-constrains.  It closes
-// under the tool's commercial-grade delay data (GowinIDE V1.9.12.02 and
-// later: junction 0-85 C, core >= 0.873 V); the industrial-grade figures
-// the older tools used for this part hold about 105 MHz.  To build for
-// those, BOTH change together: the define A2MEGA_GS_ACCEL_105 in
-// hdl/a2mega_138b_defines.v (the PLL), and here period 9.524, waveform
-// {0 4.762} and the max delay below 9.524.  The period alone, with the PLL
-// left at 115 MHz, would sign off a clock the design does not run at.
-// (boards/a2mega/docs/gs_socket_s7_accel_only_build.md, section 3s)
-create_clock -name clk_gs -period 8.696 -waveform {0 4.348} [get_pins {i_gs_pll/u_pll/PLL_inst/CLKOUT0}]
+// 120 MHz accelerator clock (top.sv GS_CLK_MDIV 24; 60 MHz steps).  The
+// builds from 2026-12-30 had 115 MHz here (period 8.696).  This period is
+// also the constraint of the fall-back rates (A2MEGA_GS_ACCEL_115 / _110 /
+// _105 / _100), which it over-constrains.  It is a period for the tool's
+// commercial-grade delay data (GowinIDE V1.9.12.02 and later: junction
+// 0-85 C, core >= 0.873 V); the industrial-grade figures the older tools
+// used for this part hold about 105 MHz.  To build a fall-back rate at its
+// own period, BOTH change together: the define in
+// hdl/a2mega_138b_defines.v (the PLL), and here the period, the waveform
+// and the max delay below.  For 115 MHz that is A2MEGA_GS_ACCEL_115 with
+// period 8.696, waveform {0 4.348} and max delay 8.696; for the older delay
+// data, A2MEGA_GS_ACCEL_105 with 9.524, {0 4.762} and 9.524.  The period
+// alone, with the PLL left at 120 MHz, would sign off a clock the design
+// does not run at.
+// (boards/a2mega/docs/gs_socket_s7_accel_only_build.md, sections 3s and 3t)
+create_clock -name clk_gs -period 8.333 -waveform {0 4.167} [get_pins {i_gs_pll/u_pll/PLL_inst/CLKOUT0}]
 set_clock_groups -asynchronous -group [get_clocks {gs_ph2}] -group [get_clocks {clk_gs}] -group [get_clocks {clk}] -group [get_clocks {clk_logic clk_mem clk_mem_90}] -group [get_clocks {refclk135}] -group [get_clocks {clk_pix}] -group [get_clocks {clk_sym}] -group [get_clocks {cm_life}] -group [get_clocks {clk_pixel}] -group [get_clocks {clk4x}] -group [get_clocks {clk1x}]
-set_clock_uncertainty 0.5 -setup -from [get_clocks {clk_gs}]
+// 0.65 ns here, against the 0.5 ns of the other fabric clocks: the placer stops at
+// the line it is given, and asked for exactly 0.5 it leaves this clock's paths at
+// 0.5 or misses it now and then.  Reported clk_gs slack is after the 0.65.
+set_clock_uncertainty 0.65 -setup -from [get_clocks {clk_gs}]
 
 // ---------------------------------------------------------------------
 // S7 accelerator exceptions (hdl/accel_only/accel_only_138b.sdc, verbatim:
@@ -163,7 +170,7 @@ set_multicycle_path 1 -hold  -end -from [get_regs {u_acc/u_brk/irq_h* u_acc/u_br
 
 // ---- (stated, not relaxed) the core's clock enable is one gate behind registers,
 // and reaches the core in one clk (= the clk_gs period above)
-set_max_delay 8.696 -from [get_regs {u_acc/u_brk/ce_c* u_acc/u_brk/ce_r* u_acc/u_brk/fa_c* u_acc/u_brk/fb_c* u_acc/u_brk/fh_c* u_acc/u_brk/fx_c*}] -to [get_regs {u_acc/u_cpu/* u_acc/u_cpu/MCode/* u_acc/u_cpu/AddrGen/*}]
+set_max_delay 8.333 -from [get_regs {u_acc/u_brk/ce_c* u_acc/u_brk/ce_r* u_acc/u_brk/fa_c* u_acc/u_brk/fb_c* u_acc/u_brk/fh_c* u_acc/u_brk/fx_c*}] -to [get_regs {u_acc/u_cpu/* u_acc/u_cpu/MCode/* u_acc/u_cpu/AddrGen/*}]
 
 // ---- the full decode of a step: from the step registers (and the memory-map
 // switches, which change three clks and more before it is used) to its registered
@@ -307,6 +314,10 @@ set_output_delay -clock clk_mem -max -9.259 [get_ports {hr_ck hr_cs_n hr_dq[*] h
 set_output_delay -clock clk_mem -min 0 [get_ports {hr_ck hr_cs_n hr_dq[*] hr_rwds}]
 
 report_timing -setup -max_paths 400 -max_common_paths 1
+// the 200 least hold slacks of the design, one per endpoint (a clock that is
+// not among them is bounded by the last row); without this line the only
+// hold list in the report is the PSRAM pins' below
+report_timing -hold -max_paths 200 -max_common_paths 1
 // the PSRAM output pins, both corners, read by tools/hr_pin_check.py
 // (4 paths per pin: a DQ/RWDS pin's least-delay path is its tristate enable
 // (ODDR Q1 -> buffer OE), not its data; the script keeps the Q0 data paths)

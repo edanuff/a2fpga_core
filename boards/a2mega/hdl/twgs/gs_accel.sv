@@ -239,7 +239,8 @@ module gs_accel #(
     // (NOT_SEEN 345 / 476 with dashes at 1, 0 and a clean desktop at 0).  The FPI decides
     // FAST or SYNC at a 14M tick (~70 ns) in PH2's 140 ns low phase, less PH2's own delay; the
     // PHY's tADS at the socket is ~66 ns at 1 by the Sim 1 bench at 108 MHz - 62.2 ns at 1 and
-    // 53.5 ns at 0 by the board-configuration bench at 115 MHz - (G65SC816 4 MHz grade: 75 ns,
+    // 53.5 ns at 0 by the board-configuration bench at 115 MHz, 60.0 and 51.7 ns at 120 MHz -
+    // (G65SC816 4 MHz grade: 75 ns,
     // which this FPI does not grant).  A native step needs ADDR_CLKS (2) clks to present its
     // request, so 0 is clamped to 1 there.
     wire [3:0]   phy_oe_w;
@@ -430,7 +431,7 @@ module gs_accel #(
         else        issue_q <= issue_evt;
     end
     // (the keyboard micro's window: 19.5 us in clks, rounded up - 2048 at 105 MHz, the count the
-    // warm-reset fix was verified with on the board, 2145 at 110, 2243 at 115)
+    // warm-reset fix was verified with on the board, 2145 at 110, 2243 at 115, 2340 at 120)
     localparam int ADB_CLKS = (CLK_KHZ * 195 + 9999) / 10000;
     gs_accel_rules #(.ADB_CLKS(ADB_CLKS)) u_rules (
         .clk(clk), .rst_n(rst_n), .cpu_rst_n_i(cpu_rst_n), .en_i(cfg_rules_i),

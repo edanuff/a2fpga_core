@@ -178,10 +178,10 @@ static void gs_dump(int fd)
     if (per) {
         /* The counters are clks of the sequencer clock per 256 cycles.  Its rate, in 10 kHz:
          * accelerator gateware (signature byte at 14) reports it in telemetry word 12 [31:16]
-         * since 2026-12-30 (115 MHz); in the builds of 2026-11-13 to 12-29 the upper half
-         * reads 0 and the clock was 105 MHz, which is what is assumed for a 0 (the few
-         * accelerator builds before 11-13 ran at 110).  The S6 socket gateware has no such
-         * word and ran at 110 MHz. */
+         * since 2026-12-30 (115 MHz then, 120 MHz from 2026-12-31); in the builds of 2026-11-13
+         * to 12-29 the upper half reads 0 and the clock was 105 MHz, which is what is assumed
+         * for a 0 (the few accelerator builds before 11-13 ran at 110).  The S6 socket gateware
+         * has no such word and ran at 110 MHz. */
         bool     acc = (r[14] == 0x5A);
         unsigned rate = acc ? 10500 : 11000;
         bool     told = false;
