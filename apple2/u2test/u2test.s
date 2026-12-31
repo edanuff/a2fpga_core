@@ -45,6 +45,10 @@ S0_CR    = $0401
 S0_SR    = $0403
 S0_TX_WR = $0424
 S0_RX_RSR = $0426
+CR_T1    = 64                   ; x256 polls of Sn_CR before a command counts
+                                ; as not acknowledged (0.7 s at 1 MHz)
+CR_T2    = 255                  ; x256 polls, twice, of watching it after that
+CR_TRIES = 4                    ; times a command is issued before giving up
 S0_RX_RD = $0428
 
 ; test protocol message types
@@ -76,6 +80,8 @@ cnt      = $67
 tmo      = $68                  ; 2
 endp     = $6A                  ; 2
 diff     = $6C
+crt      = $6D                  ; 2: Sn_CR poll counter. Its own: the message
+                                ; waits count in tmo across commands.
 
 ; ---------------------------------------------------------------------------
 ; macros
@@ -222,7 +228,7 @@ ask_slot:
         beq @md
         lda #':'|$80
         jsr COUT
-        bne @m
+        jmp @m                  ; (COUT promises no flags)
 @md:    jsr CROUT
 
 ; ---- address --------------------------------------------------------------
@@ -303,7 +309,14 @@ menu:   jsr CROUT
         lda srvport+1           ; stored in network order
         ldx srvport
         jsr print_dec16
-        PRINT "   Q QUIT", 13, ">"
+        PRINT "   Q QUIT", 13
+        PRINT "D STALL WATCH="
+        lda diag
+        beq :+
+        PRINT "ON"
+        jmp @pr
+:       PRINT "OFF"
+@pr:    PRINT 13, ">"
 @key:   jsr rx_idle             ; keep answering ARP while idle
         lda KBD
         bpl @key
@@ -356,16 +369,18 @@ menu:   jsr CROUT
         bne :+
         jsr ask_host
         jmp menu
+:       cmp #'D'
+        bne :+
+        lda diag
+        eor #1
+        sta diag
+        jmp menu
 :       cmp #'Q'
         beq quit
 @m:     jmp menu
 
-quit:   lda #>S0_CR
-        ldx #<S0_CR
-        jsr w_addr
-        lda #$10                ; CLOSE
-        W_STA R_DR
-        jsr w_wait_cr
+quit:   lda #$10                ; CLOSE
+        jsr w_cmd
         jsr MLI
         .byte $65
         .addr quitparm
@@ -974,6 +989,33 @@ report_errs:
         LDAX16 c_card
         jsr print_dec16
         jsr CROUT
+        lda c_card
+        ora c_card+1
+        bne :+
+        rts
+:       PRINT "  LATE "
+        LDAX16 d_late
+        jsr print_dec16
+        PRINT " REISSUED OK "
+        LDAX16 d_rok
+        jsr print_dec16
+        jsr CROUT
+        PRINT "  SEND DONE/LOST "
+        LDAX16 d_sdone
+        jsr print_dec16
+        lda #'/'|$80
+        jsr COUT
+        LDAX16 d_slost
+        jsr print_dec16
+        jsr CROUT
+        PRINT "  RECV STALE/OTHER "
+        LDAX16 d_rstale
+        jsr print_dec16
+        lda #'/'|$80
+        jsr COUT
+        LDAX16 d_rother
+        jsr print_dec16
+        jsr CROUT
 @r:     rts
 
 report_head:
@@ -1296,12 +1338,8 @@ rx_commit:
         W_STA R_DR
         lda rx_rd
         W_STA R_DR
-        lda #>S0_CR
-        ldx #<S0_CR
-        jsr w_addr
         lda #$40                ; RECV
-        W_STA R_DR
-        jmp w_wait_cr
+        jmp w_cmd
 
 ; ---- ARP ------------------------------------------------------------------
 rx_arp: lda #42
@@ -1513,8 +1551,8 @@ dhcp:   lda #1
         sta myip+2
         sta myip+3
         sta retry
-@disc:  inc xid+3
-        lda #1                  ; DISCOVER
+        inc xid+3               ; one id for the whole exchange: an OFFER
+@disc:  lda #1                  ; that answers an earlier DISCOVER counts
         jsr dhcp_send
         lda #2                  ; OFFER
         jsr dhcp_wait
@@ -1918,12 +1956,8 @@ tx_frame:
         W_STA R_DR
         lda tx_wr
         W_STA R_DR
-        lda #>S0_CR
-        ldx #<S0_CR
-        jsr w_addr
         lda #$20                ; SEND
-        W_STA R_DR
-        jmp w_wait_cr
+        jmp w_cmd
 
 ; IP identification and header checksum for the header in pkt
 ip_finish:
@@ -2144,25 +2178,107 @@ w_addr: W_STA R_AH
         W_STX R_AL
         rts
 
-; wait for the coprocessor to accept the command (it zeroes Sn_CR)
-w_wait_cr:
+; w_cmd: write command A to S0_CR and wait for the coprocessor to accept it
+; (it zeroes Sn_CR). A command still there after CR_T1 is a CARD event. It is
+; then sorted by what can be seen of it, and issued again, which is harmless
+; for SEND and RECV whether or not the first one was executed:
+;   LATE   (stall watch on) Sn_CR cleared by itself within about 5 s more
+;   SEND DONE / LOST   S0_TX_RD had / had not caught up with S0_TX_WR
+;   RECV STALE / OTHER S0_RX_RSR still as read before the frame was
+;          consumed (not executed) / changed (executed, or a frame came in)
+;   REISSUED OK  the second or a later issue was accepted
+; C set when it is still not accepted after CR_TRIES.
+w_cmd:  sta lastcmd
+        lda #CR_TRIES
+        sta cmdtries
         lda #0
-        sta tmo
-        sta tmo+1
+        sta cmdseen
+@issue: lda #>S0_CR
+        ldx #<S0_CR
+        jsr w_addr
+        lda lastcmd
+        W_STA R_DR
+        ldx #CR_T1
+        jsr cr_poll
+        bcc @ok
+        lda cmdseen
+        bne @again
+        inc cmdseen
+        INC16 c_card
+        lda diag
+        beq @sort
+        ldx #CR_T2
+        jsr cr_poll
+        bcc @late
+        ldx #CR_T2
+        jsr cr_poll
+        bcs @sort
+@late:  INC16 d_late
+        clc
+        rts
+@sort:  jsr cmd_sort
+@again: dec cmdtries
+        bne @issue
+        sec
+        rts
+@ok:    lda cmdseen
+        beq @r
+        INC16 d_rok
+@r:     clc
+        rts
+
+; poll S0_CR up to X * 256 times; C clear as soon as it reads zero
+cr_poll:
+        stx crt+1
+        lda #0
+        sta crt
 @l:     lda #>S0_CR
         ldx #<S0_CR
         jsr w_addr
         W_LDA R_DR
         beq @ok
-        inc tmo
+        dec crt
         bne @l
-        inc tmo+1
+        dec crt+1
         bne @l
-        INC16 c_card
         sec
         rts
 @ok:    clc
         rts
+
+cmd_sort:
+        lda lastcmd
+        cmp #$20
+        bne @rx
+        lda #$04                ; S0_TX_RD
+        ldx #$22
+        jsr w_addr
+        W_LDA R_DR
+        cmp tx_wr+1
+        bne @slost
+        W_LDA R_DR
+        cmp tx_wr
+        bne @slost
+        INC16 d_sdone
+        rts
+@slost: INC16 d_slost
+        rts
+@rx:    cmp #$40
+        bne @r
+        lda #>S0_RX_RSR
+        ldx #<S0_RX_RSR
+        jsr w_addr
+        W_LDA R_DR
+        cmp rsr+1
+        bne @rother
+        W_LDA R_DR
+        cmp rsr
+        bne @rother
+        INC16 d_rstale
+        rts
+@rother:
+        INC16 d_rother
+@r:     rts
 
 ; detect the W5100, choose the MAC, open socket 0 in MACRAW. C set: no card
 card_init:
@@ -2237,25 +2353,24 @@ sock_open:
         jsr w_addr
         lda #$44                ; MACRAW + MAC filter
         W_STA R_DR
-        lda #$01                ; S0_CR = OPEN
-        W_STA R_DR
-        jsr w_wait_cr
+        lda #$01                ; OPEN
+        jsr w_cmd
         lda #0
         sta rx_rd
         sta rx_rd+1
         sta tx_wr
         sta tx_wr+1
-        sta tmo
-        sta tmo+1
+        sta crt
+        sta crt+1
 @l:     lda #>S0_SR
         ldx #<S0_SR
         jsr w_addr
         W_LDA R_DR
         cmp #$42                ; SOCK_MACRAW
         beq @ok
-        inc tmo
+        inc crt
         bne @l
-        inc tmo+1
+        inc crt+1
         bne @l
         sec
         rts
@@ -2384,7 +2499,7 @@ print_ip:
         beq @r
         lda #'.'|$80
         jsr COUT
-        bne @l
+        jmp @l
 @r:     rts
 
 ; print A (low) / X (high) in decimal
@@ -2483,6 +2598,7 @@ slot:   .byte 3
 kb:     .word 256
 psize:  .word 1024
 burst:  .byte 4
+diag:   .byte 0                 ; stall watch (menu D)
 ipvars:
 myip:   .byte 0, 0, 0, 0
 mask:   .byte 255, 255, 255, 0
@@ -2528,6 +2644,9 @@ status: .res 1
 bid:    .res 1
 bleft:  .res 1
 session: .res 2
+lastcmd: .res 1
+cmdtries: .res 1
+cmdseen: .res 1
 
 test_begin:                     ; cleared at the start of each test
 pos:    .res 4
@@ -2545,6 +2664,12 @@ c_badfrm: .res 2
 c_desync: .res 2
 c_card: .res 2
 counters_end:
+d_late: .res 2                  ; what became of the c_card commands
+d_rok:  .res 2
+d_sdone: .res 2
+d_slost: .res 2
+d_rstale: .res 2
+d_rother: .res 2
 test_end:
 
 lt_begin:

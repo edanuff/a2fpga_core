@@ -79,6 +79,20 @@ class Card:
         self.corrupt_rx = None           # (frame number, byte index in frame)
         self.corrupt_len = None          # frame number whose length header breaks
         self.corrupt_tx = None           # (frame number, byte index in frame)
+        # The firmware up to 2026-12-31 zeroed Sn_CR and only then cleared the
+        # doorbell, three SPI transactions later: a command written in that
+        # gap had its doorbell bit cleared and was never served. race_window
+        # is that gap in CPU cycles (0 = the corrected order, clear first).
+        # The gap is normally shorter than the program's quickest turn-round
+        # (about 1200 cycles from one command to the next), so it only bites
+        # when the firmware task is held up: race_prob is the share of
+        # commands served with the wide gap.
+        self.race_window = 0
+        self.race_prob = 1.0
+        self.race_rng = random.Random(11)
+        self.clr_at = None               # cycle at which the late clear lands
+        self.raced = False               # a command was written inside the gap
+        self.lost_cmds = []              # commands lost that way
 
     # ---- Apple II side
     def _step(self):
@@ -118,8 +132,11 @@ class Card:
         else:
             if self.ptr < 0x8000:
                 self.mem[self.ptr] = value
-                if self.ptr == 0x0401 and self.pending is None:
-                    self.pending = self.b.cycles() + self.latency
+                if self.ptr == 0x0401:
+                    if self.clr_at is not None:
+                        self.raced = True        # its doorbell is about to be wiped
+                    elif self.pending is None:
+                        self.pending = self.b.cycles() + self.latency
             self._step()
 
     # ---- coprocessor side
@@ -140,9 +157,16 @@ class Card:
         if self.rsr_lo is not None and now >= self.rsr_lo[0]:
             self.mem[0x0427] = self.rsr_lo[1]
             self.rsr_lo = None
+        if self.clr_at is not None and now >= self.clr_at:
+            self.clr_at = None
+            if self.raced:
+                self.raced = False
+                self.lost_cmds.append(self.mem[0x0401])
         if self.pending is None or now < self.pending:
             return
         self.pending = None
+        if self.race_window and self.race_rng.random() < self.race_prob:
+            self.clr_at = now + self.race_window
         cmd = self.mem[0x0401]
         self.stats["cmds"] += 1
         if cmd == 0x01:
@@ -217,6 +241,8 @@ class Lan:
         self.rng = random.Random(seed)
         self.noise = noise
         self.next_noise = 0
+        self.noise_gap = (2000, 30000)   # cycles between chatter frames
+        self.dhcp_delay = 600            # cycles before the DHCP server answers
         self.host_up = host_up
         self.server_up = server_up
         self.queue = []                  # (cycle, frame) towards the card
@@ -262,7 +288,7 @@ class Lan:
         while self.queue and self.queue[0][0] <= now:
             self.b.card.macraw_rx(self.queue.pop(0)[1])
         if self.noise and now >= self.next_noise:
-            self.next_noise = now + self.rng.randrange(2000, 30000)
+            self.next_noise = now + self.rng.randrange(*self.noise_gap)
             kind = self.rng.randrange(3)
             if kind == 0:                # ARP request for somebody else
                 f = BCAST + MAC_ROUTER + b"\x08\x06" + bytes.fromhex("0001080006040001") + \
@@ -382,7 +408,8 @@ class Lan:
         o = bytes([53, 1, rtype, 54, 4]) + IP_ROUTER + bytes([51, 4, 0, 1, 81, 128, 0,
             1, 4, 255, 255, 255, 0, 3, 4]) + IP_ROUTER + bytes([6, 4]) + IP_ROUTER + b"\xff"
         reply[240:240 + len(o)] = o
-        self.deliver(self.udp_frame(BCAST, MAC_ROUTER, IP_ROUTER, b"\xff" * 4, 67, 68, bytes(reply)))
+        self.deliver(self.udp_frame(BCAST, MAC_ROUTER, IP_ROUTER, b"\xff" * 4, 67, 68, bytes(reply)),
+                     delay=self.dhcp_delay)
 
 
 class Bench:
@@ -444,6 +471,9 @@ class Bench:
         if pc == COUT:
             c = m.a & 0x7F
             self.out.append("\n" if c == 13 else chr(c))
+            m.p |= 0x02                  # the ROM's COUT promises no flags: a
+                                         # loop that branched on them printed
+                                         # "MAC 02:" on the real machines
         elif pc == CROUT:
             self.out.append("\n")
         elif pc == PRBYTE:
@@ -485,6 +515,7 @@ class Bench:
 
 # ---------------------------------------------------------------------------
 FAILS = []
+RACE_W = 1400                    # cycles: wide enough to catch back-to-back commands
 
 
 def check(name, cond, detail=""):
@@ -620,6 +651,49 @@ def main():
         [("key", "H", ">"), ("line", "192.168.50.10"), ("line", "")] + [("key", "1", ">")] + QUIT,
         server_up=False,
         expect=["NO ARP ANSWER FROM SERVER/GATEWAY", "SEND FAILED: NO ANSWER AT 0"])
+
+    # The DHCP server answers after 60 ms while broadcasts keep arriving. Up
+    # to 2026-12-31 the command wait shared its counter with the message
+    # waits, so every foreign frame consumed cut the wait to a few polls:
+    # all the tries ran out before the OFFER (first attempt NO ANSWER on
+    # both cards), and data waits timed out early the same way.
+    print("10. slow DHCP server on a chatty LAN")
+    b = Bench(DHCP + [("line", "192.168.50.10"), ("line", "")] + settings(kb=16) +
+              [("key", "3", ">")] + QUIT, noise=True, seed=3)
+    b.lan.noise_gap = (3000, 9000)
+    b.lan.dhcp_delay = 60000
+    try:
+        t = b.run()
+    except RuntimeError as e:
+        t = str(e)
+    check("address leased at the first attempt", "IP 192.168.50.77" in t and "NO ANSWER" not in t, t[-300:])
+    check("one DISCOVER, one REQUEST", b.lan.dhcp_seen == [1, 3], repr(b.lan.dhcp_seen))
+    check("no early timeouts in the tests", "RECV 16384 BYTES" in t and "TIMEOUT" not in t, t[-300:])
+
+    # Firmware up to 2026-12-31: the doorbell clear lands after Sn_CR is
+    # zeroed, and a command written in between is never served. The program
+    # must count it (CARD), see that it was not executed, issue it again and
+    # finish with the data intact.
+    print("11. commands lost to the late doorbell clear (old firmware order)")
+    b = Bench(DHCP + [("line", "192.168.50.10"), ("line", "")] + settings(kb=64) +
+              [("key", "3", ">")] + QUIT, noise=True, seed=5)
+    b.lan.noise_gap = (3000, 20000)
+    b.card.race_window = RACE_W
+    b.card.race_prob = 0.05
+    try:
+        t = b.run()
+    except RuntimeError as e:
+        t = str(e)
+    lost = [c for c in b.card.lost_cmds if c in (0x20, 0x40)]
+    cards = sum(int(l.split(" CARD ")[1].split()[0]) for l in t.split("\n") if " CARD " in l)
+    rok = sum(int(l.split("REISSUED OK ")[1].split()[0]) for l in t.split("\n") if "REISSUED OK " in l)
+    check("the model lost commands", len(lost) >= 2, repr(b.card.lost_cmds))
+    check("every one counted as CARD and accepted when reissued",
+          cards == len(lost) == rok, "lost %d CARD %d REISSUED OK %d" % (len(lost), cards, rok))
+    check("both tests complete, data intact",
+          "SEND 65536 BYTES" in t and "RECV 65536 BYTES" in t and "DATA ERRORS" not in t and "FAILED" not in t,
+          t[-400:])
+    check("no frame was sent doubled or dropped by the card", not b.problems, repr(b.problems[:3]))
 
     print()
     if FAILS:

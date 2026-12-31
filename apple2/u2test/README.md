@@ -78,6 +78,7 @@ All four images are committed.
    | `P` | pattern bytes per datagram, 1-1460 (default 1024) |
    | `B` | datagrams per burst, 1-7 (default 4; reduced if the burst would not fit the 8 KB ring) |
    | `H` | server address and port |
+   | `D` | stall watch on/off (default off): after a `CARD` event, watch `Sn_CR` for about 5 s more before issuing the command again, to tell a late coprocessor from a lost command |
    | `Q` | quit to ProDOS |
 
    Any key stops a running test. The six hex digits at the bottom right are the byte position.
@@ -102,7 +103,11 @@ DONE). Lines follow only when something happened:
 | `BAD-IP n` | received IPv4 frames whose header checksum failed: damage in a header rather than in the pattern |
 | `BAD-LEN n` | test datagrams whose length field does not fit the frame |
 | `DESYNC n` | the receive ring's two-byte record length was implausible; the socket was reopened |
-| `CARD n` | a command (`SEND`/`RECV`/`OPEN`) the coprocessor did not acknowledge within about 3 s |
+| `CARD n` | commands (`SEND`/`RECV`/`OPEN`) the coprocessor had not acknowledged (zeroed `Sn_CR`) after about 0.7 s at 1 MHz. Each is issued again, up to four times, which is harmless whether or not the first was executed. Two more lines then say what became of them: |
+| `LATE n` | (stall watch on) `Sn_CR` cleared by itself within about 5 s more: the coprocessor was busy, the command was not lost |
+| `REISSUED OK n` | accepted when issued again: the coprocessor was alive and had not seen the first one |
+| `SEND DONE/LOST a/b` | at the time-out `S0_TX_RD` had (a) or had not (b) caught up with `S0_TX_WR`: the frame went out and only the acknowledgement is missing, or the command was never executed |
+| `RECV STALE/OTHER a/b` | `S0_RX_RSR` was still the value read before the frame was consumed (a: not executed), or had changed (b: executed, or another frame arrived meanwhile) |
 | `FAILED: NO ANSWER AT offset` | five tries in a row without progress |
 
 Loop mode prints `PASS n DATA ERR e OTHER o FAIL f` after each pass: the total of bad bytes,
@@ -115,6 +120,12 @@ cycles a byte, about 71 and 59 KB/s at 1.02 MHz before any header or card latenc
 has more headroom and shows the card's own latency better, as does a small payload (`P`),
 where the per-frame cost dominates. Timeouts are counted loops, so they are shorter on a
 faster machine (about 0.7 s on a IIgs in fast mode).
+
+`CARD` events with `SEND LOST` / `RECV STALE` and `REISSUED OK` are the signature of the
+doorbell race in the ESP32 firmware up to 2026-12-31 (`w5100_poll()` cleared the doorbell
+after zeroing `Sn_CR`, so a command written in between lost its doorbell bit); they should be
+zero on firmware with the clear moved ahead of the service. Both cards showed `CARD` events
+on the first hardware runs (2026-12-31, a2p25 //e and ROM 03 IIgs, zero data errors).
 
 Lost frames are not errors of the card by themselves (WiFi drops frames), but a rate that
 changes with the gateware does mean something; `B` at 7 with `P` at 1100 fills the receive
