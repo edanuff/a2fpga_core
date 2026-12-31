@@ -1943,26 +1943,18 @@ module top #(
     // -----------------------------------------------------------------
 
     // AUDIO_RATE is declared with the filter stage above (48 kHz).
-    // 48 kHz strobe from the pixel clock via a sign-bit phase accumulator
-    // (exact for any ratio; neither pixel clock is an integer multiple of
-    // 48 kHz). The constants are the ratio in lowest terms — 135 MHz / 48 kHz
-    // = 5625 / 2, 138.857 MHz / 48 kHz = 20250 / 7 — which makes the same
-    // sign-test sequence as +48,000 / -f_pixel in 29 bits; the 29-bit carry
-    // chain was this core's worst clk_pix path (+0.33 ns, 9 logic levels,
-    // 2026-11-15) — same form as the a2mega.
-    localparam logic signed [15:0] AUD_ACC_INC = DP_H2088 ? 16'sd7      : 16'sd2;
-    localparam logic signed [15:0] AUD_ACC_DEC = DP_H2088 ? 16'sd20_250 : 16'sd5_625;
-    logic clk_audio_gen = 1'b0;
-    logic signed [15:0] aud_acc = -AUD_ACC_DEC;
-    always_ff @(posedge clk_pixel_w) begin
-        clk_audio_gen <= 1'b0;
-        if (!aud_acc[15]) begin
-            aud_acc       <= aud_acc + AUD_ACC_INC - AUD_ACC_DEC;
-            clk_audio_gen <= 1'b1;
-        end else begin
-            aud_acc <= aud_acc + AUD_ACC_INC;
-        end
-    end
+    // 48 kHz strobe from the pixel clock (exact for any ratio; neither pixel
+    // clock is an integer multiple of 48 kHz). The ratio in lowest terms is
+    // 135 MHz / 48 kHz = 5625 / 2, 138.857 MHz / 48 kHz = 20250 / 7.
+    // audio_strobe_div makes the strobe the 16-bit sign-bit accumulator made
+    // here until 2026-12-30, clock for clock (sim/audio_strobe), from two
+    // 6-bit counters: the accumulator's carry chain was the thinnest clk_pix
+    // path on some placements (+0.24 ns).
+    wire clk_audio_gen;
+    audio_strobe_div #(
+        .INC (DP_H2088 ? 7      : 2),
+        .DEC (DP_H2088 ? 20_250 : 5_625)
+    ) u_aud_strobe (.clk (clk_pixel_w), .strobe_o (clk_audio_gen));
     // Strobe relay (2026-12-11). The strobe is one flop next to the
     // accumulator, but its 33 loads are two clusters on the far side of the
     // die (the audio CDC mailbox and the DisplayPort sample buffer): one 5.2-5.5 ns net with no logic on it, the
