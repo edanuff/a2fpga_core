@@ -398,7 +398,7 @@ three parts are on the same bus. The FPGA is not on it.
 | FPGA debug UART | IO44 RX / IO43 TX | dp_test only: RX on IO11, no TX | `A2MEGA_HAS_FPGA_UART` |
 | OSPI link + menu/disk/W5100 tasks | yes | DP_TEST=0 only | `A2MEGA_HAS_OSPI_LINK` |
 | HPD wire to FPGA | IO33 (ESP_GPIO0) | dp_test: IO10; otherwise none | `PIN_DP_HPD_OUT` (−1 = record only) |
-| Apple /RES driver | FPGA | ESP32 IO33; production builds hold /RES from boot until the disk task reports the mounts done or a 15 s backstop (`a2_reset_hold_release`, 10-12); dp_test releases at once | `PIN_A2_RESET_OUT` |
+| Apple /RES driver | FPGA | ESP32 IO33; production builds hold /RES from boot until the disk task reports the mounts done or a 15 s backstop (`a2_reset_hold_release`, 10-12), and assert it again after any FPGA reload under a running machine until the remount is done (`a2_reset_hold_begin`, 12-30: the reloaded fabric has lost the IIgs detection, the video state and the cards' state); dp_test releases at once | `PIN_A2_RESET_OUT` |
 | USB host on the module's USB-C (USB1) | same hardware (1.0a3) — untested there | `usbhost.cpp`: device-first role policy (5 s window, BOOT held = device), then OTG host: XInput pads, HID keyboards/remotes → OSD menu buttons | `A2MEGA_HAS_OSPI_LINK` (production builds only) |
 | PPO bus, ESP_GPIO spares | IO5–10, IO33–38 | n/a | not defined for 225 |
 | LEDs | n/a | LED0 heartbeat, LED1 = HPD | `PIN_LED0/1` |

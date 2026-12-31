@@ -133,8 +133,26 @@ extern "C" void a2_reset_hold_release(const char *why) {
     Serial.printf("[a2] /RES released (%s)\n", why ? why : "");
     osd_log("A2: /RES RELEASED (%s)", why ? why : "");
 }
+// An FPGA reload under a running machine (JTAG flash from a computer, telnet
+// 'g', CLI reconfig) loses everything the fabric had learned from the bus:
+// the IIgs detection (until then every bank's cycles are decoded as Apple II
+// bank 0: junk soft switches, text page and scanline resyncs, 2026-12-30),
+// the video state and the emulated cards' state. Put the machine back in
+// /RES so it re-initialises against the new fabric; the disk task releases
+// it as at boot once the remount is done. False where the FPGA owns /RES.
+extern "C" bool a2_reset_hold_begin(const char *why) {
+    if (!s_a2_held) {
+        a2_reset_drive(true);
+        s_a2_held = true;
+        Serial.printf("[a2] /RES asserted (%s)\n", why ? why : "");
+        osd_log("A2: /RES ASSERTED (%s)", why ? why : "");
+    }
+    s_a2_hold_deadline_ms = millis() + 15000;
+    return true;
+}
 #else
 extern "C" void a2_reset_hold_release(const char *why) { (void)why; }
+extern "C" bool a2_reset_hold_begin(const char *why) { (void)why; return false; }
 #endif
 
 // ============================================================================
