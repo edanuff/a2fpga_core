@@ -888,9 +888,10 @@ module top #(
         .apple_b_o(apple_fb_b_w),
         .apple_active_o(apple_fb_active_w),
 
-        .ssp_r_i(rgb_r_w),
-        .ssp_g_i(rgb_g_w),
-        .ssp_b_i(rgb_b_w),
+        // the SuperSprite mix, except under the ESP32 menu (Apple plane only)
+        .ssp_r_i(video_control_if.enable ? apple_fb_r_w : rgb_r_w),
+        .ssp_g_i(video_control_if.enable ? apple_fb_g_w : rgb_g_w),
+        .ssp_b_i(video_control_if.enable ? apple_fb_b_w : rgb_b_w),
         .ssp_active_i(1'b1)
     );
 
@@ -1555,7 +1556,7 @@ module top #(
     wire [17:0] vdp_border_rgb666_w = {vdp_border_r_w, 2'b00,
                                         vdp_border_g_w, 2'b00,
                                         vdp_border_b_w, 2'b00};
-    wire [17:0] border_rgb666_w = vdp_border_active_w ? vdp_border_rgb666_w : apple_border_rgb666_w;
+    wire [17:0] border_rgb666_w = (vdp_border_active_w && !video_control_if.enable) ? vdp_border_rgb666_w : apple_border_rgb666_w;
 
     wire init_calib_complete_w;   // the memory spine is initialised (DDR3 IP calibrated / HyperRAM controller up)
     wire ddr_rst_w;               // the memory spine's reset (from the DDR3 IP / the HyperRAM reset sync)
