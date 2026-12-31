@@ -12,7 +12,8 @@ See `boards/a2mega/docs/ensoniq_ddr3_pipelined_design.md` (§11-§12) for
 the hardware history and the line-cited port-contract accounting this
 model implements. The a2p25 runs the same `doc5503_pipelined` on its
 HyperRAM port (behind `hdl/sound/doc_fetch_cache.sv`, exercised here by
-`tb_fetch_cache.sv` / `run_fetch_cache.sh`); the memory-model latencies in
+`tb_fetch_cache.sv` / `run_fetch_cache.sh`, and for the a2p25's `doc_fetch_cache_ram`
+by `run_fetch_cache_ram.sh`, which runs both caches under Verilator); the memory-model latencies in
 this bench cover that port too.
 
 ## Running

@@ -86,3 +86,5 @@ sim/**/gate_build/
 sim/**/obj_dir_forced/
 sim/**/obj_dir_bridge*/
 sim/**/obj_dir_dec/
+sim/**/obj_dir_fc_*/
+sim/doc5503/gsr_stub.v

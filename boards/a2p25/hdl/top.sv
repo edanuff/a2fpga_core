@@ -616,7 +616,8 @@ module top #(
         hr_mem_ports[0:NUM_DDR3_PORTS-1]();
 
     apple_memory #(
-        .VGC_MEMORY(SHR_ENABLE)
+        .VGC_MEMORY(SHR_ENABLE),
+        .SHADOW_WR_PRESTORE(1)   // short push-enable path, see apple_memory
     ) apple_memory (
         .a2bus_if(a2bus_if),
         .a2mem_if(a2mem_if),
@@ -1075,6 +1076,9 @@ module top #(
             // every suite run (both modes). See ensoniq_ddr3_pipelined_design.md
             // for the 1-block scheduled-SDPB endpoint if BSRAM pressure returns.
             .DOC_BANKS_IN_BSRAM(1),   // RESOURCE AUDIT §7.5 measurement build: banks in BSRAM
+            // fetch-cache tags in the cache's own block RAM (512 flops otherwise;
+            // this device has no distributed RAM)
+            .DOC_CACHE_TAGS_IN_BSRAM(1),
             .GLU_WR_ACK_AVAIL(1)   // DDR3 CDC never pulses ready on writes
         ) sg (
             .a2bus_if(a2bus_if),
@@ -2095,6 +2099,7 @@ module top #(
         .PIXEL_BITS       (24),      // the FIFO carries packed link bytes at 18 bpp
         .PREFILL_WORDS    (360),     // half a line
         .MGMT_DIV_LOG2    (DP_MGMT_DIV_LOG2),
+        .AUX_FIFO_BSRAM   (1),       // AUX byte FIFOs in one block RAM
         .BLIND_SINK       (0),
         .HPD_DISCONNECT_RESETS(1),
         .ENABLE_AFE_ADJUST(0),       // swing/pre-emphasis live in the SN75DP130
