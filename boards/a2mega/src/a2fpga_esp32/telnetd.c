@@ -176,13 +176,26 @@ static void gs_dump(int fd)
               r[0], r[1], (r[1] >> 7) & 1, (r[1] >> 6) & 1, (r[1] >> 5) & 1, (r[1] >> 4) & 1,
               (r[1] >> 3) & 1, (r[1] >> 2) & 1, (r[1] >> 1) & 1, r[1] & 1);
     if (per) {
-        /* sequencer clock 110 MHz: 9.091 ns per clk; counters are per 256 cycles */
-        unsigned per_ns10 = (unsigned)((uint64_t)per * 9091 / 256 / 100);   /* 0.1 ns units */
-        unsigned hi_ns10  = (unsigned)((uint64_t)hi  * 9091 / 256 / 100);
-        unsigned khz = (unsigned)(256000000ULL * 1000 / ((uint64_t)per * 9091));
-        tn_printf(fd, "PHI2: %u.%u ns/cycle (%u.%03u MHz), high %u.%u ns (%u%%)\r\n",
+        /* The counters are clks of the sequencer clock per 256 cycles.  Its rate, in 10 kHz:
+         * accelerator gateware (signature byte at 14) reports it in telemetry word 12 [31:16]
+         * since 2026-12-30 (115 MHz); in the builds of 2026-11-13 to 12-29 the upper half
+         * reads 0 and the clock was 105 MHz, which is what is assumed for a 0 (the few
+         * accelerator builds before 11-13 ran at 110).  The S6 socket gateware has no such
+         * word and ran at 110 MHz. */
+        bool     acc = (r[14] == 0x5A);
+        unsigned rate = acc ? 10500 : 11000;
+        bool     told = false;
+        if (acc) {
+            unsigned w = (unsigned)(gs_accel_word(12) >> 16);
+            if (w >= 9000 && w <= 13000) { rate = w; told = true; }
+        }
+        unsigned per_ns10 = (unsigned)((uint64_t)per * 1000000 / 256 / rate);   /* 0.1 ns units */
+        unsigned hi_ns10  = (unsigned)((uint64_t)hi  * 1000000 / 256 / rate);
+        unsigned khz = (unsigned)((uint64_t)rate * 2560 / per);
+        tn_printf(fd, "PHI2: %u.%u ns/cycle (%u.%03u MHz), high %u.%u ns (%u%%) | card clock %u.%02u MHz%s\r\n",
                   per_ns10 / 10, per_ns10 % 10, khz / 1000, khz % 1000,
-                  hi_ns10 / 10, hi_ns10 % 10, per ? hi * 100 / per : 0);
+                  hi_ns10 / 10, hi_ns10 % 10, per ? hi * 100 / per : 0,
+                  rate / 100, rate % 100, told ? "" : " (assumed: not reported by this gateware)");
     }
     tn_printf(fd, "cycles=%lu stalls=%u be_low_clks=%u hold_mismatch=%u hold_samples=%u out_extra=%u hold_tap=%u\r\n",
               (unsigned long)cyc, U16(8), U16(10), U16(12), U16(14), r[2], r[3]);

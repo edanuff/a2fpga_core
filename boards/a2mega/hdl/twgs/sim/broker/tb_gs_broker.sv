@@ -126,15 +126,26 @@ module tb_gs_broker #(
 
     //---------------------------------------------------------------- params
     localparam real T14    = 69.841;   // 14.31818 MHz
+    // (a rate is written with an even number of ps in its half period: with an odd one PH2's
+    // pin edges land exactly on clk edges now and then, and the native runs' pin comparison
+    // with the S6 reference fails on the simulator's order of the two - 8.889 does, 8.888 not)
 `ifdef CLK100
     localparam real TCLK   = 10.0;     // 100 MHz accelerator domain
+    localparam int  CLK_KHZ = 100000;
 `elsif CLK105
-    localparam real TCLK   = 9.524;    // 105 MHz: the accelerator-only build's alternative (gowin_acc_pll)
+    localparam real TCLK   = 9.524;    // 105 MHz: the board's accelerator clock from 2026-11-13 to 2026-12-30 (A2MEGA_GS_ACCEL_105)
+    localparam int  CLK_KHZ = 105000;
 `elsif CLK110
-    localparam real TCLK   = 9.091;    // 110 MHz: the socket PLL of the board builds (gowin_gs_pll)
+    localparam real TCLK   = 9.091;    // 110 MHz: the socket PLL (gowin_gs_pll); A2MEGA_GS_ACCEL_110
+    localparam int  CLK_KHZ = 110000;
+`elsif CLK115
+    localparam real TCLK   = 8.696;    // 115 MHz: the board's accelerator clock (top.sv GS_CLK_MDIV 23)
+    localparam int  CLK_KHZ = 115000;
 `else
     localparam real TCLK   = 9.259;    // 108 MHz
+    localparam int  CLK_KHZ = 108000;
 `endif
+    localparam int ADB_CLKS = (CLK_KHZ * 195 + 9999) / 10000;   // the rules' keyboard-micro window, 19.5 us, as gs_accel sets it
     localparam real T_XCVR = 5.0;      // 74ALVC164245 / LV1T125 tpd
     localparam real T_XEN  = 6.0;      // enable / disable
     // W65C816S, 4 MHz grade (datasheet table 4-2)
@@ -301,9 +312,18 @@ module tb_gs_broker #(
     logic [4:0]  tb_tap = 5'd0;       // gs_accel's read-data sweep (its instrument is not checked here)
     logic [31:0] stat_steps, stat_sock, stat_posted, stat_pwwait;
 
+`ifdef ISSUE0
+    // the card's issue point since 2026-12-05 (gs_accel.sv, its PHY instance): OUT_DELAY 1
+    // and out_extra 0, the address a clk earlier in fast mode; a step at the machine's pace
+    // is clamped to 1
+    gs_socket_phy #(.OUT_DELAY(1), .CORE_SUBST(1'b0), .WDATA_LATE(1'b1), .PH2_SAMPLED(1'b1)) u_phy (
+        .force_slow_i(1'b0),
+        .clk(clk), .rst_n(rst_n), .armed_i(armed), .listen_i(1'b0), .out_extra_i(native_w ? 4'd1 : 4'd0),
+`else
     gs_socket_phy #(.CORE_SUBST(1'b0), .WDATA_LATE(1'b1), .PH2_SAMPLED(1'b1)) u_phy (  // the broker substitutes internal I/O cycles itself; no flop on the PH2 pin
         .force_slow_i(1'b0),
         .clk(clk), .rst_n(rst_n), .armed_i(armed), .listen_i(1'b0), .out_extra_i(4'd0),
+`endif
         .cpu_clk_o(), .cpu_rst_n_o(),
         .cpu_a_i(phy_a), .cpu_d_out_i(phy_d_out), .cpu_we_n_i(phy_we_n), .cpu_vp_n_i(phy_vp_n),
         .cpu_vpa_i(phy_vpa), .cpu_vda_i(phy_vda),
@@ -1056,7 +1076,7 @@ module tb_gs_broker #(
         if (!rst_n) begin tr_issue_q <= 1'b0; tr_last <= '0; end
         else begin tr_issue_q <= issue_evt; if (issue_evt) tr_last <= phy_a; end
     end
-    gs_accel_rules u_rules_tb (
+    gs_accel_rules #(.ADB_CLKS(ADB_CLKS)) u_rules_tb (
         .clk(clk), .rst_n(rst_n), .cpu_rst_n_i(cpu_rst_n), .en_i(cfg_rules),
         .bus_evt_i(tr_issue_q), .bus_a_i(tr_last), .cyareg_i(tr_cyareg), .sel35_i(tr_misc[7]), .shadow6_i(tr_shadow[6]),
         .motor_o(tr_motor), .slow_o(tr_slow)
@@ -1665,11 +1685,15 @@ module tb_gs_broker #(
         assign {am_ready, am_rvalid} = '0; assign am_rdata = '0;
         assign am_busy_w = 1'b0;
     end
-    gs_accel #(.NEAR_KW(NEAR_KW), .EXP_BANKS(ACC_EXP), .EXP_DDR(EXP_DDR), .NEAR_SPLIT(NEAR_SPLIT), .NEAR_LINE(NEAR_LINE), .SLOW_COPY(SLOW_COPY), .FAR_DDR(FAR_DDR), .ROM_BRAM(ROM_BRAM), .ROM_SPLIT(ROM_SPLIT), .TRACE(ACC_TRACE), .SIM_ROM_VALID(ROM_PRESET)) u_acc (
+    gs_accel #(.CLK_KHZ(CLK_KHZ), .NEAR_KW(NEAR_KW), .EXP_BANKS(ACC_EXP), .EXP_DDR(EXP_DDR), .NEAR_SPLIT(NEAR_SPLIT), .NEAR_LINE(NEAR_LINE), .SLOW_COPY(SLOW_COPY), .FAR_DDR(FAR_DDR), .ROM_BRAM(ROM_BRAM), .ROM_SPLIT(ROM_SPLIT), .TRACE(ACC_TRACE), .SIM_ROM_VALID(ROM_PRESET)) u_acc (
         .exp_ready_i(1'b1), .m_req_o(am_req), .m_ready_i(am_ready), .m_we_o(am_we), .m_addr_o(am_addr),
         .m_wdata_o(am_wdata), .m_rvalid_i(am_rvalid), .m_rdata_i(am_rdata),
         .clk(clk), .rst_n(rst_n),
+`ifdef ISSUE0
+        .arm_i(armed), .listen_i(1'b0), .out_extra_i(4'd0),   // (the connector's power-up value since 2026-12-05)
+`else
         .arm_i(armed), .listen_i(1'b0), .out_extra_i(4'd1),   // (= the issue point of OUT_DELAY 2, every build before 2026-12-04)
+`endif
         .cfg_fast_i(cfg_copy | ~native_i), .cfg_cardmem_i(cfg_copy | ~mem_bypass_i),
         .cfg_cxrom_i(cfg_cxrom[0]), .cfg_copy_i(copy_req), .cfg_slow_i(slow_req), .cfg_rules_i(cfg_rules), .clear_i(1'b0),
         .trace_freeze_i(1'b0), .trace_rq_i(24'h0), .sweep_tap_i(tb_tap),

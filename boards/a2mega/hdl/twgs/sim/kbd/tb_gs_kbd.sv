@@ -28,7 +28,8 @@
 
 module tb_gs_kbd;
     localparam real T14    = 69.841;    // 14.31818 MHz
-    localparam real TCLK   = 9.524;     // 105 MHz: the accelerator's clock on the board
+    localparam real TCLK   = 8.696;     // 115 MHz: the accelerator's clock on the board (top.sv GS_CLK_MDIV 23)
+    localparam int  CLK_KHZ = 115000;
     localparam real TLOG   = 18.519;    // 54 MHz: the connector's
     localparam real T_XCVR = 5.0;       // 74ALVC164245 / LV1T125 tpd
     localparam real T_XEN  = 6.0;       // enable / disable
@@ -80,7 +81,7 @@ module tb_gs_kbd;
     logic [23:0] acc_last;
     wire         running = acc_status[6];
 
-    gs_accel #(.NEAR_KW(4), .SIM_ROM_VALID(1'b1)) u_acc (
+    gs_accel #(.CLK_KHZ(CLK_KHZ), .NEAR_KW(4), .SIM_ROM_VALID(1'b1)) u_acc (
         .clk(clk), .rst_n(rst_n),
         .arm_i(armed), .listen_i(1'b0), .out_extra_i(4'd0),
         .cfg_fast_i(cfg_fast), .cfg_cardmem_i(cfg_cardmem), .cfg_cxrom_i(1'b0), .cfg_copy_i(1'b0),
@@ -233,7 +234,11 @@ module tb_gs_kbd;
         if (running && be_dma && rw_l && {bank_l, addr_l} == 24'h00C000) n_sock_c000++;
         if (running && be_dma && {bank_l, addr_l} == 24'h00C010) n_sock_c010++;
         if (rw_l) begin
-            logic [7:0] v = model_read({bank_l, addr_l});
+            // (declared and assigned apart: an initialiser on a static variable runs once, at
+            // time 0, and every read then returned that one byte - the bench failed in all
+            // three modes under Verilator 5.054 until 2026-12-30)
+            logic [7:0] v;
+            v = model_read({bank_l, addr_l});
             #(T_ACC);
             if (ph2_bus) begin mem_val = v; mem_drv = 1'b1; end
         end

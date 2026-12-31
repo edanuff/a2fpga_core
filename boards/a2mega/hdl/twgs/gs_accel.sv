@@ -75,6 +75,10 @@
 // since then (scoping 2.6).
 //
 module gs_accel #(
+    parameter int CLK_KHZ = 105000,      // clk's rate.  It sizes the one time here that is counted in clks and must stay
+                                         // a time - the speed rules' keyboard-micro window (gs_accel_rules ADB_CLKS,
+                                         // 19.5 us) - and is reported in telemetry word 12 for the firmware's PHI2
+                                         // readout.  The socket PHY's counts (gs_socket_phy) are clks at every rate.
     parameter bit ROM3 = 1'b0,           // the ROM image's block RAM holds a ROM 3's 256 KB (sixteen blocks a word, not
                                          // eight).  Which ROM the machine has is read from it at every ROM copy
                                          // (gs_accel_romcopy rom3_o): a ROM 3's text page 2 shadow and its lack of the
@@ -198,7 +202,7 @@ module gs_accel #(
                                          // the write buffer, 4 local reads in place, 5 local reads that waited,
                                          // 6 {verify_count, 8'h00, mode}, 7 {8'h00, verify_addr},
                                          // 8 {copies, the byte read at FF/FB59 (the ROM's version), ROM image sum}, 9 {shadow, cyareg, sltromsel, statereg},
-                                         // 10 {16'h0, motor latches of slots 7-4, 2'b0, speed rules asked, slow by them, switch misc}, 11 PHY bus cycles, 12 {.., EXP_DDR, its queue overflowed, its memory ready, EXP_BANKS},
+                                         // 10 {16'h0, motor latches of slots 7-4, 2'b0, speed rules asked, slow by them, switch misc}, 11 PHY bus cycles, 12 {clk rate in 10 kHz [31:16], .., EXP_DDR, its queue overflowed, its memory ready, EXP_BANKS},
                                          // 13 {E0/E1 verify count, 8'h00, 4'h0, SLOW_COPY, the copy is whole, asked for, in effect},
                                          // 14 {8'h00, address of the last E0/E1 verify mismatch};
                                          // (TRACE) 15 to 17 the trace's state, 32 to 63 its entries; others 0
@@ -234,7 +238,8 @@ module gs_accel #(
     // for the FPI's latch, not because the slot samples early - held on the board, A/B/A/B
     // (NOT_SEEN 345 / 476 with dashes at 1, 0 and a clean desktop at 0).  The FPI decides
     // FAST or SYNC at a 14M tick (~70 ns) in PH2's 140 ns low phase, less PH2's own delay; the
-    // PHY's tADS at the socket is ~66 ns at 1 by the Sim 1 bench (G65SC816 4 MHz grade: 75 ns,
+    // PHY's tADS at the socket is ~66 ns at 1 by the Sim 1 bench at 108 MHz - 62.2 ns at 1 and
+    // 53.5 ns at 0 by the board-configuration bench at 115 MHz - (G65SC816 4 MHz grade: 75 ns,
     // which this FPI does not grant).  A native step needs ADDR_CLKS (2) clks to present its
     // request, so 0 is clamped to 1 there.
     wire [3:0]   phy_oe_w;
@@ -424,7 +429,10 @@ module gs_accel #(
         if (!rst_n) issue_q <= 1'b0;
         else        issue_q <= issue_evt;
     end
-    gs_accel_rules u_rules (
+    // (the keyboard micro's window: 19.5 us in clks, rounded up - 2048 at 105 MHz, the count the
+    // warm-reset fix was verified with on the board, 2145 at 110, 2243 at 115)
+    localparam int ADB_CLKS = (CLK_KHZ * 195 + 9999) / 10000;
+    gs_accel_rules #(.ADB_CLKS(ADB_CLKS)) u_rules (
         .clk(clk), .rst_n(rst_n), .cpu_rst_n_i(cpu_rst_n), .en_i(cfg_rules_i),
         .bus_evt_i(issue_q), .bus_a_i(last_addr_o), .cyareg_i(r_cyareg), .sel35_i(r_misc[7]), .shadow6_i(r_shadow[6]),
         .motor_o(rules_motor), .slow_o(rules_slow)
@@ -993,7 +1001,7 @@ module gs_accel #(
             6'd9:    tele_word_o <= {r_shadow, r_cyareg, r_sltromsel, r_statereg};
             6'd10:   tele_word_o <= {16'h0, rules_motor, 2'b00, cfg_rules_i, rules_slow, r_misc};
             6'd11:   tele_word_o <= cycle_count_o;
-            6'd12:   tele_word_o <= {21'h0, EXP_DDR, x_ovf, exp_ready_i, 8'(EXP_BANKS)};
+            6'd12:   tele_word_o <= {16'(CLK_KHZ / 10), 5'h0, EXP_DDR, x_ovf, exp_ready_i, 8'(EXP_BANKS)};   // [31:16] clk rate, 10 kHz units (0 in builds before 2026-12-30: 105 MHz)
             6'd13:   tele_word_o <= {verify_scount, 8'h00, 4'h0, SLOW_COPY, slow_whole, cfg_slow_i, brk_slow};
             6'd14:   tele_word_o <= {8'h00, verify_saddr};
             6'd15:   tele_word_o <= tr_s0;        // (TRACE: gs_accel_trace's stat0 to stat2; else 0)
