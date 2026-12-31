@@ -4584,8 +4584,9 @@ read register `7E` and the counters before anything is flashed again.
 **Merged with main: what is built, and the build of record.** The three
 placements above are of `c4b6f64f` on its own base (`3e42fe9d`). Main
 had moved past that base in files of this project by the time the
-candidate was built, and moved in them again after the first merge was
-made, so two merges were built.
+candidate was built, and moved in them twice more while the merges were
+being placed, so three merges were built. The last, `98dbd741`, is the
+source this change puts on main.
 
 - **Main at `bdfa63f2`** (23 commits; nine files of this project: the
   a2p25's features behind parameters, in the bus, the memory, the
@@ -4637,10 +4638,18 @@ made, so two merges were built.
   the parameter at 0 and at 1, and its list has no row for this core's
   own parameters (`PROTOCOL` 2 with `HS_RETIME` 1); run here with them,
   three seeds of three million clks each: no difference on any output.
-- **Main at `f0e68853`** (pull request 108, 00:05 on 2026-12-31, after
-  the placements below): files of the a2p25 and of its bench only, none
-  of this project's, so the placements are of this project's source as
-  it is on main after the merge.
+- **Main at `10633f93`** (pull requests 108 and 109, 00:05 and 00:43 on
+  2026-12-31, after the placements below; 108 has no file of this
+  project, 109 has two). `hdl/disk/hdd.sv` and `esp32_ospi_connector.sv`:
+  the a2p25's one HDD sector buffer shared by the card and the ESP32,
+  behind `DIRECT_BUF` and `HDD_DIRECT`, which this core leaves at 0. At
+  0 the card's buffer, the connector's window memory and their
+  registers move into named generate blocks and nothing else changes;
+  the SDC names nothing in either module. `sim/disk/run.sh`'s three
+  benches of the card as this core builds it pass on the merge (its ROM
+  test needs `py65`, which the build machine lacks, and was not run);
+  `run_direct.sh`, which is of the a2p25's mode, passes. No bench
+  compiles the connector's window.
 
 Three placements of the merge with `0147af7d` (`1bb27050`; the same farm
 and tool, 23:41 to 23:54): no setup or hold violation on any clock in
@@ -4656,8 +4665,22 @@ the PHY's `wd_again` (above).
 | 3 | `20261230234136` | +0.025 ns | +0.807 | +0.335 | +1.078 | `03fc719a6befad3c...` |
 
 Kept in `/Volumes/Storage/a2fpga_rolls/gs115merge_1bb27050_04-1`
-(`PROVENANCE.txt`). Run 2 is the build of record committed with this
-change (`boards/a2mega/impl/pnr/a2mega_138B.fs`). **It has not run on a
+(`PROVENANCE.txt`).
+
+Three placements of the merge with `10633f93` (`98dbd741`), with the
+same three stamps (00:45 to 01:01 on 2026-12-31): each bitstream equals
+the run above with its stamp in every data line (35,290, 36,061 and
+35,034 lines), the one differing line the "Created Time" comment. The
+timing reports give the figures of the table, the pin check the same
+margins, and the build logs differ from the runs' above in line numbers
+inside the two changed files and in times, nothing else: the same
+memories extracted, the same 2 and 20 warning lines. So the table is
+also `98dbd741`'s, and the three bitstreams are builds of both merges.
+Kept in `/Volumes/Storage/a2fpga_rolls/gs115merge_98dbd741_04-1`.
+
+Run 2 is the build of record committed with this change
+(`boards/a2mega/impl/pnr/a2mega_138B.fs`, the file of the first of the
+two farms). **It has not run on a
 card.** What ran on board #2 is run 3 of `c4b6f64f`: this accelerator at
 115 MHz without pull requests 106 and 107, that is, without the
 SuperSprite's menu change and without the HyperRAM controller's two
