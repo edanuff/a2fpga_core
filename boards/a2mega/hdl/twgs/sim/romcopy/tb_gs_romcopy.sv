@@ -19,6 +19,11 @@
 // module's own assertion on usable_o is live throughout), and the next copy is a
 // complete one.
 //
+// And two copies with the expansion memory's queue full at some of the image's
+// strobes (2026-12-30): such a byte is read again and taken once, so the image's
+// reads are 4 + its size + the strobes that found the queue full, and the image and
+// its sum are the machine's as in any other copy.
+//
 // Run: ./run_gs_romcopy_sim.sh
 `timescale 1ns/1ps
 module tb_gs_romcopy;
@@ -26,6 +31,8 @@ module tb_gs_romcopy;
     always #5 clk = ~clk;
 
     logic        start = 0, ready = 1, kill = 0;      // kill: the broker's held dropped for a moment
+    bit          busy_on = 0;                 // the expansion memory's queue full at some of the image's strobes: see the model
+    logic        wbusy [2];
     logic [7:0]  mach [0:(1<<18)-1];         // FC0000-FFFFFF as the machine reads
     logic [7:0]  img_lo [0:(1<<18)-1], img_no [0:(1<<18)-1];
     bit          wr_lo [0:(1<<18)-1], wr_no [0:(1<<18)-1];
@@ -41,7 +48,7 @@ module tb_gs_romcopy;
     for (genvar g = 0; g < 2; g++) begin : g_i
         gs_accel_romcopy #(.ROM_LO(g == 0)) u (
             .clk(clk), .rst_n(rst_n), .start_i(start), .ready_i(ready),
-            .hold_o(hold[g]), .idle_a_o(ia[g]), .held_i(held[g]), .idle_stb_i(stb[g]), .wbusy_i(1'b0),
+            .hold_o(hold[g]), .idle_a_o(ia[g]), .held_i(held[g]), .idle_stb_i(stb[g]), .wbusy_i(wbusy[g]),
             .idle_d_i(idd[g]), .nm_flush_o(flush[g]), .nm_flush_idx_o(fidx[g]),
             .rom_we_o(we[g]), .rom_wa_o(wa[g]), .rom_wd_o(wd[g]),
             .busy_o(busy[g]), .valid_o(valid[g]), .usable_o(usable[g]),
@@ -50,11 +57,14 @@ module tb_gs_romcopy;
         // one's strobe, completed two clks after its issue
         int          hc, rc;
         logic [23:0] ra;
-        int          n_rd;
+        int          n_rd, n_bsy, wb_n, bsy_left;
+        logic [23:0] bsy_a;
+        initial begin wbusy[g] = 1'b0; bsy_a = '1; bsy_left = 0; wb_n = 0; n_bsy = 0; end
         logic [23:0] first_a;
         logic        rom3_q;
         always_ff @(posedge clk) begin
             stb[g] <= 1'b0;
+            if (wb_n != 0) wb_n <= wb_n - 1; else wbusy[g] <= 1'b0;
             rom3_q <= rom3[g];
             if (rom3_q !== rom3[g] && !(held[g] & hold[g])) begin $display("ERROR: rom3_o moved outside a hold (%0d)", g); errors++; end
             if (!hold[g] || kill) begin hc <= 0; held[g] <= 1'b0; rc <= 0; end
@@ -67,10 +77,20 @@ module tb_gs_romcopy;
                         if (ra[23:18] != 6'h3F) begin $display("ERROR: a read outside the ROM banks: %06h", ra); errors++; end
                         if (n_rd == 4) first_a <= ra;
                         if (!flush[g]) n_rd <= n_rd + 1;      // (while the near memory is emptied the reads go on, unused)
+                        // busy_on: the queue is full (for the strobe's clk and the next: the copy decides in the
+                        // clk after the strobe) at the image's first byte, at every address ending in 7, and
+                        // twice running at those ending in 37 and at the image's last byte
+                        if (busy_on && !flush[g] && n_rd >= 4) begin
+                            int want;
+                            want = (ra != bsy_a) ? ((n_rd == 4 || ra[2:0] == 3'd7) ? ((ra[5:0] == 6'h37 || ra == 24'hFFFFFF) ? 2 : 1) : 0) : bsy_left;
+                            bsy_a <= ra;
+                            if (want != 0) begin wbusy[g] <= 1'b1; wb_n <= 1; n_bsy <= n_bsy + 1; bsy_left <= want - 1; end
+                            else bsy_left <= 0;
+                        end
                     end else rc <= rc + 1;
                 end
             end
-            if (start) n_rd <= 0;
+            if (start) begin n_rd <= 0; n_bsy <= 0; bsy_a <= '1; bsy_left <= 0; end
         end
     end
     always_ff @(posedge clk) begin
@@ -105,13 +125,14 @@ module tb_gs_romcopy;
             if (wr_no[i] != w1 || (w1 && img_no[i] !== mach[i])) bad++;
         end
         if (bad) begin $display("ERROR %s: %0d image bytes wrong or misplaced", name, bad); errors++; end
-        if (g_i[0].n_rd != 4 + (want3 ? (1<<18) : (1<<17)) || g_i[0].first_a != (want3 ? 24'hFC0000 : 24'hFE0000)) begin
+        if (g_i[0].n_rd != 4 + (want3 ? (1<<18) : (1<<17)) + g_i[0].n_bsy || g_i[0].first_a != (want3 ? 24'hFC0000 : 24'hFE0000)) begin
             $display("ERROR %s/0: %0d reads, the image's first at %06h", name, g_i[0].n_rd, g_i[0].first_a); errors++; end
-        if (g_i[1].n_rd != 4 + (1<<17) || g_i[1].first_a != 24'hFE0000) begin
+        if (g_i[1].n_rd != 4 + (1<<17) + g_i[1].n_bsy || g_i[1].first_a != 24'hFE0000) begin
             $display("ERROR %s/1: %0d reads, the image's first at %06h", name, g_i[1].n_rd, g_i[1].first_a); errors++; end
         if (sum[0] !== (want3 ? s256 : s128) || sum[1] !== s128) begin
             $display("ERROR %s: sum %04h / %04h, want %04h / %04h", name, sum[0], sum[1], want3 ? s256 : s128, s128); errors++; end
-        $display("%-22s rom3 %b/%b ver %02h id_ok %b reads %0d/%0d", name, rom3[0], rom3[1], ver[0], idok[0], g_i[0].n_rd, g_i[1].n_rd);
+        if (busy_on && (g_i[0].n_bsy < 1000 || g_i[1].n_bsy < 1000)) begin $display("ERROR %s: the full queue was not exercised", name); errors++; end
+        $display("%-22s rom3 %b/%b ver %02h id_ok %b reads %0d/%0d (%0d/%0d found the queue full)", name, rom3[0], rom3[1], ver[0], idok[0], g_i[0].n_rd, g_i[1].n_rd, g_i[0].n_bsy, g_i[1].n_bsy);
     endtask
 
     // a copy over a complete image cut short: ready_i low for two clks (or, by_held, the
@@ -158,6 +179,11 @@ module tb_gs_romcopy;
         one("ROM 01 after that cut", 8'h06, 8'hE0, 8'h01, 0);
         cut("cut in the flush",          2);
         one("ROM 3 after that cut",  8'h06, 8'hE0, 8'h03, 1);
+        // the expansion memory's queue full at some strobes: those bytes are read again and taken once
+        busy_on = 1;
+        one("ROM 01, queue full at times", 8'h06, 8'hE0, 8'h01, 0);
+        one("ROM 3, queue full at times",  8'h06, 8'hE0, 8'h03, 1);
+        busy_on = 0;
         one("ROM 01 before more cuts", 8'h06, 8'hE0, 8'h01, 0);
         cut("cut before the hold is answered", 3);
         one("ROM 01 after that cut", 8'h06, 8'hE0, 8'h01, 0);
