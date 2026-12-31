@@ -2085,6 +2085,7 @@ module top #(
         .PIXEL_BITS       (24),      // the FIFO carries packed link bytes at 18 bpp
         .PREFILL_WORDS    (360),     // half a line
         .MGMT_DIV_LOG2    (DP_MGMT_DIV_LOG2),
+        .AUX_FIFO_BSRAM   (1),       // AUX byte FIFOs in one block RAM
         .BLIND_SINK       (0),
         .HPD_DISCONNECT_RESETS(1),
         .ENABLE_AFE_ADJUST(0),       // swing/pre-emphasis live in the SN75DP130
