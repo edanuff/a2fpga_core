@@ -325,7 +325,7 @@ module gs_accel #(
     logic [17:0] lm_rom_ra;
     logic [7:0]  lm_wdata, lm_ram_rdata, lm_rom_rdata;
     logic               nm_ren, nm_wen;
-    logic [NEAR_AW-1:0] nm_ra, nm_wa;
+    logic [NEAR_AW-1:0] nm_ra, nm_wa, nm_dwa;
     logic [7:0]         nm_rdata, nm_wdata;
     logic [NTW-1:0]     nm_rtag, nm_wtag;
     logic        nm_ren_hi, lm_rexp;
@@ -406,7 +406,7 @@ module gs_accel #(
         .lm_ram_rdata_i(lm_ram_rdata), .lm_rom_rdata_i(lm_rom_rdata),
         .lm_wen_o(lm_wen), .lm_waddr_o(lm_waddr), .lm_wdata_o(lm_wdata), .lm_wfwd_o(lm_wfwd),
         .nm_ren_o(nm_ren), .nm_ra_o(nm_ra), .nm_rdata_i(nm_rdata), .nm_rtag_i(nm_rtag),
-        .nm_wen_o(nm_wen), .nm_wa_o(nm_wa), .nm_wdata_o(nm_wdata), .nm_wtag_o(nm_wtag),
+        .nm_wen_o(nm_wen), .nm_wa_o(nm_wa), .nm_dwa_o(nm_dwa), .nm_wdata_o(nm_wdata), .nm_wtag_o(nm_wtag),
         .nm_ren_hi_o(nm_ren_hi), .nm_ra_hi_o(nm_ra_hi),
         .nm_dwen_o(nm_dwen), .nm_lfill_o(nm_lfill), .lm_risrom_o(lm_risrom),
         .lm_rexp_o(lm_rexp), .lm_rwait_i(x_rwait), .lm_wbusy_i(x_wbusy),
@@ -665,10 +665,11 @@ module gs_accel #(
         initial if (ROM_SPLIT && (FAR_DDR || ROM3 || !(EXP_DDR && NEAR_LINE))) $fatal(1, "gs_accel: ROM_SPLIT needs EXP_DDR and NEAR_LINE, without FAR_DDR or ROM3");
         for (genvar w = 0; w < 8; w++) begin : g_nb
             wire [NEAR_AW-1:0] ra = (w % 2) ? cpu_na_b[NEAR_AW-1:0] : nm_ra;
-            wire         wsel = nm_lfill | (nm_dwen & (nm_wa[3:1] == 3'(w)));
+            // (nm_dwa: nm_wa without the ROM copy's flush index, which only the tags take)
+            wire         wsel = nm_lfill | (nm_dwen & (nm_dwa[3:1] == 3'(w)));
             wire [15:0]  wd   = nm_lfill ? far_line[16*w +: 16] : {2{nm_wdata}};
-            wire [1:0]   be   = nm_lfill ? 2'b11 : nm_wa[0] ? 2'b10 : 2'b01;
-            gs_bram16be #(.RD8(1'b1)) nmem (.clk(clk), .wa_i(nm_wa[13:4]), .we_i({2{wsel}} & be), .wd_i(wd),
+            wire [1:0]   be   = nm_lfill ? 2'b11 : nm_dwa[0] ? 2'b10 : 2'b01;
+            gs_bram16be #(.RD8(1'b1)) nmem (.clk(clk), .wa_i(nm_dwa[13:4]), .we_i({2{wsel}} & be), .wd_i(wd),
                                             .re_i(nm_ren), .ra_i({ra[13:4], ra[0]}), .q_o(nq[w]));
         end
         assign nm_rdata = nq[nlo][7:0];

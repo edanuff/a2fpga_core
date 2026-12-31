@@ -53,7 +53,7 @@ module tb_gs_romcopy;
             else begin
                 if (hc < 3) hc <= hc + 1; else held[g] <= 1'b1;
                 if (held[g]) begin
-                    if (rc == 1) begin ra <= ia[g]; rc <= 2; end            // issue (the clk after a strobe at the soonest)
+                    if (rc == 2) begin ra <= ia[g]; rc <= 3; end            // issue (two clks after a strobe at the soonest: the PHY's issue point)
                     else if (rc == 4) begin                                   // complete
                         stb[g] <= 1'b1; idd[g] <= (ra[23:18] == 6'h3F) ? mach[ra[17:0]] : 8'hEE; rc <= 0;
                         if (ra[23:18] != 6'h3F) begin $display("ERROR: a read outside the ROM banks: %06h", ra); errors++; end

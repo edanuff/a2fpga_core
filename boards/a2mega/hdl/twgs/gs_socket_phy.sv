@@ -215,7 +215,22 @@ module gs_socket_phy #(
         $fatal(1, "gs_socket_phy: PH2_SAMPLED needs 2 <= FALL_HIGH <= 15 and RISE_HOLD >= 1");
 
     wire tog_evt  = tog_s[2] ^ tog_s[1];       // the pin took a falling edge
-    wire fall_evt = PH2_SAMPLED ? (ph2_s[2] & ~ph2_s[1] & hi_ok)      // a PH2 falling edge happened
+    // (the PH2_SAMPLED fall event is a register: it is made from the next values of the two
+    // samples and of hi_ok, so it is ph2_s[2] & ~ph2_s[1] & hi_ok in every clk, and what
+    // reads the event - the broker's strobes, the ROM copy, the telemetry - reads a register
+    // and not three of them through a LUT.  2026-12-30: PH2 sample -> ROM copy enables was
+    // the one group that missed at 115 MHz, by 0.097 ns.)
+    logic fall_r;
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) fall_r <= 1'b0;
+        else        fall_r <= ph2_s[1] & ~ph2_s[0] & (hi_cnt >= 4'(FALL_HIGH - 1));
+    end
+`ifdef VERILATOR
+    always @(posedge clk) if (rst_n && PH2_SAMPLED && fall_r !== (ph2_s[2] & ~ph2_s[1] & hi_ok)) begin
+        $display("ERROR: gs_socket_phy: the fall-event register is not ph2_s[2] & ~ph2_s[1] & hi_ok"); $finish;
+    end
+`endif
+    wire fall_evt = PH2_SAMPLED ? fall_r                              // a PH2 falling edge happened
                                 : tog_evt;
     wire rise_evt = PH2_SAMPLED ? (ph2_s[1] & ph2_s[2] & ~ph2_s[3])   // PH2 rising edge
                                 : (ph2_s[1] & ~ph2_s[2]);

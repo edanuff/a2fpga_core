@@ -364,6 +364,7 @@ module gs_accel_broker #(
     input  logic [NEAR_KW+1:0]   nm_rtag_i,
     output logic                 nm_wen_o,
     output logic [NEAR_AW-1:0]   nm_wa_o,
+    output logic [NEAR_AW-1:0]   nm_dwa_o,        // (NEAR_LINE) ... for the data blocks: nm_wa_o without the flush's index
     output logic [7:0]           nm_wdata_o,
     output logic [NEAR_KW+1:0]   nm_wtag_o,
     // (NEAR_SPLIT) nm_rtag_i[NEAR_KW-1:4] is read by nm_ren_hi_o at nm_ra_hi_o, in the
@@ -1153,6 +1154,12 @@ module gs_accel_broker #(
     wire   nm_flush   = nm_flush_i & held_r;
     assign nm_wen_o   = NEAR & (NEAR_LINE ? ((lm_wen & winv_r) | nfill_r | nm_flush) : (lm_wen | nfill_r | nm_flush));
     assign nm_wa_o    = nm_flush ? nm_flush_idx_i : nfill_r ? fill_idx : widx_r;
+    // (the same without the flush: a flush writes tags alone and no step ends in one, so
+    // the data blocks' write address and the record of a step's last write need not see
+    // it - and the ROM copy's state is then no part of their paths)
+    wire [NEAR_AW-1:0] nm_wa_nf  = nfill_r ? fill_idx : widx_r;
+    wire               nm_wen_nf = NEAR & (NEAR_LINE ? ((lm_wen & winv_r) | nfill_r) : (lm_wen | nfill_r));
+    assign nm_dwa_o   = nm_wa_nf;
     assign nm_wtag_o  = nm_flush ? NM_EMPTY : nfill_r ? fill_tag : NEAR_LINE ? NM_EMPTY : wtag_r;
     assign nm_wdata_o = nfill_r ? alt_q    : wd_r;
     assign nm_dwen_o  = NEAR & NEAR_LINE & lm_wen & whit_r;
@@ -1284,9 +1291,9 @@ module gs_accel_broker #(
             end
             if (NEAR & cpu_ce_o) begin
                 nl_idx <= cpu_na_i[NEAR_AW-1:0];
-                lw_r   <= nm_wen_o | nm_dwen_o;
-                lwt_r  <= nm_wen_o;
-                lwa_r  <= nm_wa_o;
+                lw_r   <= nm_wen_nf | nm_dwen_o;
+                lwt_r  <= nm_wen_nf;
+                lwa_r  <= nm_wa_nf;
             end
             // what the memories' output registers hold
             if (lm_ren) begin
@@ -1727,6 +1734,11 @@ module gs_accel_broker #(
         end
         for (int k = 0; k < 16; k++)
             if (nm_tag(1'b1, 24'd0, 4'(k), 1'b0) === NM_EMPTY) $fatal(1, "gs_accel_broker: the empty near-memory tag is a ROM tag");
+    end
+    // no step ends and no data block is written while the near memory is flushed (what lets
+    // nm_dwa_o and the step's write record leave the flush's index out)
+    always @(posedge clk) if (rst_n && NEAR && nm_flush && (cpu_ce_o || nm_dwen_o || nm_lfill_o)) begin
+        $display("ERROR: broker: a step or a data-block write during a near-memory flush @%0t", $time); $finish;
     end
     // an entry is never written with the empty tag but to empty it
     // (or for a byte the tag cannot name, whose entry is emptied by its write)
