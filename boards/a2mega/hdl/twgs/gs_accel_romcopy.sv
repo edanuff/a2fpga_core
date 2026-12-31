@@ -49,7 +49,10 @@
 // a ROM 01 machine's.  A ROM 3's image is 256 KB from FC0000, twice the cycles,
 // where the image's memory holds it (ROM_LO); otherwise, and for a ROM 01, it
 // is the 128 KB from FE0000.  rom3_o moves only while the core is held, with
-// the whole of the copy and of the near memory's emptying still to come.
+// the whole of the copy and of the near memory's emptying still to come (or,
+// if the socket is lost in the clk after the version byte's read, in the first
+// clk of the core's reset: the copy is then cut short and the value is the
+// machine's all the same).
 //
 // valid_o says a complete image has been copied since power-up; it drops
 // when a new copy starts and when one is cut short (the socket lost, /RES).

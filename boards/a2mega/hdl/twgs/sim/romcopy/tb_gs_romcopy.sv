@@ -2,8 +2,8 @@
 //
 // A broker's hold and idle reads are modelled as the module's contract has them:
 // held a few clks after hold, then one read of idle_a_o completed every few clks
-// (the address sampled when the read is issued, no sooner than the clk after the
-// last one's strobe; the strobe when it completes).
+// (the address sampled when the read is issued, no sooner than two clks after the
+// last one's strobe - the PHY's issue point; the strobe when it completes).
 // The "machine" is a 16 MB map with a ROM whose identification bytes the test
 // sets: banks FE/FF always, banks FC/FD on a ROM 3; a ROM 01's FC/FD read FF.
 //
@@ -11,6 +11,11 @@
 // the machine's byte of the address it was read from; the first address and the
 // count of the image's reads (128 KB from FE0000, or 256 KB from FC0000); that
 // rom3_o moves only while the core is held; and the sum.
+//
+// And a copy over a complete image cut short (2026-12-30): ready_i low for two clks
+// before the first read, among the image's reads and while the near memory is
+// emptied.  busy_o, valid_o and usable_o are then 0 (the module's own assertion on
+// usable_o is live in all three), and the next copy is a complete one.
 //
 // Run: ./run_gs_romcopy_sim.sh
 `timescale 1ns/1ps
@@ -106,6 +111,27 @@ module tb_gs_romcopy;
         $display("%-22s rom3 %b/%b ver %02h id_ok %b reads %0d/%0d", name, rom3[0], rom3[1], ver[0], idok[0], g_i[0].n_rd, g_i[1].n_rd);
     endtask
 
+    // a copy over a complete image cut short: ready_i low for two clks before the first
+    // read (where 0), among the image's reads (1), while the near memory is emptied (2)
+    task automatic cut(input string name, input int where);
+        @(posedge clk); start <= 1; @(posedge clk); start <= 0;
+        wait (busy[0] && busy[1]);
+        if (!usable[0] || !usable[1]) begin $display("ERROR %s: a copy over a complete image is not usable", name); errors++; end
+        if (where == 0)      wait (held[0] && held[1]);
+        else if (where == 1) wait (g_i[0].n_rd >= 1000 && g_i[1].n_rd >= 1000);
+        else                 wait (flush[0] && flush[1]);
+        repeat (2) @(posedge clk);
+        ready <= 0; repeat (2) @(posedge clk); ready <= 1;
+        repeat (4) @(posedge clk);
+        for (int g = 0; g < 2; g++)
+            if (busy[g] !== 1'b0 || valid[g] !== 1'b0 || usable[g] !== 1'b0) begin
+                $display("ERROR %s/%0d: busy %b valid %b usable %b after the cut", name, g, busy[g], valid[g], usable[g]); errors++;
+            end
+        $display("%-26s busy %b/%b valid %b/%b usable %b/%b", name, busy[0], busy[1], valid[0], valid[1], usable[0], usable[1]);
+    endtask
+
+    initial begin #600_000_000; $display("FAIL: timeout"); $finish; end
+
     initial begin
         repeat (4) @(posedge clk); rst_n = 1; repeat (2) @(posedge clk);
         if (rom3[0] !== 1'b0 || rom3[1] !== 1'b0) begin $display("ERROR: rom3_o out of reset"); errors++; end
@@ -117,6 +143,13 @@ module tb_gs_romcopy;
         one("version 03, FBC0 bad", 8'h06, 8'h00, 8'h03, 0);
         one("floating bus (FF)",   8'hFF, 8'hFF, 8'hFF, 0);
         one("version 04",          8'h06, 8'hE0, 8'h04, 0);
+        one("ROM 01 before the cuts", 8'h06, 8'hE0, 8'h01, 0);
+        cut("cut before the first read", 0);
+        one("ROM 01 after that cut", 8'h06, 8'hE0, 8'h01, 0);
+        cut("cut among the reads",       1);
+        one("ROM 01 after that cut", 8'h06, 8'hE0, 8'h01, 0);
+        cut("cut in the flush",          2);
+        one("ROM 3 after that cut",  8'h06, 8'hE0, 8'h03, 1);
         if (errors == 0) $display("PASS"); else $display("FAIL: %0d errors", errors);
         $finish;
     end

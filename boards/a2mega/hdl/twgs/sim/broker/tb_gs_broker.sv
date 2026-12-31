@@ -191,7 +191,7 @@ module tb_gs_broker #(
     logic [17:0] copy_wa;
     logic [15:0] copy_sum;
     logic [NEAR_AW-1:0] copy_fidx;
-    longint      n_copy = 0, n_copy_tail = 0, n_copy_cur = 0, n_copy_rep = 0;
+    longint      n_copy = 0, n_copy_tail = 0, n_copy_cur = 0, n_copy_rep = 0, n_tail_at_hold = 0;
     int          n_copy_id = 0;                // reads of the ROM's identification bytes in the hold so far
     int          n_copies_want = 1;
     bit          do_recopy = 0, do_holdstall = 0, recopy_done = 0, hold_cyc_q = 0;
@@ -681,6 +681,9 @@ module tb_gs_broker #(
                          (nm_wen && nm_wa[NEAR_AW-1:4] == nm_ra[NEAR_AW-1:4])) ? ~nmd[nm_ra] : nmd[nm_ra];
             nm_rtag  <= nmt[nm_ra >> 4];
         end
+        // (the data at nm_wa, as before 2026-12-30: gs_accel's blocks take nm_dwa_o, the address
+        // without the flush's index, so the pin comparison checks the one against the other.
+        // Leave this model where it is.)
         if (nm_dwen)  nmd[nm_wa] <= nm_wdata;
         if (nm_lfill) for (int k = 0; k < 16; k++) nmd[{nm_wa[NEAR_AW-1:4], 4'(k)}] <= far_line[8*k +: 8];
         if (nm_wen)   nmt[nm_wa >> 4] <= nm_wtag;
@@ -1298,7 +1301,7 @@ module tb_gs_broker #(
             if (done) begin
                 // ---- is this the cycle the program is owed, or an idle one?
                 in_run = 1;
-                if (iss_hold && !hold_cyc_q) begin n_copy_cur = 0; n_copy_id = 0; end      // the first cycle of a hold: a new copy
+                if (iss_hold && !hold_cyc_q) begin n_copy_cur = 0; n_copy_id = 0; n_tail_at_hold = n_copy_tail; end      // the first cycle of a hold: a new copy
                 hold_cyc_q = iss_hold;
                 if (iss_hold) begin
                     // the ROM copy: reads of the image's addresses, in order, nothing else
@@ -1310,9 +1313,15 @@ module tb_gs_broker #(
                             err($sformatf("held: socket cycle %s %06h is not the ROM's identification byte %0d", rw_l ? "R" : "W", a24, n_copy_id));
                         n_copy_id++;
                     end else if (n_copy_cur >= (copy_lo ? (1 << 18) : (1 << 17))) begin
-                        if (!rw_l || a24 != 24'hFE0000)
-                            err($sformatf("held after the copy: socket cycle %s %06h", rw_l ? "R" : "W", a24));
-                        n_copy_tail++;
+                        // (the image's last byte is read again for a full queue as any other is:
+                        // FFFFFF once more, before the first read of the emptying and not after.
+                        // 2026-12-30: the 100 MHz build with the slow expansion memory does it)
+                        if (ROM_X && rw_l && a24 == 24'hFFFFFF && n_copy_tail == n_tail_at_hold) n_copy_rep++;
+                        else begin
+                            if (!rw_l || a24 != 24'hFE0000)
+                                err($sformatf("held after the copy: socket cycle %s %06h", rw_l ? "R" : "W", a24));
+                            n_copy_tail++;
+                        end
                     end else if (ROM_X && rw_l && n_copy_cur > 0 && a24 == (copy_lo ? 24'hFC0000 : 24'hFE0000) + 24'(n_copy_cur - 1)) begin
                         // (the image, or half of it, goes to the expansion memory's queue: a byte
                         // read while the queue was nearly full is not taken, and is read again)

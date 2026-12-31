@@ -377,7 +377,9 @@ module gs_accel_broker #(
     // written too, from the far read that has just completed - the caller has them:
     // the line of the ROM image if lm_risrom_o, else of RAM at lm_raddr_o (the
     // expansion memory's if that read was one of its).  nm_dwen_o writes the one
-    // byte nm_wa_o (nm_wdata_o) and no tag.
+    // byte nm_wa_o (nm_wdata_o) and no tag.  The data blocks are addressed by
+    // nm_dwa_o, which is nm_wa_o in every clk nm_dwen_o or nm_lfill_o is set and
+    // leaves the flush's index out (2026-12-30); the tags by nm_wa_o.
     output logic                 nm_dwen_o,
     output logic                 nm_lfill_o,
     output logic                 lm_risrom_o,
