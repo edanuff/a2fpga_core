@@ -373,6 +373,8 @@ void w5100_poll(void)
     fpga_link_unlock();
 }
 
+uint32_t w5100_rx_drop_full(void) { return g_drop_full; }
+
 bool w5100_macraw_active(void)
 {
     return g_macraw_active;
