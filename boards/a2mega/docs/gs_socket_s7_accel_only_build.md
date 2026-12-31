@@ -4462,14 +4462,36 @@ first had missed.
 - The fall-back rates (`A2MEGA_GS_ACCEL_110`, `_105`, `_100`) have been
   simulated and never synthesized.
 - Left open by a review of the two bench commits (`f68c8d20`,
-  `594c1bf9`), which found nothing in them that must be fixed: no
-  cut-short copy case puts the abort in the clk of a strobe, the
-  alignment a real /RES gives, and two fault copies of that kind pass
-  both benches; neither bench checks the index sequence or the last clk
-  of the near memory's emptying, and three fault copies there pass; and
-  `f3_xvslow`'s check on the last byte holds by the phase the copy
-  starts in (above). These are the review's own findings, not checked
-  again here; its second reader had not reported when this was written.
+  `594c1bf9`): two readers, the second set to refute the first. Neither
+  found anything that must be fixed, and no new check failed the
+  unmodified design in any suite run either made (the second: all 65
+  copy runs of the program suite at 115 MHz and 54 of them at 100 MHz,
+  the two slow-memory runs at all eight clock and issue points, the nine
+  ROM-suite copy runs at full length at 115 MHz). What they leave, read
+  from their reports and not run again here:
+  - `f3_xvslow`'s check on the last byte (`+lastrep`) holds by phase and
+    not by construction (above). One more RDY stall next to the last
+    byte, put in by a switch in a copy of the bench, fails the
+    unmodified design on that check alone at 105 MHz; 23 other
+    placements of the stall pass, and no suite run has it. A later
+    change that shifts the cycle count before the copy can so fail this
+    run on a correct copier.
+  - That case belongs to the copier with the whole ROM in the expansion
+    memory (bench build 2g). The build this core selects splits the ROM
+    (`A2MEGA_GS_ACCEL_FAR_BRAM`, bench build 2j): its last byte goes to
+    block RAM with the queue long idle and cannot find it full. The
+    copier is one module in both.
+  - No cut-short case puts the abort in the clk of a strobe, which is
+    where a /RES puts it unless it ends a RDY-stalled cycle. The two
+    fault copies made for this end as the unmodified copier does with
+    the real PHY and broker: cover not had, and no fault shown.
+  - The ROM copy bench does not read the emptying's index. One fault
+    copy there is real (the index not cleared when the emptying begins;
+    after a /RES inside the emptying the next copy leaves near-memory
+    entries behind on the bench build without `NEAR_LINE`) and passes
+    every suite run, since no broker run cuts a copy. An index that
+    skips is caught by the broker bench's count of entries left, on
+    that one build only.
 - Found in passing and left as they are: `tb_cpu_bench.sv` does not end
   under Verilator 5.054; `tb_gs_socket.sv` has three declarations set once
   at time zero under Verilator 5.054, which leave one check unable to fail
