@@ -1441,7 +1441,8 @@ module top #(
 
     HDD #(
         .ENABLE(HDD_ENABLE),
-        .ID(HDD_ID)
+        .ID(HDD_ID),
+        .DIRECT_BUF(1'b1)       // with the connector's HDD_DIRECT: one shared sector buffer
     ) hdd (
         .a2bus_if(a2bus_if),
         .slot_if(slot_if),
@@ -2191,7 +2192,8 @@ module top #(
         .REVERSE_LANES (1),          // DP lane n = D-PHY lane 3-n (netlist, verified)
         .LANE_MAP      (8'h00),
         .POL_INV       (4'h0),
-        .PROBE         (0)
+        .PROBE         (0),
+        .DP_LANES      (2)           // the link is two lanes: D-PHY lanes 1 and 0 (DP 2 and 3) stay off
     ) i_phy (
         .mgmt_clk        (dp_mgmt_clk_w),
         .clk_dphy_ref    (clk54_pll_w),
@@ -2669,6 +2671,7 @@ module top #(
         // no event log, the W5100 bridge's scratch bytes are never read, Disk II
         // ignores the volume size, the F18A GPU port is a placeholder, and there
         // is no CPU socket or slot-capture instrument.
+        .HDD_DIRECT     (1),    // with hdd.sv DIRECT_BUF
         .REGS_SYSTIME   (`A2_INSTR_EVENT_LOG),
         .REGS_SCRATCH14 (0),
         .REGS_VOL_SIZE  (0),

@@ -43,9 +43,11 @@
 //
 // Lane map: on the a2-p25 board DP lane n is routed from D-PHY data lane
 // (3 - n) (M0_D3 -> DP130 IN0 -> DP0, ..., M0_D0 -> DP3); polarity is
-// straight. REVERSE_LANES = 1 encodes that. All four D-PHY lanes always
-// run (unused DP lanes carry whatever the link layer emits there); a
-// 2-lane link uses DP lanes 0/1 = D-PHY lanes 3/2.
+// straight. REVERSE_LANES = 1 encodes that. With DP_LANES = 4 (default)
+// all four D-PHY lanes always run (unused DP lanes carry whatever the
+// link layer emits there). A 2-lane link uses DP lanes 0/1 = D-PHY lanes
+// 3/2; with DP_LANES = 2 the other two D-PHY lanes are not built and
+// their pad drivers stay off.
 //
 // PROBE = 1: replaces the symbol stream with a raw 16-pairs-high /
 // 16-pairs-low pattern (1.62 Gbps / 640 = 2.53 MHz square wave) on every
@@ -68,7 +70,13 @@ module transceiver_bank_dphy #(
     parameter PROBE             = 0,
     parameter DRV_SETTLE_CYCLES = 20'd10125,   // ~100 us @ 101.25 MHz
     parameter HS_SETTLE_CYCLES  = 20'd10125,
-    parameter FIFO_REGS         = 0         // 1: symbol FIFO storage in flops (see the FIFO)
+    parameter FIFO_REGS         = 0,        // 1: symbol FIFO storage in flops (see the FIFO)
+    // DP lanes this link runs: lanes 0 .. DP_LANES-1 are encoded, buffered
+    // and geared. A D-PHY data lane whose DP lane (per the lane map) is not
+    // among them has no encoder, no FIFO bits and no gearbox, and its
+    // driver stays off. 4 = all four D-PHY lanes always run, as before.
+    // 2 = the a2p25's two-lane link: 40-bit FIFO (3 block RAMs, not 5).
+    parameter DP_LANES          = 4
 ) (
     input  wire        mgmt_clk,           // 100 MHz (link policy domain)
     input  wire        clk_dphy_ref,       // 54 MHz D-PHY PLL reference
@@ -218,16 +226,21 @@ module transceiver_bank_dphy #(
     // ------------------------------------------------------------------
     // 8b/10b (81 MHz)
     // ------------------------------------------------------------------
+    localparam FW = DP_LANES * 20;          // FIFO word: one code pair per DP lane
     wire [19:0] code [0:3];
     genvar gi;
     generate
         for (gi = 0; gi < 4; gi = gi + 1) begin : g_enc
-            lane_encoder_8b10b u_enc (
-                .clk       (clk_sym),
-                .reset     (!enc_run),
-                .tx_symbol (tx_symbols[gi*20 +: 20]),
-                .tx_code   (code[gi])
-            );
+            if (gi < DP_LANES) begin : g_on
+                lane_encoder_8b10b u_enc (
+                    .clk       (clk_sym),
+                    .reset     (!enc_run),
+                    .tx_symbol (tx_symbols[gi*20 +: 20]),
+                    .tx_code   (code[gi])
+                );
+            end else begin : g_off
+                assign code[gi] = 20'd0;
+            end
         end
     endgenerate
 
@@ -236,14 +249,16 @@ module transceiver_bank_dphy #(
     always @(posedge clk_sym) probe_cnt <= probe_cnt + 5'd1;
     wire [19:0] probe_pair = {20{probe_cnt[4]}};
 
-    wire [79:0] wr_pair = PROBE ? {4{probe_pair}} : {code[3], code[2], code[1], code[0]};
+    wire [79:0] wr_pair80 = PROBE ? {4{probe_pair}} : {code[3], code[2], code[1], code[0]};
+    wire [FW-1:0] wr_pair = wr_pair80[FW-1:0];
 
     // ------------------------------------------------------------------
     // Async FIFO, 16 x 80, gray pointers
     // ------------------------------------------------------------------
     localparam AW = 4;
     // Storage: dphy_sym_fifo_mem below (five 16-bit block RAMs, or flops).
-    wire [79:0]  rd_pair;
+    wire [FW-1:0] rd_pair_n;
+    wire [79:0]  rd_pair = 80'(rd_pair_n);  // DP lanes above DP_LANES read 0
     wire         mem_we, mem_re;
     reg  [AW:0]  wp_bin = '0, wp_gray = '0;
     reg  [AW:0]  rp_bin = '0, rp_gray = '0;
@@ -315,9 +330,9 @@ module transceiver_bank_dphy #(
     wire [AW:0] rp_bin_next = rp_bin + 1'b1;
     assign mem_we = w_en && !w_full;
     assign mem_re = rd_en && !r_empty;
-    dphy_sym_fifo_mem #(.REGS(FIFO_REGS)) u_fifo_mem (
+    dphy_sym_fifo_mem #(.REGS(FIFO_REGS), .WIDTH(FW)) u_fifo_mem (
         .wclk(clk_sym), .we(mem_we), .waddr(wp_bin[AW-1:0]), .wdata(wr_pair),
-        .rclk(tx_clk),  .re(mem_re), .raddr(rp_bin[AW-1:0]), .rdata(rd_pair)
+        .rclk(tx_clk),  .re(mem_re), .raddr(rp_bin[AW-1:0]), .rdata(rd_pair_n)
     );
 
     always @(posedge tx_clk) begin
@@ -339,13 +354,20 @@ module transceiver_bank_dphy #(
     // Lane reversal + shim
     // ------------------------------------------------------------------
     wire [79:0] shim_pair;
+    // the DP lane D-PHY data lane k carries
+    function automatic integer dp_lane_of(input integer k);
+        dp_lane_of = (LANE_MAP != 8'h00) ? LANE_MAP[2*k +: 2] : REVERSE_LANES ? (3 - k) : k;
+    endfunction
+    localparam [3:0] DPHY_LANE_EN = {dp_lane_of(3) < DP_LANES, dp_lane_of(2) < DP_LANES,
+                                     dp_lane_of(1) < DP_LANES, dp_lane_of(0) < DP_LANES};
     generate
         for (gi = 0; gi < 4; gi = gi + 1) begin : g_lane
-            wire [19:0] lane_pair = (LANE_MAP != 8'h00)
-                                            ? rd_pair[LANE_MAP[2*gi +: 2]*20 +: 20]
-                                            : REVERSE_LANES ? rd_pair[(3-gi)*20 +: 20]
-                                                          : rd_pair[gi*20 +: 20];
-            assign shim_pair[gi*20 +: 20] = lane_pair ^ {20{POL_INV[gi]}};
+            if (DPHY_LANE_EN[gi]) begin : g_on
+                wire [19:0] lane_pair = rd_pair[dp_lane_of(gi)*20 +: 20];
+                assign shim_pair[gi*20 +: 20] = lane_pair ^ {20{POL_INV[gi]}};
+            end else begin : g_off
+                assign shim_pair[gi*20 +: 20] = 20'd0;
+            end
         end
     endgenerate
 
@@ -353,7 +375,8 @@ module transceiver_bank_dphy #(
 
     dp_dphy_tx #(
         .DRV_SETTLE_CYCLES (DRV_SETTLE_CYCLES),
-        .HS_SETTLE_CYCLES  (HS_SETTLE_CYCLES)
+        .HS_SETTLE_CYCLES  (HS_SETTLE_CYCLES),
+        .LANE_EN           (DPHY_LANE_EN)
     ) u_shim (
         .tx_clk_i       (tx_clk),
         .rst_n_i        (rst_tx_n),
@@ -419,26 +442,31 @@ endmodule
 // clk_tx knife-edge).
 // ---------------------------------------------------------------------------
 module dphy_sym_fifo_mem #(
-    parameter REGS = 0
+    parameter REGS  = 0,
+    parameter WIDTH = 80         // 20 bits per DP lane; one 16-bit block per 16 bits
 ) (
     input  wire        wclk,
     input  wire        we,
     input  wire [3:0]  waddr,
-    input  wire [79:0] wdata,
+    input  wire [WIDTH-1:0] wdata,
     input  wire        rclk,
     input  wire        re,
     input  wire [3:0]  raddr,
-    output wire [79:0] rdata
+    output wire [WIDTH-1:0] rdata
 );
     generate if (REGS != 0) begin : g_regs
-        reg [79:0] mem [0:15] /* synthesis syn_ramstyle="registers" */;
-        reg [79:0] q = 80'd0;
+        reg [WIDTH-1:0] mem [0:15] /* synthesis syn_ramstyle="registers" */;
+        reg [WIDTH-1:0] q = '0;
         always @(posedge wclk) if (we) mem[waddr] <= wdata;
         always @(posedge rclk) if (re) q <= mem[raddr];
         assign rdata = q;
     end else begin : g_bsram
+        localparam NS = (WIDTH + 15) / 16;
+        wire [NS*16-1:0] wdata_p = (NS*16)'(wdata);
+        wire [NS*16-1:0] rdata_p;
+        assign rdata = rdata_p[WIDTH-1:0];
         genvar k;
-        for (k = 0; k < 5; k = k + 1) begin : g_slice
+        for (k = 0; k < NS; k = k + 1) begin : g_slice
             wire [31:0] do_w;
             SDPB #(
                 .READ_MODE   (1'b0),     // bypass: data out on the read clock edge
@@ -452,13 +480,13 @@ module dphy_sym_fifo_mem #(
                 // 16-bit port: AD[13:4] is the word, and on the WRITE side
                 // AD[1:0] are the two byte enables (they must be 1 to write)
                 .ADA({6'd0, waddr, 2'b00, 2'b11}),
-                .DI({16'd0, wdata[16*k +: 16]}),
+                .DI({16'd0, wdata_p[16*k +: 16]}),
                 .CLKB(rclk), .CEB(re), .BLKSELB(3'b000),
                 .ADB({6'd0, raddr, 4'b0000}),
                 .OCE(1'b1), .RESET(1'b0),
                 .DO(do_w)
             );
-            assign rdata[16*k +: 16] = do_w[15:0];
+            assign rdata_p[16*k +: 16] = do_w[15:0];
         end
     end endgenerate
 endmodule

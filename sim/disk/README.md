@@ -1,6 +1,7 @@
 # Disk card benches
 
-> Status (2026-12-16): `tb_hdd_late_ack.sv` added (acknowledges that come after the card gave up).
+> Status (2026-12-31): `tb_hdd_direct.sv` / `run_direct.sh` added (the shared sector buffer, `DIRECT_BUF = 1`).
+> 2026-12-16: `tb_hdd_late_ack.sv` added (acknowledges that come after the card gave up).
 > 2026-12-13: `tb_hdd_smartport.sv` and `test_hdd_sp_rom.py` now also cover the four-unit card (`UNITS = 4`: SmartPort units 3
 > and 4, the second unit-select bit, a unit 3 request on unit 1's window). 2026-12-12: `tb_hdd_smartport.sv` and `test_hdd_sp_rom.py` added with the SmartPort
 > build of the card (volumes past 32 MB, a2mega). 2026-11-13: `tb_hdd_block.sv` added with the
@@ -23,3 +24,9 @@
   (`hdl/disk/hdd_sp_rom.hex`) on an emulated 6502 against a model of the card's registers:
   boot, the ProDOS driver, and SmartPort STATUS / READBLOCK / WRITEBLOCK including blocks past
   32 MB, with the caller's zero page, stack and interrupt state checked after every call.
+- `run_direct.sh` — `tb_hdd_direct.sv`: `hdd.sv` with `DIRECT_BUF = 1` and the ESP32
+  connector's `hdd_block_buf` (one sector buffer shared with the MCU, a2p25) beside the
+  copy-through-a-window card on one 6502 bus, each with a model of the firmware's serving
+  loop. Random reads, writes and status calls, partial blocks, unmounted and read-only
+  units, timeouts with late blocks, Apple resets mid-request: the two cards must return the
+  same byte on every bus read and hand the MCU the same blocks.
