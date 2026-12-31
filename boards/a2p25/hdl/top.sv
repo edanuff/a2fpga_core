@@ -402,7 +402,10 @@ module top #(
         // This carrier's level shifters: sample M2B0 the way the rev-0 a2p25
         // bus did (2FF + phase count 12), not at the a2mega's Q3 edge.
         .M2B0_PHASE_SAMPLE(0),
-        .M2B0_COUNT(12)
+        .M2B0_COUNT(12),
+        // the latched address, R/W and /M2SEL through a second register, so
+        // the hop out of the I/O cells is not in the decode paths
+        .ADDR_FABRIC_STAGE(1)
     ) apple_bus (
         .clk_logic_i(clk_logic_w),
         .clk_pixel_i(clk_logic_w),    // F18A runs on clk_logic (54 MHz) — no separate pixel clock
