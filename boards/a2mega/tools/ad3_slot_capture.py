@@ -16,6 +16,12 @@ deepest buffer for what it needs):
                    rise/fall time between 0.8 V and 2.0 V, and the number of
                    edges that ring back through 2.0 V / 0.8 V or cross 1.4 V
                    more than once (what a receiver would see as extra edges).
+                   Both clock modes end with a DOUBLE-TRIGGER MODEL: the
+                   captured line is sampled the way the card samples it (54 MHz,
+                   four sampling phases; three thresholds in the analog mode)
+                   and the rising edges a plain synchroniser would count, and a
+                   3-equal-samples filter would count, are set against the
+                   edges the line really made. "+N" is N double triggers.
   lcread           PHI0, R/W, /DMA, /INH, A12-A15, D0-D7 on DIO0-15 at
                    100 MS/s. For every bus cycle: who ran it (/DMA low = Z80
                    card), read or write, address region, and how long before
@@ -131,6 +137,8 @@ class ClockStats:
         self.lo = {n: [] for n in names}
         self.per = {n: [] for n in names}
         self.skew = {}
+        self.rx = {n: [0, 0, 0] for n in names}         # real rises x phases, plain, filtered
+        self._bits = {}
         self.pairs = [("PHI0", "rise", "PHI1", "fall"), ("PHI0", "fall", "PHI1", "rise"),
                       ("PHI0", "rise", "7M", "any"), ("PHI0", "fall", "7M", "any"),
                       ("PHI1", "rise", "7M", "any"), ("PHI0", "rise", "Q3", "rise"),
@@ -148,6 +156,26 @@ class ClockStats:
             for (lv, s, ln) in rr[1:-1]:            # first and last run are cut by the shot
                 (self.hi if lv else self.lo)[n].append(ln * self.dt)
             self.per[n] += [(rise[i + 1] - rise[i]) * self.dt for i in range(len(rise) - 1)]
+            self._bits[n] = (bits, rr)
+        # double-trigger model: real edges = runs that are not short pulses
+        for n in self.names:
+            bits, rr = self._bits[n]
+            body = rr[1:-1]
+            win = mid_window(rr)
+            if not win:
+                continue
+            med = {lv: pct(sorted(ln for (l2, s2, ln) in body if l2 == lv), 50) for lv in (0, 1)}
+            if not med[0] or not med[1]:
+                continue
+            start, stop = win
+            lvl = body[0][0]; real = 0
+            for (lv, s2, ln) in body:
+                if ln >= 0.4 * med[lv] and lv != lvl:
+                    if lv == 1 and start <= s2 < stop:
+                        real += 1
+                    lvl = lv
+            p, f = sampler_model(bits, self.dt, start, stop)
+            self.rx[n][0] += real * RX_PHASES; self.rx[n][1] += p; self.rx[n][2] += f
         for (a, ea, b, eb) in self.pairs:
             if a in edges and b in edges:
                 key = "%s %s -> nearest %s %s" % (a, ea, b, eb if eb != "any" else "edge")
@@ -169,6 +197,10 @@ class ClockStats:
             L.append("%-5s period %s   most common: %s" % (n, summ(per), top_values(per)))
             L.append("%-5s short pulses (under 40%% of the median): %d high, %d low  <-- %s" % (
                 n, sh, sl, "GLITCHES" if sh or sl else "none"))
+            real, p, f = self.rx[n]
+            L.append("%-5s double-trigger model (%.0f MHz sampler, %d phases): real rising edges x phases %d, "
+                     "plain synchroniser %d (%+d), 3-sample filter %d (%+d)" % (
+                         n, RX_HZ / 1e6, RX_PHASES, real, p, p - real, f, f - real))
         for k, v in self.skew.items():
             L.append("%-34s %s" % (k, summ(v)))
         return L
@@ -177,6 +209,52 @@ class ClockStats:
 # ------------------------------------------------------------- analog clocks
 
 V_LO, V_MID, V_HI = 0.8, 1.4, 2.0
+RX_THRESH = (1.2, 1.5, 2.0)         # receiver thresholds tried by the sampler model
+RX_HZ = 54e6                        # the card's logic clock
+RX_PHASES = 4
+
+
+def sampler_model(bits, dt_ns, start, stop, hz=RX_HZ, phases=RX_PHASES):
+    """What a receiver clocked at `hz` makes of a thresholded line.
+
+    Returns (plain, filtered): rising edges counted by a plain synchroniser
+    and by a 3-equal-samples filter, summed over `phases` sampling phases."""
+    # start and stop are sample indices in the MIDDLE of a level, away from any
+    # edge. The sampler runs from a little before start to a little after stop,
+    # and an edge is counted by when it happened (the filter answers two
+    # samples late), so both counts cover exactly the window [start, stop).
+    period = 1e9 / hz
+    n = len(bits)
+    t_lo, t_hi = start * dt_ns, stop * dt_ns
+    plain = filt = 0
+    for ph in range(phases):
+        t = max(0.0, t_lo - 8 * period) + ph * period / phases
+        prev = None
+        h0 = h1 = None
+        state = None
+        while t < t_hi + 3 * period:
+            i = int(t / dt_ns)
+            if i >= n:
+                break
+            b = bits[i]
+            if prev == 0 and b == 1 and t_lo <= t < t_hi:
+                plain += 1
+            prev = b
+            if h0 == h1 == b and b != state:
+                if state == 0 and t_lo <= t - 2 * period < t_hi:
+                    filt += 1
+                state = b
+            h0, h1 = h1, b
+            t += period
+    return plain, filt
+
+
+def mid_window(rr):
+    """Sample indices at the middle of the first and last complete runs."""
+    body = rr[1:-1]
+    if len(body) < 4:
+        return None
+    return body[0][1] + body[0][2] // 2, body[-1][1] + body[-1][2] // 2
 
 
 class AnalogStats:
@@ -190,12 +268,15 @@ class AnalogStats:
         self.rise_ringback = self.fall_ringback = 0     # back through VIH / VIL after the edge
         self.rise_multi = self.fall_multi = 0           # more than one 1.4 V crossing
         self.hi_lvl, self.lo_lvl = [], []
+        self.true_rises = 0
+        self.rx = {t: [0, 0] for t in RX_THRESH}        # threshold -> [plain, filtered]
 
     def add_shot(self, v):
         n = len(v)
         self.vmin = min(self.vmin, min(v)); self.vmax = max(self.vmax, max(v))
         state = None
         last_lo = last_hi = None
+        hb = []                                         # the line as a receiver with hysteresis sees it
         i = 0
         while i < n:
             x = v[i]
@@ -207,7 +288,19 @@ class AnalogStats:
                 if state == 0 and last_lo is not None:
                     self._edge(v, last_lo, i, falling=False)
                 state = 1; last_hi = i
+            hb.append(state if state is not None else (1 if x > V_MID else 0))
             i += 1
+        # the double-trigger question, asked directly: in a window that starts
+        # and ends in the middle of a level, how many rising edges would the
+        # card's sampler count, against how many the line really made?
+        win = mid_window(runs_of(hb))
+        if win:
+            a, b = win
+            self.true_rises += sum(1 for k in range(max(1, a), b) if hb[k] and not hb[k - 1])
+            for t in RX_THRESH:
+                bits = [1 if x > t else 0 for x in v]
+                p, f = sampler_model(bits, self.dt, a, b)
+                self.rx[t][0] += p; self.rx[t][1] += f
 
     def _edge(self, v, a, b, falling):
         end = min(len(v), b + self.settle)
@@ -239,6 +332,13 @@ class AnalogStats:
         L.append("%-5s falling edges %d: 2.0->0.8 V in %s" % (self.name, self.fall_n, summ(self.fall_t)))
         L.append("%-5s          back above 0.8 V within %d ns of the edge: %d   crossing 1.4 V more than once: %d" % (
             self.name, self.settle * self.dt, self.fall_ringback, self.fall_multi))
+        want = self.true_rises * RX_PHASES
+        L.append("%-5s DOUBLE-TRIGGER MODEL: a %.0f MHz sampler, %d sampling phases, real rising edges x phases = %d" % (
+            self.name, RX_HZ / 1e6, RX_PHASES, want))
+        for t in RX_THRESH:
+            p, f = self.rx[t]
+            L.append("%-5s   threshold %.1f V: plain synchroniser counts %d (%+d extra)   3-sample filter counts %d (%+d)" % (
+                self.name, t, p, p - want, f, f - want))
         return L
 
 
@@ -380,6 +480,12 @@ def selftest():
     an = AnalogStats("PHI1", dt)
     an.add_shot(v)
     ok &= an.rise_multi == 1 and an.rise_ringback == 1 and an.fall_multi == 0 and an.rise_n >= 20
+    want = an.true_rises * RX_PHASES
+    ok &= an.rx[1.5][0] > want and an.rx[1.5][1] == want       # plain double-counts the dip, the filter does not
+    clean = AnalogStats("CLEAN", dt)
+    clean.add_shot(([0.2] * 40 + [1.0, 1.8, 2.6] + [3.6] * 40 + [2.4, 1.2, 0.5]) * 30)
+    ok &= all(clean.rx[t][0] == clean.true_rises * RX_PHASES for t in RX_THRESH)
+    ok &= cs.rx["PHI0"][1] > cs.rx["PHI0"][0] and cs.rx["PHI1"][1] == cs.rx["PHI1"][0]
     # bus: Z80 LC reads settle 120 ns before the fall, 6502 RAM reads 300 ns before
     m = {n: i for i, n in enumerate(LC_NAMES)}
     b = []
