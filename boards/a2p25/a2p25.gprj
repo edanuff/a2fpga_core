@@ -14,7 +14,6 @@
         <File path="../a2mega/hdl/esp32/osd_text_bank_mux.sv" type="file.verilog" enable="1"/>
         <File path="../a2mega/hdl/bus/apple_bus.sv" type="file.verilog" enable="1"/>
         <File path="../a2mega/hdl/memory/apple_memory.sv" type="file.verilog" enable="1"/>
-        <File path="../../hdl/support/iir_filter_gw5a.v" type="file.verilog" enable="1"/>
         <File path="hdl/gowin/gowin_pll/gowin_pll.v" type="file.verilog" enable="1"/>
         <File path="hdl/gowin/gowin_pll/gowin_pll_mod.v" type="file.verilog" enable="1"/>
         <File path="hdl/gowin/pll_init.v" type="file.verilog" enable="1"/>
@@ -73,12 +72,20 @@
         <File path="../../hdl/memory/mem_if_mux.sv" type="file.verilog" enable="1"/>
         <File path="../../hdl/memory/mem_port_if.sv" type="file.verilog" enable="1"/>
         <File path="../../hdl/mockingboard/mockingboard.sv" type="file.verilog" enable="1"/>
+        <File path="../../hdl/softcard/z80_softcard.sv" type="file.verilog" enable="1"/>
+        <File path="../../hdl/softcard/t80/T80_Pack.vhd" type="file.vhdl" enable="1"/>
+        <File path="../../hdl/softcard/t80/T80_MCode.vhd" type="file.vhdl" enable="1"/>
+        <File path="../../hdl/softcard/t80/T80_ALU.vhd" type="file.vhdl" enable="1"/>
+        <File path="../../hdl/softcard/t80/T80_Reg.vhd" type="file.vhdl" enable="1"/>
+        <File path="../../hdl/softcard/t80/T80.vhd" type="file.vhdl" enable="1"/>
+        <File path="../../hdl/softcard/t80/T80s.vhd" type="file.vhdl" enable="1"/>
         <File path="../../hdl/slots/slot_if.sv" type="file.verilog" enable="1"/>
         <File path="../../hdl/slots/slotmaker.sv" type="file.verilog" enable="1"/>
         <File path="../../hdl/slots/slotmaker_config_if.sv" type="file.verilog" enable="1"/>
         <File path="../../hdl/sound/apple_speaker.sv" type="file.verilog" enable="1"/>
         <File path="../../hdl/sound/core_audio_mix.sv" type="file.verilog" enable="1"/>
-        <File path="../../hdl/sound/audio_out.v" type="file.verilog" enable="1"/>
+        <File path="../../hdl/sound/audio_out_dec.sv" type="file.verilog" enable="1"/>
+        <File path="../../hdl/sound/audio_strobe_div.sv" type="file.verilog" enable="1"/>
         <File path="../../hdl/sound/audio_timing.sv" type="file.verilog" enable="1"/>
         <File path="../../hdl/sound/doc5503.sv" type="file.verilog" enable="1"/>
         <File path="../../hdl/sound/doc5503_pipelined.sv" type="file.verilog" enable="1"/>

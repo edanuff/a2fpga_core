@@ -72,11 +72,18 @@ module top #(
     // videx_card). II variant only.
     parameter bit VIDEX_ENABLE = `A2_FEATURE_VIDEX,
     parameter bit [7:0] VIDEX_ID = 7,
+
+    // Microsoft Z80 SoftCard: a DMA bus master (hdl/softcard/z80_softcard.sv)
+    parameter bit Z80_SOFTCARD_ENABLE = `A2_FEATURE_Z80_SOFTCARD,
+    parameter bit [7:0] Z80_SOFTCARD_ID = 8,
+    parameter bit Z80_SOFTCARD_INT_ENABLE = 0,   // SoftCard switch S1-4: /IRQ reaches the Z80's /INT
+    parameter bit Z80_SOFTCARD_NMI_ENABLE = 0,   // SoftCard switch S1-3: /NMI reaches the Z80's /NMI
+
     // Videx VRAM in the HyperRAM (1) or in block RAM (0)
     parameter bit VIDEX_VRAM_PSRAM = `A2_FEATURE_VIDEX_PSRAM,
 
     parameter int GS = 0,                       // IIgs mode is autodetected (apple_bus); forcing it did not change SHR/DOC (10-11)
-    parameter int ENABLE_FILTER = 1,            // audio_out IIR low-pass + DC blocker on clk_logic ahead of the CDC
+    parameter int ENABLE_FILTER = 1,            // audio_out_dec low-pass + DC blocker on clk_logic ahead of the CDC
     parameter int ENABLE_DENOISE = `A2_BUS_DENOISE, // cdc_denoise on PHI1/Q3/7M (a2p25_profile.vh): II variant only
     parameter bit ENABLE_CLOCK_SYNC = `A2_BUS_CLOCK_SYNC,     // apple_timer predictive clock recovery (a2p25_profile.vh)
     parameter int CLOCK_SYNC_PHASE_Q8 = `A2_BUS_CLOCK_SYNC_PHASE_Q8,
@@ -107,12 +114,12 @@ module top #(
     output uart_tx,
     input  uart_rx,
 
-    input  a2_rw_n,
+    inout  a2_rw_n,     // driven only by the Z80 SoftCard while it holds /DMA
     input  a2_inh_n,
     input  a2_reset_n,
-    input  a2_rdy_n,
-    output a2_irq_n,
-    input  a2_dma_n,
+    inout  a2_rdy_n,    // pulled low only by the Z80 SoftCard
+    inout  a2_irq_n,       // open drain; read back so the Z80 SoftCard sees every card's /IRQ
+    inout  a2_dma_n,    // pulled low only by the Z80 SoftCard
     input  a2_nmi_n,
     input  a2_mb20,
     input  a2_sync_n,
@@ -122,7 +129,7 @@ module top #(
     input  a2_7M,
 
     output a2_a_dir,
-    input [15:0] a2_a,
+    inout [15:0] a2_a,  // driven only by the Z80 SoftCard while it holds /DMA
 
     output a2_d_dir,
     inout [7:0] a2_d,
@@ -185,9 +192,10 @@ module top #(
     // DisplayPort raster (a2p25_profile.vh, A2_DP_H_TOTAL)
     localparam int DP_H_TOTAL = `A2_DP_H_TOTAL;
     localparam int DP_V_TOTAL = 1111;
-    localparam bit DP_H2088   = (DP_H_TOTAL == 2088);
-    initial if (DP_H_TOTAL != 2080 && DP_H_TOTAL != 2088)
-        $error("a2p25: A2_DP_H_TOTAL must be 2080 or 2088");
+    // 2080 runs at 135 MHz; 2088 and the wider 2112 at 138.857 MHz.
+    localparam bit DP_H2088   = (DP_H_TOTAL != 2080);
+    initial if (DP_H_TOTAL != 2080 && DP_H_TOTAL != 2088 && DP_H_TOTAL != 2112)
+        $error("a2p25: A2_DP_H_TOTAL must be 2080, 2088 or 2112");
 
     // LED blinking logic with ES5503 counter indication
     reg led_r = 1'b0;
@@ -244,7 +252,75 @@ module top #(
 
     // Address bus is input-only unless performing DMA
     // 0 = from Apple II bus to FPGA, 1 = from FPGA to Apple II bus
-    assign a2_a_dir  = 1'b0;
+    // The one bus master is the Z80 SoftCard: in a cycle it holds /DMA it
+    // turns the address transceivers round and drives address and R/W, and
+    // it holds RDY low for as long as the Z80 has the machine. Without the
+    // card in the profile the four ports are plain inputs, as before.
+    wire        z80_dma_n_w;
+    wire        z80_rdy_n_w;
+    wire        z80_addr_dir_w;
+    wire        z80_addr_oe_w;
+    wire [15:0] z80_addr_w;
+    wire        z80_rw_n_w;
+    wire        z80_data_oe_w;
+    wire [7:0]  z80_d_w;
+
+    wire [15:0] a2_a_in_w;
+    wire        a2_rw_n_in_w;
+    wire        a2_dma_n_in_w;
+    wire        a2_rdy_n_in_w;
+
+    generate if (Z80_SOFTCARD_ENABLE) begin : g_bus_master
+        assign a2_a_dir = z80_addr_dir_w;
+        IOBUF a2_a_iobuf[15:0] (
+            .O  (a2_a_in_w),
+            .IO (a2_a),
+            .I  (z80_addr_w),
+            .OEN(!z80_addr_oe_w)
+        );
+        // R/W, /DMA and RDY reach the bus through the LSF0108. R/W is driven
+        // both ways while the card has the bus; /DMA and RDY are open drain.
+        IOBUF a2_rw_n_iobuf (
+            .O  (a2_rw_n_in_w),
+            .IO (a2_rw_n),
+            .I  (z80_rw_n_w),
+            .OEN(!z80_addr_oe_w)
+        );
+        IOBUF a2_dma_n_iobuf (
+            .O  (a2_dma_n_in_w),
+            .IO (a2_dma_n),
+            .I  (1'b0),
+            .OEN(z80_dma_n_w)
+        );
+        IOBUF a2_rdy_n_iobuf (
+            .O  (a2_rdy_n_in_w),
+            .IO (a2_rdy_n),
+            .I  (1'b0),
+            .OEN(z80_rdy_n_w)
+        );
+    end else begin : g_no_bus_master
+        assign a2_a_dir = 1'b0;
+        assign a2_a_in_w = a2_a;
+        assign a2_rw_n_in_w = a2_rw_n;
+        // /DMA and RDY have no reader in this configuration. An inout port
+        // with neither a reader nor a driver gets no buffer from synthesis,
+        // and place and route then builds an 8 mA output on the pad: the
+        // card held the machine's /DMA and RDY and it never left reset
+        // (2026-12-29, every build since the ports became inout). So each
+        // gets an explicit buffer whose output is never enabled.
+        IOBUF a2_dma_n_iobuf (
+            .O  (a2_dma_n_in_w),
+            .IO (a2_dma_n),
+            .I  (1'b0),
+            .OEN(1'b1)
+        );
+        IOBUF a2_rdy_n_iobuf (
+            .O  (a2_rdy_n_in_w),
+            .IO (a2_rdy_n),
+            .I  (1'b0),
+            .OEN(1'b1)
+        );
+    end endgenerate
 
     // data and address latches on input
 
@@ -306,6 +382,8 @@ module top #(
     // 1 = locked now after (value-1)/2 drops; two reads apart show whether
     // it is still dropping.
     wire sync_lock_w;
+    wire [7:0] gs_status_w;             // declared before apple_bus (see the note at dp_dbg_*)
+    wire [7:0] shadow_dbg_drop_w, shadow_dbg_rd_state_w;
     reg       sync_lock_d_r  = 1'b0;
     reg [6:0] sync_drops_r   = 7'd0;
     always @(posedge clk_logic_w) begin
@@ -324,7 +402,10 @@ module top #(
         // This carrier's level shifters: sample M2B0 the way the rev-0 a2p25
         // bus did (2FF + phase count 12), not at the a2mega's Q3 edge.
         .M2B0_PHASE_SAMPLE(0),
-        .M2B0_COUNT(12)
+        .M2B0_COUNT(12),
+        // the latched address, R/W and /M2SEL through a second register, so
+        // the hop out of the I/O cells is not in the decode paths
+        .ADDR_FABRIC_STAGE(1)
     ) apple_bus (
         .clk_logic_i(clk_logic_w),
         .clk_pixel_i(clk_logic_w),    // F18A runs on clk_logic (54 MHz) — no separate pixel clock
@@ -340,13 +421,13 @@ module top #(
 
         .a2bus_if(a2bus_if),
 
-        .a2_a_i(a2_a),
+        .a2_a_i(a2_a_in_w),
         .a2_d_i(a2_d_buf_w),
-        .a2_rw_n_i(a2_rw_n),
+        .a2_rw_n_i(a2_rw_n_in_w),
         
         .a2_inh_n(a2_inh_n),
-        .a2_rdy_n(a2_rdy_n),
-        .a2_dma_n(a2_dma_n),
+        .a2_rdy_n(a2_rdy_n_in_w),
+        .a2_dma_n(a2_dma_n_in_w),
         .a2_nmi_n(a2_nmi_n),
         .a2_reset_n(a2_reset_n),
         .a2_mb20(a2_mb20),
@@ -521,6 +602,7 @@ module top #(
     // accelerated full-rate screen writes, sits at 99 % of the device's
     // slices, and with this logic one placement of three failed clk_tx in
     // the DisplayPort PHY (-2.149 ns, 75 endpoints, 2026-12-28).
+    // (Tried on the II variant 12-29: no change to anything measured.)
     localparam FB_URGENT_LEAD    = SHR_ENABLE ? 2 : 0;
     localparam FB_WIDE_MERGE     = SHR_ENABLE ? 4 : 1;
     wire fb_fetch_urgent_w;     // framebuffer_1080p fetch_urgent_o
@@ -537,7 +619,8 @@ module top #(
         hr_mem_ports[0:NUM_DDR3_PORTS-1]();
 
     apple_memory #(
-        .VGC_MEMORY(SHR_ENABLE)
+        .VGC_MEMORY(SHR_ENABLE),
+        .SHADOW_WR_PRESTORE(1)   // short push-enable path, see apple_memory
     ) apple_memory (
         .a2bus_if(a2bus_if),
         .a2mem_if(a2mem_if),
@@ -565,7 +648,6 @@ module top #(
         .dbg_rd_state_o(shadow_dbg_rd_state_w)
     );
 
-    wire [7:0] shadow_dbg_rd_state_w;
 
     // Slots
 
@@ -669,7 +751,6 @@ module top #(
     wire        vgc_fb_vsync_w;
     wire [7:0]  vgc_dbg_missed_hsync_w;
     wire [7:0]  vgc_dbg_starved_w;
-    wire [7:0]  shadow_dbg_drop_w;
 
     wire [7:0] rgb_r_w;
     wire [7:0] rgb_g_w;
@@ -998,6 +1079,9 @@ module top #(
             // every suite run (both modes). See ensoniq_ddr3_pipelined_design.md
             // for the 1-block scheduled-SDPB endpoint if BSRAM pressure returns.
             .DOC_BANKS_IN_BSRAM(1),   // RESOURCE AUDIT §7.5 measurement build: banks in BSRAM
+            // fetch-cache tags in the cache's own block RAM (512 flops otherwise;
+            // this device has no distributed RAM)
+            .DOC_CACHE_TAGS_IN_BSRAM(1),
             .GLU_WR_ACK_AVAIL(1)   // DDR3 CDC never pulses ready on writes
         ) sg (
             .a2bus_if(a2bus_if),
@@ -1446,11 +1530,38 @@ module top #(
         .dbg_portb_last_wdata()
     );
 
+    // Z80 SoftCard
+
+    z80_softcard #(
+        .ENABLE(Z80_SOFTCARD_ENABLE),
+        .ID(Z80_SOFTCARD_ID),
+        .INT_ENABLE(Z80_SOFTCARD_INT_ENABLE),
+        .NMI_ENABLE(Z80_SOFTCARD_NMI_ENABLE)
+    ) z80_softcard (
+        .a2bus_if(a2bus_if),
+        .slot_if(slot_if),
+        .a2_d_i(a2_d_buf_w),
+        .dma_n_o(z80_dma_n_w),
+        .rdy_n_o(z80_rdy_n_w),
+        .addr_dir_o(z80_addr_dir_w),
+        .addr_oe_o(z80_addr_oe_w),
+        .addr_o(z80_addr_w),
+        .rw_n_o(z80_rw_n_w),
+        .data_oe_o(z80_data_oe_w),
+        .data_o(z80_d_w),
+        // the slot's /IRQ as wired-AND on the bus (physical cards and, with
+        // IRQ_OUT_ENABLE, this FPGA's own), and this FPGA's own directly
+        .irq_n_i(a2_irq_n && irq_n_w),
+        .nmi_n_i(a2_nmi_n),
+        .z80_active_o()
+    );
+
     // Data output
 
-    assign data_out_en_w = ssp_rd || mb_rd || ssc_rd || u2_rd || diskii_rd || hdd_rd || videx_rd;
+    assign data_out_en_w = ssp_rd || mb_rd || ssc_rd || u2_rd || diskii_rd || hdd_rd || videx_rd || z80_data_oe_w;
 
-    assign data_out_w = ssc_rd ? ssc_d_w :
+    assign data_out_w = z80_data_oe_w ? z80_d_w :
+        ssc_rd ? ssc_d_w :
         ssp_rd ? ssp_d_w :
         mb_rd ? mb_d_w :
         u2_rd ? u2_d_w :
@@ -1485,41 +1596,26 @@ module top #(
     // -----------------------------------------------------------------
     // Audio output filter (clk_logic domain)
     // -----------------------------------------------------------------
-    // The a2n20 tops run audio_out (Sorgelig's 3-tap IIR low-pass with a DC
-    // blocker at the sample rate) between the mix and the output; this top
-    // fed the mix straight into the CDC because the IIR's 16x40 and 37x24
-    // products did not map onto the GW5A DSP (MULT12X12 / MULT27X36 only,
-    // signed operands). hdl/support/iir_filter_gw5a.v is the same filter
-    // with every product written as a signed <= 27 x <= 36 piece, bit-exact
-    // with the GW2A file (sim/audio_out/run.sh); the project lists it in
-    // place of hdl/support/iir_filter.v.
+    // audio_out_dec (hdl/sound/audio_out_dec.sv): the a2n20 tops' output
+    // filter (Sorgelig's 3-pole low-pass and a DC blocker, the Tang Nano
+    // tuning) rebuilt to decimate first. It averages the 54 MHz mix over 125
+    // clocks, then runs the same poles at 432 kHz on ONE MULT12X12 shared by
+    // every product of both channels. Until 2026-12-29 this was audio_out
+    // over hdl/support/iir_filter_gw5a.v at a 4.6 MHz channel rate: 28
+    // MULT12X12 (every DSP block of the device), 1,824 logic cells, 564
+    // flip-flops, placement pins for the multipliers and three-cycle timing
+    // exceptions. The response is the same within 0.1 dB to 30 kHz
+    // (sim/audio_out/run_dec.sh measures the two side by side).
     //
     // It runs here on clk_logic, AHEAD of the CDC, so the band-limiting sees
     // the full-rate sources (the 1-bit speaker, the AY square waves, the DOC
     // at ~26 kHz per oscillator) rather than the 48 kHz capture, where their
-    // aliases are already folded in. The DC blocker's sample strobe is
-    // 54 MHz / 1125 = 48.000 kHz exactly; the pixel-domain strobe below is
-    // the same frequency (every clock here descends from the one 50 MHz
-    // oscillator), so the mailbox CDC carries one new word per period.
-    //
-    // flt_rate: audio_out's accumulator drops its increment on the cycle it
-    // fires, so the filter ce runs at clk / (CLK_RATE / (2 flt_rate) + 1),
-    // not at 2 flt_rate. The Tang Nano tops (27 MHz, 7,056,000) therefore
-    // filter at a 9.268 MHz ce = 4.634 MHz per channel; 5,594,066 at 54 MHz
-    // gives the same ce rate and so the same cutoff with the same
-    // coefficients (the Tang Nano tuning, unchanged; the bench prints both
-    // responses). The ce fires at most every fifth clk54; every register in
-    // the IIR is ce-enabled, and a2p25.sdc gives their paths three cycles
-    // (set_multicycle_path) for the two cascaded MULT27X36 of a tap update.
+    // aliases are already folded in. The strobe below is 54 MHz / 1125 =
+    // 48.000 kHz exactly; the filter uses it only to time its start-up mute.
+    // Its outputs change at 432 kHz and the mailbox CDC takes the current
+    // word once per pixel-domain strobe (48 kHz too: every clock here
+    // descends from the one 50 MHz oscillator).
     localparam AUDIO_RATE = 48000;
-    localparam [31:0] aflt_rate = 5_594_066;
-    localparam [39:0] acx  = `IIR_CX_FIXED;   // dp_defines.v (the filter folds its constant pieces)
-    localparam  [7:0] acx0 = 3;
-    localparam  [7:0] acx1 = 3;
-    localparam  [7:0] acx2 = 1;
-    localparam [23:0] acy0 = -24'd6216759;
-    localparam [23:0] acy1 =  24'd6143386;
-    localparam [23:0] acy2 = -24'd2023767;
     localparam int AUD_STROBE_DIV = CLOCK_SPEED_HZ / AUDIO_RATE;   // 1125
 
     reg [$clog2(AUD_STROBE_DIV)-1:0] aud_strobe_cnt_r = '0;
@@ -1536,28 +1632,18 @@ module top #(
 
     wire [15:0] flt_audio_l_w;
     wire [15:0] flt_audio_r_w;
-    audio_out #(
-        .CLK_RATE   (CLOCK_SPEED_HZ),
-        .AUDIO_RATE (AUDIO_RATE),
-        .ENABLE     (ENABLE_FILTER)
-    ) i_audio_out (
-        .reset     (~device_reset_n_w),
+    wire [15:0] dec_audio_l_w, dec_audio_r_w;
+    audio_out_dec i_audio_out (                // constants are for 54 MHz / 125
         .clk       (clk_logic_w),
-        .flt_rate  (aflt_rate),
-        .cx        (acx),
-        .cx0       (acx0),
-        .cx1       (acx1),
-        .cx2       (acx2),
-        .cy0       (acy0),
-        .cy1       (acy1),
-        .cy2       (acy2),
-        .is_signed (1'b1),
+        .reset     (~device_reset_n_w),
         .core_l    (core_audio_l_w),
         .core_r    (core_audio_r_w),
         .audio_clk (clk_audio_logic_r),
-        .audio_l   (flt_audio_l_w),
-        .audio_r   (flt_audio_r_w)
+        .audio_l   (dec_audio_l_w),
+        .audio_r   (dec_audio_r_w)
     );
+    assign flt_audio_l_w = ENABLE_FILTER ? dec_audio_l_w : core_audio_l_w;
+    assign flt_audio_r_w = ENABLE_FILTER ? dec_audio_r_w : core_audio_r_w;
 
     // =========================================================================
     // DDR3 + Framebuffer + HDMI Output (480p)
@@ -1693,7 +1779,8 @@ module top #(
     hyperram_ctrl #(
         .CLK_HZ     (CLOCK_SPEED_HZ),
         .ADDR_WIDTH (21),
-        .LATENCY    (6)
+        .LATENCY    (6),
+        .WBUF_WORDS (4 * FB_WIDE_MERGE)   // longest write: FB_WIDE_MERGE merged 4-word pixel groups
     ) i_hr_ctrl (
         .clk (clk_logic_w), .clk_mem (clk_mem_w), .clk_mem_90 (clk_mem_90_w), .clk_cap (clk_mem_w),
         .rst_n (hr_rst_n_w),
@@ -1786,10 +1873,13 @@ module top #(
     wire [7:0] fb_dbg_line_not_ready_total_w;
     wire [7:0] fb_dbg_beat_extra_w;
     wire [7:0] fb_dbg_beat_timeout_w;
+    wire [19:0] fb_dbg_nr_event_w;   // DIAG: last late-line event
     framebuffer_1080p #(
         .COLOR_BITS(18),
         .FB_READ_BURST_WORDS(8),
         .LINE_BANKS(4),            // 4 BSRAM blocks, not 8 (RESOURCE_AUDIT B3)
+        .LINE_BUF_WIDE(1),         // read beats straight into a 32-bit-wide line buffer: no 16 x 32 flip-flop FIFO
+        .WR_FIFO_BEATS(1),         // write FIFO as 32-bit beats in one 1024 x 32 memory: 2 blocks, not 10
         .TEST_PATTERN(0),
         .TALL_VSCALE4(VIDEX_ENABLE), // the 216-line Videx plane scans out x4 (864 lines)
         .HDMI_H_TOTAL(DP_H_TOTAL),
@@ -1847,7 +1937,8 @@ module top #(
         .dbg_rd_fifo_drop_o      (fb_dbg_rd_fifo_drop_w),
         .dbg_line_not_ready_total_o (fb_dbg_line_not_ready_total_w),
         .dbg_beat_extra_o        (fb_dbg_beat_extra_w),
-        .dbg_beat_timeout_o      (fb_dbg_beat_timeout_w)
+        .dbg_beat_timeout_o      (fb_dbg_beat_timeout_w),
+        .dbg_nr_event_o          (fb_dbg_nr_event_w)
     );
 
     // -----------------------------------------------------------------
@@ -1855,26 +1946,18 @@ module top #(
     // -----------------------------------------------------------------
 
     // AUDIO_RATE is declared with the filter stage above (48 kHz).
-    // 48 kHz strobe from the pixel clock via a sign-bit phase accumulator
-    // (exact for any ratio; neither pixel clock is an integer multiple of
-    // 48 kHz). The constants are the ratio in lowest terms — 135 MHz / 48 kHz
-    // = 5625 / 2, 138.857 MHz / 48 kHz = 20250 / 7 — which makes the same
-    // sign-test sequence as +48,000 / -f_pixel in 29 bits; the 29-bit carry
-    // chain was this core's worst clk_pix path (+0.33 ns, 9 logic levels,
-    // 2026-11-15) — same form as the a2mega.
-    localparam logic signed [15:0] AUD_ACC_INC = DP_H2088 ? 16'sd7      : 16'sd2;
-    localparam logic signed [15:0] AUD_ACC_DEC = DP_H2088 ? 16'sd20_250 : 16'sd5_625;
-    logic clk_audio_gen = 1'b0;
-    logic signed [15:0] aud_acc = -AUD_ACC_DEC;
-    always_ff @(posedge clk_pixel_w) begin
-        clk_audio_gen <= 1'b0;
-        if (!aud_acc[15]) begin
-            aud_acc       <= aud_acc + AUD_ACC_INC - AUD_ACC_DEC;
-            clk_audio_gen <= 1'b1;
-        end else begin
-            aud_acc <= aud_acc + AUD_ACC_INC;
-        end
-    end
+    // 48 kHz strobe from the pixel clock (exact for any ratio; neither pixel
+    // clock is an integer multiple of 48 kHz). The ratio in lowest terms is
+    // 135 MHz / 48 kHz = 5625 / 2, 138.857 MHz / 48 kHz = 20250 / 7.
+    // audio_strobe_div makes the strobe the 16-bit sign-bit accumulator made
+    // here until 2026-12-30, clock for clock (sim/audio_strobe), from two
+    // 6-bit counters: the accumulator's carry chain was the thinnest clk_pix
+    // path on some placements (+0.24 ns).
+    wire clk_audio_gen;
+    audio_strobe_div #(
+        .INC (DP_H2088 ? 7      : 2),
+        .DEC (DP_H2088 ? 20_250 : 5_625)
+    ) u_aud_strobe (.clk (clk_pixel_w), .strobe_o (clk_audio_gen));
     // Strobe relay (2026-12-11). The strobe is one flop next to the
     // accumulator, but its 33 loads are two clusters on the far side of the
     // die (the audio CDC mailbox and the DisplayPort sample buffer): one 5.2-5.5 ns net with no logic on it, the
@@ -1976,6 +2059,16 @@ module top #(
         .auxch_tri (dp_auxch_tri_w)
     );
 
+    // Declared before i_dp: Gowin turns a port connection that precedes its
+    // declaration into a separate undriven 1-bit net (docs/gotchas.md).
+    wire [7:0]  dp_dbg_state_w;      // transmitter training-state byte
+    wire [23:0] dp_dbg_chstate_w;    // raw DPCD {0x204, 0x203, 0x202}
+    wire [7:0]  dp_dbg_caps_w;       // sink capability profile
+    wire [7:0]  dp_dbg_sink_w;       // DPCD 0x205 SINK_STATUS
+    wire [6:0]  dp_dbg_defer_w;      // {edid_giveup, defer_cnt}
+    wire [15:0] dp_dbg_teardown_w;   // {first_mask, fail_mask, gate_fail_sat, timeout_sat}
+    wire [3:0]  dp_dbg_locks_w;      // {clock, equ, symbol, align}_locked
+    wire [23:0] dp_dbg_aux_err_w;    // {short, nack, other, obs, kicks, irq_services}
     wire dp_link_established_w, dp_video_live_w;
     wire        dp_wedge_w;
     wire [15:0] dp_errcnt0_w, dp_errcnt1_w;
@@ -2002,6 +2095,7 @@ module top #(
         .PIXEL_BITS       (24),      // the FIFO carries packed link bytes at 18 bpp
         .PREFILL_WORDS    (360),     // half a line
         .MGMT_DIV_LOG2    (DP_MGMT_DIV_LOG2),
+        .AUX_FIFO_BSRAM   (1),       // AUX byte FIFOs in one block RAM
         .BLIND_SINK       (0),
         .HPD_DISCONNECT_RESETS(1),
         .ENABLE_AFE_ADJUST(0),       // swing/pre-emphasis live in the SN75DP130
@@ -2012,7 +2106,7 @@ module top #(
         .LATE_REPLY_DRAIN (1),   // converter AUX_DEFER replies carry trailing bytes (10-12)
         .IRQ_SERVICE      (2),
         .POLITE_ATTACH    (1),
-        .ERRCNT_READ      (`A2_INSTR_STATS),   // DPCD symbol-error-count read: diagnostics only
+        .ERRCNT_READ      (`A2_INSTR_DP_DIAG),   // DPCD symbol-error-count read, only for the diag counters
         .LINK_CHECK       (1),
         .LINK_CHECK_CLKS  (27'd19999999),   // 200 ms
         .ECHO_SINK_ADJUST (1),
@@ -2088,6 +2182,9 @@ module top #(
         .drp_dbg_addr      (),
         .drp_dbg_done      ()
     );
+    // {drst_n, fifo overflow, fifo/gearbox underflow, phy_active, link_en,
+    // enc_run, tx_clk alive, 0}: the last stage before the pads.
+    wire [7:0] dphy_status_w;
     transceiver_bank_dphy #(
         .REVERSE_LANES (1),          // DP lane n = D-PHY lane 3-n (netlist, verified)
         .LANE_MAP      (8'h00),
@@ -2102,7 +2199,7 @@ module top #(
         .tx_running      (dp_tx_running_w),
         .tx_symbol_clk   (dp_clk_sym_w),
         .tx_symbols      (dp_tx_symbols_w),
-        .status          (),
+        .status          (dphy_status_w),
         .tx_clk_out      (),
         .dphy_ck_p       (dphy_ck_p),
         .dphy_ck_n       (dphy_ck_n),
@@ -2132,8 +2229,12 @@ module top #(
     wire [7:0]  key1_sync1         = 8'd0;
     // No USB host on this board: the two USB debug registers carry the IIgs
     // detector status and the raw bank-qualifier pins instead.
-    wire [7:0]  gs_status_w;
-    wire [7:0]  dbg_usb_line_w     = gs_status_w;
+    // Telemetry that only reads live with A2_INSTR_DP_DIAG. Until 12-30 these
+    // wires were used before their declarations, so Gowin tied the registers
+    // to undriven nets and pruned the logic; making them live costs about
+    // 345 LUTs on the IIgs core, so it stays behind the flag.
+`define A2_DIAG_LIVE(x) ((`A2_INSTR_DP_DIAG != 0) ? (x) : '0)
+    wire [7:0]  dbg_usb_line_w     = `A2_DIAG_LIVE(gs_status_w);
     // 0x7B: {M2SEL seen low, M2B0 seen high, M2B0 seen low, /RES seen low,
     //        $C029 READ seen, $C029 WRITE seen, M2SEL now, M2B0 now} — the
     //        "seen" bits are sticky since configuration (M2B0 is a ~140 ns
@@ -2161,24 +2262,76 @@ module top #(
     // cnt_start = wavetable fetches in the last frame, cnt_rdy = sound-RAM
     // write-queue drops (sticky).
     // DP link-state debug taps (10-12, USB-C->HDMI adapter investigation)
-    wire [7:0]  dp_dbg_state_w;      // transmitter training-state byte
-    wire [23:0] dp_dbg_chstate_w;    // raw DPCD {0x204, 0x203, 0x202}
-    wire [7:0]  dp_dbg_caps_w;       // sink capability profile
-    wire [7:0]  dp_dbg_sink_w;       // DPCD 0x205 SINK_STATUS
-    wire [6:0]  dp_dbg_defer_w;      // {edid_giveup, defer_cnt}
-    wire [15:0] dp_dbg_teardown_w;   // {first_mask, fail_mask, gate_fail_sat, timeout_sat}
-    wire [3:0]  dp_dbg_locks_w;      // {clock, equ, symbol, align}_locked
-    wire [23:0] dp_dbg_aux_err_w;    // {short, nack, other, obs, kicks, irq_services}
     // DP link state on the spare USB debug regs (the DOC counters that
     // lived here are verified; swap back if the DOC needs watching):
     //   0x1C/0x1D/0x1E = DPCD 0x202/0x203/0x204   0x1F = training state
     //   0x7C = sink caps profile   0x7D = SINK_STATUS (0x205)
     //   0x20 = {edid_giveup, defer_cnt[6:0]}      0x21 = teardown[7:0]
     //   0x22 = {locks[3:0], aux_err[7:4] (kicks)}
-    wire [47:0] usb_dbg_desc_sync1 = {dp_dbg_sink_w, dp_dbg_caps_w, dp_dbg_state_w, dp_dbg_chstate_w};
-    wire [7:0]  usb_dbg_flags_sync1 = {1'b0, dp_dbg_defer_w};
-    wire [7:0]  usb_cnt_start_sync1 = dp_dbg_teardown_w[7:0];
-    wire [7:0]  usb_cnt_rdy_sync1   = {dp_dbg_locks_w, dp_dbg_aux_err_w[7:4]};   // [7:4] = 'kicks' class (re-roll nudge 10-12)
+    wire [47:0] usb_dbg_desc_sync1 = `A2_DIAG_LIVE({dp_dbg_sink_w, dp_dbg_caps_w, dp_dbg_state_w, dp_dbg_chstate_w});
+    wire [7:0]  usb_dbg_flags_sync1 = `A2_DIAG_LIVE({1'b0, dp_dbg_defer_w});
+    wire [7:0]  usb_cnt_start_sync1 = `A2_DIAG_LIVE(dp_dbg_teardown_w[7:0]);
+    wire [7:0]  usb_cnt_rdy_sync1   = `A2_DIAG_LIVE({dp_dbg_locks_w, dp_dbg_aux_err_w[7:4]});   // [7:4] = 'kicks' class (re-roll nudge 10-12)
+
+    // ---- A2_INSTR_DP_DIAG: sticky link / scan-out counters (a2p25_profile.vh) ----
+    // Management clock: link establishes, and the sink's symbol-error counts.
+    // DPCD 0x210-0x213 clear on read and are read every link check (200 ms),
+    // so each new non-zero value is added once. The two bytes of a count
+    // arrive one after the other: a count over 255 saturates the sum.
+    reg [3:0]  dd_est_cnt_r = 4'd0;
+    // Counts read in the first ~2.7 s after an establish are the sink's
+    // training-to-video transition (FF on one boot of three): they set
+    // dd_boot_err_r and are kept out of the sums.
+    reg [27:0] dd_hold_r = 28'd0;
+    reg        dd_boot_err_r = 1'b0;
+    wire       dd_hold_w = !dd_hold_r[27];
+    reg        dd_est_d_r   = 1'b0;
+    reg [15:0] dd_err0_d_r = 16'd0, dd_err1_d_r = 16'd0;
+    reg [7:0]  dd_err0_sum_r = 8'd0, dd_err1_sum_r = 8'd0;
+    function automatic [7:0] dd_acc_f(input [7:0] sum, input [15:0] now);
+        dd_acc_f = (now[14:8] != 7'd0 || ({1'b0, sum} + {1'b0, now[7:0]}) > 9'd255)
+                   ? 8'hFF : sum + now[7:0];
+    endfunction
+    always @(posedge dp_mgmt_clk_w) begin
+        dd_est_d_r <= dp_link_established_w;
+        if (dp_link_established_w && !dd_est_d_r && dd_est_cnt_r != 4'hF)
+            dd_est_cnt_r <= dd_est_cnt_r + 4'd1;
+        if (!dp_link_established_w || !dd_est_d_r) dd_hold_r <= 28'd0;
+        else if (dd_hold_w)                        dd_hold_r <= dd_hold_r + 28'd1;
+        dd_err0_d_r <= dp_errcnt0_w;
+        dd_err1_d_r <= dp_errcnt1_w;
+        if (dp_errcnt0_w != dd_err0_d_r && dp_errcnt0_w[15] && dp_errcnt0_w[14:0] != 15'd0) begin
+            if (dd_hold_w) dd_boot_err_r <= 1'b1;
+            else           dd_err0_sum_r <= dd_acc_f(dd_err0_sum_r, dp_errcnt0_w);
+        end
+        if (dp_errcnt1_w != dd_err1_d_r && dp_errcnt1_w[15] && dp_errcnt1_w[14:0] != 15'd0) begin
+            if (dd_hold_w) dd_boot_err_r <= 1'b1;
+            else           dd_err1_sum_r <= dd_acc_f(dd_err1_sum_r, dp_errcnt1_w);
+        end
+    end
+    // Symbol clock: dp_transmitter's underrun count restarts at every link
+    // establish; this one does not.
+    reg [7:0] dd_under_d_r = 8'd0, dd_under_sum_r = 8'd0;
+    always @(posedge dp_clk_sym_w) begin
+        dd_under_d_r <= dp_underrun_cnt_w;
+        if (dp_underrun_cnt_w != dd_under_d_r && dp_underrun_cnt_w != 8'd0 && dd_under_sum_r != 8'hFF)
+            dd_under_sum_r <= dd_under_sum_r + 8'd1;
+    end
+    // Into the logic clock (two flops; a read during an increment can be
+    // one count off, read twice).
+    reg [31:0] dd_sync0_r, dd_sync1_r;
+    // D-PHY symbol FIFO (clk_sym -> clk_tx) sticky overflow / underflow and
+    // the PHY's run flags: quasi-static, two flops into clk_logic.
+    reg [3:0]  dd_phy0_r, dd_phy1_r;
+    always @(posedge clk_logic_w) begin
+        dd_sync0_r <= {dd_err0_sum_r, dd_err1_sum_r,
+                       dd_boot_err_r, dd_est_cnt_r, dp_wedge_w, dp_video_live_w, dp_link_established_w,
+                       dd_under_sum_r};
+        dd_sync1_r <= dd_sync0_r;
+        dd_phy0_r  <= {dphy_status_w[6], dphy_status_w[5], dphy_status_w[4], dphy_status_w[1]};
+        dd_phy1_r  <= dd_phy0_r;
+    end
+`define A2_DPD(x) ((`A2_INSTR_DP_DIAG != 0) ? (x) : `A2_DBG(x))
 
 
     // DDR3 sequencer telemetry (clk 50 MHz -> clk_logic; quasi-static)
@@ -2509,7 +2662,18 @@ module top #(
         .IDLE_TO_CYC(5_400_000),  // ~100ms at 54MHz
         .CLOCK_SPEED_HZ(CLOCK_SPEED_HZ),
         .EVT_LOG(`A2_INSTR_EVENT_LOG),  // a2p25_profile.vh
-        .TEST_MEM(`A2_INSTR_TEST_MEM)   // a2p25_profile.vh
+        .TEST_MEM(`A2_INSTR_TEST_MEM),  // a2p25_profile.vh
+        // Register groups with nothing behind them on this board (they read 0):
+        // no event log, the W5100 bridge's scratch bytes are never read, Disk II
+        // ignores the volume size, the F18A GPU port is a placeholder, and there
+        // is no CPU socket or slot-capture instrument.
+        .REGS_SYSTIME   (`A2_INSTR_EVENT_LOG),
+        .REGS_SCRATCH14 (0),
+        .REGS_VOL_SIZE  (0),
+        .REGS_GPU       (0),
+        .REGS_DBG_MEM   (`A2_INSTR_MEM_PEEK),
+        .REGS_GS_SOCKET (0),
+        .REGS_SLOTCAP   (0)
     ) esp32_ospi (
         .clk(clk_logic_w),
         .rst_n(device_reset_n_w),
@@ -2547,17 +2711,17 @@ module top #(
         .dbg_c029_cnt_i(`A2_DBG(doc_dbg_stale_fetch_w)),
         .dbg_c029_last_i(`A2_DBG(doc_dbg_prime_miss_w)),
         .dbg_vgc_hsync_i(`A2_DBG(vgc_dbg_missed_hsync_w)),
-        .dbg_shadow_drop_i(`A2_DBG(shadow_dbg_drop_w)),
+        .dbg_shadow_drop_i(`A2_DBG(`A2_DIAG_LIVE(shadow_dbg_drop_w))),
         .dbg_fb_flags_i(`A2_DBG(fb_dbg_flags_w)),
         .dbg_resp_ovfl_i(`A2_DBG(dbg_resp_ovfl_sync1)),
-        .dbg_shadow_rd_i(`A2_DBG(shadow_dbg_rd_state_w)),
+        .dbg_shadow_rd_i(`A2_DBG(`A2_DIAG_LIVE(shadow_dbg_rd_state_w))),
         .dbg_vgc_starved_i(`A2_DBG(vgc_dbg_starved_w)),
         .dbg_usb_line_i(ENABLE_CLOCK_SYNC ? sync_dbg_w : `A2_DBG(dbg_usb_line_w)),   // 0x79
         .dbg_usb_pc_i(`A2_DBG(dbg_usb_pc_w)),
-        .dbg_usb_desc_i(`A2_DBG(usb_dbg_desc_sync1)),
-        .dbg_usb_flags_i(`A2_DBG(usb_dbg_flags_sync1)),
-        .dbg_usb_cnt_start_i(`A2_DBG(usb_cnt_start_sync1)),
-        .dbg_usb_cnt_rdy_i(`A2_DBG(usb_cnt_rdy_sync1)),
+        .dbg_usb_desc_i((`A2_INSTR_DP_DIAG != 0) ? {fb_dbg_nr_event_w[16:9], fb_dbg_nr_event_w[7:0], usb_dbg_desc_sync1[31:0]} : `A2_DBG(usb_dbg_desc_sync1)),
+        .dbg_usb_flags_i((`A2_INSTR_DP_DIAG != 0) ? fb_dbg_line_not_ready_total_w : `A2_DBG(usb_dbg_flags_sync1)),
+        .dbg_usb_cnt_start_i((`A2_INSTR_DP_DIAG != 0) ? {4'd0, fb_dbg_nr_event_w[19:18], fb_dbg_nr_event_w[17], fb_dbg_nr_event_w[8]} : `A2_DBG(usb_cnt_start_sync1)),
+        .dbg_usb_cnt_rdy_i((`A2_INSTR_DP_DIAG != 0) ? {dp_dbg_locks_w, dd_phy1_r} : `A2_DBG(usb_cnt_rdy_sync1)),
         .dbg_ddr3_retry_i(`A2_DBG(ddr3_retry_sync1)),
         .dbg_ddr3_seq_i(`A2_DBG({3'b0, ddr3_seq_sync1})),
         .dbg_doc_reqf_i(`A2_DBG(doc_dbg_req_frame_r)),
@@ -2571,9 +2735,9 @@ module top #(
         // link readback and the IIgs CPU-socket window. The a2p25 could
         // feed dbg_dp_caps_i from dp_transmitter's debug_sink_caps (census
         // second gate) the way the a2mega top does — follow-up.
-        .dbg_dp_caps_i(`A2_DBG(16'd0)),
-        .dbg_dp_status_i(`A2_DBG(8'd0)),
-        .dbg_dp_serdes_i(`A2_DBG(8'd0)),
+        .dbg_dp_caps_i((`A2_INSTR_DP_DIAG != 0) ? dd_sync1_r[31:16] : 16'd0),
+        .dbg_dp_status_i((`A2_INSTR_DP_DIAG != 0) ? dd_sync1_r[15:8] : 8'd0),
+        .dbg_dp_serdes_i((`A2_INSTR_DP_DIAG != 0) ? dd_sync1_r[7:0] : 8'd0),
         .gs_ctrl_o(),
         .gs_out_extra_o(),
         .gs_hold_tap_o(),

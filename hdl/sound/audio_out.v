@@ -3,7 +3,11 @@ module audio_out
 #(
 	parameter CLK_RATE = 24576000,
 	parameter AUDIO_RATE = 48000,
-	parameter ENABLE = 1
+	parameter ENABLE = 1,
+	// 1 = take a new input sample only after it was equal on two clocks (for
+	// a core_l/core_r that does not come from clk's domain). 0 = one plain
+	// register: 64 flip-flops and two 16-bit compares fewer.
+	parameter INPUT_STABLE = 1
 )
 (
 	input        reset,
@@ -47,13 +51,20 @@ module audio_out
 	reg [15:0] cl,cr;
 	reg [15:0] cl1,cl2;
 	reg [15:0] cr1,cr2;
-	always @(posedge clk) begin
-		cl1 <= core_l; cl2 <= cl1;
-		if(cl2 == cl1) cl <= cl2;
+	generate if (INPUT_STABLE) begin : g_in_stable
+		always @(posedge clk) begin
+			cl1 <= core_l; cl2 <= cl1;
+			if(cl2 == cl1) cl <= cl2;
 
-		cr1 <= core_r; cr2 <= cr1;
-		if(cr2 == cr1) cr <= cr2;
-	end
+			cr1 <= core_r; cr2 <= cr1;
+			if(cr2 == cr1) cr <= cr2;
+		end
+	end else begin : g_in_plain
+		always @(posedge clk) begin
+			cl <= core_l;
+			cr <= core_r;
+		end
+	end endgenerate
 
 	reg a_en1 = 0, a_en2 = 0;
 	reg  [1:0] dly1 = 0;

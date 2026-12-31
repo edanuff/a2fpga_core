@@ -321,6 +321,8 @@ The Multicard core draws from a number of other open source FPGA cores, includin
 
 - [Gary Becker's 6551 core](https://github.com/MiSTer-devel/CoCo3_MiSTer/blob/master/rtl/UART_6551/uart_6551.v)
 
+- [Daniel Wallner's T80 Z80 core, with MikeJ's and Sorgelig's fixes](https://github.com/MiSTer-devel/Apple-II_MiSTer/tree/master/rtl/T80), and the Z80 SoftCard logic of the Apple-II_MiSTer core that the SoftCard virtual card is derived from
+
 - [Claire Xenia Wolf's PicoRV32 and PicoSoC](https://github.com/YosysHQ/picorv32) and
     - [Lawrie Griffiths' example of running PicoSoC from BRAM](https://github.com/lawrie/pico_ram_soc)
 

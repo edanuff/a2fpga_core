@@ -287,7 +287,12 @@ module hyperram_ctrl #(
     // 1 = CK ODDR on clk_mem + a static CK_DLY-tap output delay, so CK and
     // data share one clock tree and clk_mem_90 is unused.
     parameter CK_MODE         = 0,
-    parameter CK_DLY          = 184
+    parameter CK_DLY          = 184,
+    // Entries in the write buffer (wbuf_idx 1..WBUF_WORDS-1 are stored; word
+    // 0 always comes from wdata). A power of two, <= 16. The buffer is
+    // flip-flops with a WBUF_WORDS:1 read mux, so a board whose longest
+    // write is 4 words (no merged wide writes) passes 4: 12 entries fewer.
+    parameter WBUF_WORDS      = 16
 ) (
     input  wire                      clk,
     input  wire                      clk_mem,
@@ -390,7 +395,8 @@ module hyperram_ctrl #(
     logic                    c_probe;         // read: measure arrival
     logic [31:0]             c_w0;            // word 0 of a write
     logic [3:0]              c_be0;
-    logic [35:0]             c_wbuf [0:15];   // words 1..15 {be, data} (FFs: GW5A-25 has no LUT RAM)
+    localparam WBUF_AW = (WBUF_WORDS <= 2) ? 1 : $clog2(WBUF_WORDS);
+    logic [35:0]             c_wbuf [0:WBUF_WORDS-1];   // words 1..15 {be, data} (FFs: GW5A-25 has no LUT RAM)
     logic                    req_tgl;
     logic [15:0]             c_cr0;           // live CR0 (HyperBus) or {MR4, MR0} (Xccela)
     // PROTOCOL 0 never leaves HyperBus mode: the protocol select is tied off
@@ -573,7 +579,7 @@ module hyperram_ctrl #(
     logic [35:0]  wr_ent;
     always_ff @(posedge clk_mem)
         wr_ent <= x_cal          ? {4'hF, cal_pattern(wr_nidx)} :
-                  (wr_nidx == 0) ? {c_be0, c_w0} : c_wbuf[wr_nidx];
+                  (wr_nidx == 0) ? {c_be0, c_w0} : c_wbuf[wr_nidx[WBUF_AW-1:0]];
     wire  [31:0]  wr_word  = wr_ent[31:0];
     wire  [3:0]   wr_be    = wr_ent[35:32];
     wire  [7:0]   wr_b0    = hw_out[0] ? wr_word[23:16] : wr_word[7:0];
@@ -1310,8 +1316,9 @@ module hyperram_ctrl #(
     endtask
 
     always_ff @(posedge clk) begin
-        if (wbuf_we && fstate == F_READY)
-            c_wbuf[wbuf_idx] <= {wbuf_be, wbuf_data};
+        // entry 0 is never read (word 0 is c_w0), so it is not stored
+        if (wbuf_we && fstate == F_READY && wbuf_idx != 4'd0 && wbuf_idx < WBUF_WORDS)
+            c_wbuf[wbuf_idx[WBUF_AW-1:0]] <= {wbuf_be, wbuf_data};
     end
 
     // Statistics, one clk after done (keeps the done handshake crossing

@@ -41,7 +41,8 @@ Deprecated boards and builds live under [`boards/deprecated/`](../boards/depreca
 Decided per board in `boards/<board>/hdl/<board>_profile.vh` (see
 [build_profiles.md](build_profiles.md)); on the a2mega the three classic cards are per die
 (`dp_test_die_pkg`). Default slots from `hdl/slots/slots.hex`: SSC 2, Uthernet II 3,
-Mockingboard 4, Disk II 5, ProDOS HDD 6, SuperSprite 7.
+Mockingboard 4, Disk II 5, ProDOS HDD 6, SuperSprite 7. The Z80 SoftCard (wired on the a2mega,
+a2p25, a2n20v2 and a2n20v2-Enhanced) is off in every profile; see [peripheral-cards.md](peripheral-cards.md#z80-softcard--z80_softcardsv).
 
 | Board | SuperSprite | Mockingboard | Super Serial | Disk II | Uthernet II | ProDOS HDD |
 |---|---|---|---|---|---|---|

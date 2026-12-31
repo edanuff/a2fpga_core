@@ -69,7 +69,15 @@ module aux_interface #(
     // Management clock = 100 MHz >> MGMT_DIV_LOG2 (0 or 1). The half-bit is
     // 500 ns: 50 clocks at 100 MHz, 25 at 50 MHz (still 25 samples per
     // half-bit of a 1 Mbit/s bus). 0 leaves every constant as it was.
-    parameter MGMT_DIV_LOG2 = 0
+    parameter MGMT_DIV_LOG2 = 0,
+    // 1 = both 32-byte FIFOs live in one block RAM (aux_fifo_ram_dpb below)
+    // instead of 2 x 256 flops and two 32:1 read muxes. Pointers and flags
+    // are unchanged, and every output is cycle-identical PROVIDED rx_rd_en
+    // is never high while busy is high (aux_channel gates it with
+    // !channel_busy): each RAM port serves one FIFO's reads and the other
+    // FIFO's writes, and a write that meets a read on its port waits one
+    // clock. See "FIFO storage" below and sim/aux_interface.
+    parameter FIFO_IN_BSRAM = 0
 )(
        input        clk,
        output [15:0] debug_pmod,
@@ -83,7 +91,7 @@ module aux_interface #(
        output       tx_full,
        //----------------------------                                  
        input        rx_rd_en,
-       output reg [7:0] rx_data,
+       output [7:0] rx_data,
        output       rx_empty,
        //----------------------------
        output       busy,
@@ -104,7 +112,6 @@ module aux_interface #(
     localparam [2:0] tx_waiting   = 3'b110;
     
     reg  [2:0] tx_state = tx_idle;
-    reg  [7:0] tx_fifo [31:0];
     reg  [4:0] tx_rd_ptr;
     reg  [4:0] tx_wr_ptr;
 
@@ -128,7 +135,7 @@ module aux_interface #(
     // every cycle (rx: the rx_reset branch copies rd into wr, so the next
     // value is `rd + 1 == rd` = 0).
     reg  tx_full_i = 1'b0;
-    reg  [7:0] tx_rd_data;
+    wire [7:0] tx_rd_data;
     reg  tx_rd_en;
     
     reg  snoop;
@@ -146,7 +153,6 @@ module aux_interface #(
     localparam [2:0] rx_done           = 3'b010;
     reg  [2:0] rx_state;
     assign debug_state = {tx_state, rx_state};
-    reg  [7:0] rx_fifo [31:0];
     reg  [4:0] rx_wr_ptr;
     reg  [4:0] rx_rd_ptr;
     reg  rx_reset;
@@ -169,14 +175,12 @@ module aux_interface #(
 initial begin
     aux_out   = 1'b0;
     aux_tri   = 1'b1;
-    rx_data   = 8'b0;
     timeout   = 1'b0;
  
     tx_state = tx_idle;
     tx_rd_ptr        = 4'b0000;
     tx_wr_ptr        = 4'b0000;
     timeout_count    = 16'b0;
-    tx_rd_data       = 8'b0;
     tx_rd_en         = 1'b0;
 
     snoop            = 1'b0;
@@ -367,13 +371,12 @@ always @(posedge clk) begin
     // ensuring we don't have underrun the TX FIFO 
     // and send a short message.
     //-------------------------------------------
+    // (the data itself: "FIFO storage" below)
     if(tx_full_i == 1'b0 && tx_wr_en == 1'b1) begin
-        tx_fifo[tx_wr_ptr] <= tx_data;
         tx_wr_ptr <= tx_wr_ptr+1;
     end
 
     if(tx_empty == 1'b0 && tx_rd_en == 1'b1) begin
-          tx_rd_data <= tx_fifo[tx_rd_ptr];
           tx_rd_ptr  <= tx_rd_ptr + 1;
     end
     //------------------------------------------------  
@@ -384,14 +387,6 @@ always @(posedge clk) begin
     // seperated from the data read / writes to allow
     // the reset to work.
     //------------------------------------------------
-    if(rx_full == 1'b0 && rx_wr_en == 1'b1) begin
-        rx_fifo[rx_wr_ptr] <= rx_wr_data;
-    end
-
-    if(rx_empty_i == 1'b0 && rx_rd_en == 1'b1) begin
-        rx_data   <= rx_fifo[rx_rd_ptr];
-    end
-
     if(rx_reset == 1'b1) begin
         rx_wr_ptr <= rx_rd_ptr;
     end else  begin
@@ -568,4 +563,111 @@ always @(posedge clk) begin
 
 end
 
+    //------------------------------------------------------------------
+    // FIFO storage
+    //------------------------------------------------------------------
+    generate if (FIFO_IN_BSRAM == 0) begin : g_fifo_ff
+        reg [7:0] tx_fifo [31:0];
+        reg [7:0] rx_fifo [31:0];
+        reg [7:0] tx_rd_data_r = 8'b0;
+        reg [7:0] rx_data_r    = 8'b0;
+        always @(posedge clk) begin
+            if(tx_push) tx_fifo[tx_wr_ptr] <= tx_data;
+            if(tx_pop)  tx_rd_data_r <= tx_fifo[tx_rd_ptr];
+            if(rx_push) rx_fifo[rx_wr_ptr] <= rx_wr_data;
+            if(rx_pop)  rx_data_r <= rx_fifo[rx_rd_ptr];
+        end
+        assign tx_rd_data = tx_rd_data_r;
+        assign rx_data    = rx_data_r;
+    end else begin : g_fifo_ram
+        // One true dual-port block. The RAM's output register on each port
+        // is that FIFO's read register (it loads on a pop and holds
+        // otherwise, as the flops did), so the two reads need one port
+        // each and the writes go on the other FIFO's port:
+        //   port A: TX reads (tx_pop),  RX writes
+        //   port B: RX reads (rx_pop),  TX writes
+        // A write that meets a read on its port, or finds an earlier one
+        // still waiting, is held and goes in on the next clock. Nothing
+        // reads a byte the clock after it was pushed:
+        //   - TX bytes (port B, against RX pops): a TX pop follows
+        //     tx_rd_en, set from tx_empty or after the 16-tick sync, so it
+        //     comes at least two clocks after the push of the byte it reads.
+        //   - RX bytes (port A, against TX pops): an RX pop needs busy low,
+        //     and a TX pop in the push clock means the interface is busy.
+        // tb_aux_fifo_equiv (sim/aux_interface) runs this against the flop
+        // FIFOs with late replies arriving under the next request.
+        reg       a_hold_v = 1'b0, b_hold_v = 1'b0;
+        reg [4:0] a_hold_a = 5'd0, b_hold_a = 5'd0;
+        reg [7:0] a_hold_d = 8'd0, b_hold_d = 8'd0;
+        wire       a_we   = !tx_pop && (a_hold_v || rx_push);
+        wire [4:0] a_wa   = a_hold_v ? a_hold_a : rx_wr_ptr;
+        wire [7:0] a_wd   = a_hold_v ? a_hold_d : rx_wr_data;
+        wire       b_we   = !rx_pop && (b_hold_v || tx_push);
+        wire [4:0] b_wa   = b_hold_v ? b_hold_a : tx_wr_ptr;
+        wire [7:0] b_wd   = b_hold_v ? b_hold_d : tx_data;
+        always @(posedge clk) begin
+            a_hold_v <= (a_hold_v && tx_pop) || (rx_push && (a_hold_v || tx_pop));
+            if (rx_push && (a_hold_v || tx_pop)) begin
+                a_hold_a <= rx_wr_ptr;
+                a_hold_d <= rx_wr_data;
+            end
+            b_hold_v <= (b_hold_v && rx_pop) || (tx_push && (b_hold_v || rx_pop));
+            if (tx_push && (b_hold_v || rx_pop)) begin
+                b_hold_a <= tx_wr_ptr;
+                b_hold_d <= tx_data;
+            end
+        end
+        // RX bytes at 0..31, TX bytes at 32..63
+        aux_fifo_ram_dpb u_ram (
+            .clk_i   (clk),
+            .a_ce_i  (tx_pop || a_we), .a_we_i (a_we),
+            .a_addr_i(a_we ? {1'b0, a_wa} : {1'b1, tx_rd_ptr}),
+            .a_din_i (a_wd), .a_dout_o (tx_rd_data),
+            .b_ce_i  (rx_pop || b_we), .b_we_i (b_we),
+            .b_addr_i(b_we ? {1'b1, b_wa} : {1'b0, rx_rd_ptr}),
+            .b_din_i (b_wd), .b_dout_o (rx_data)
+        );
+    end endgenerate
+
+endmodule
+
+// 64 x 8 in one true dual-port block RAM: registered read that loads only
+// with the port's clock enable, output holds on a write (Gowin DPB, bypass
+// read / normal write, x16 with both byte lanes written; the word address is
+// AD[13:4] and AD[1:0] are the byte enables of a write, UG300). The same
+// primitive settings as doc_cache_ram_dpb, plus the clock enables.
+module aux_fifo_ram_dpb (
+    input  wire       clk_i,
+    input  wire       a_ce_i,
+    input  wire       a_we_i,
+    input  wire [5:0] a_addr_i,
+    input  wire [7:0] a_din_i,
+    output wire [7:0] a_dout_o,
+    input  wire       b_ce_i,
+    input  wire       b_we_i,
+    input  wire [5:0] b_addr_i,
+    input  wire [7:0] b_din_i,
+    output wire [7:0] b_dout_o
+);
+    wire [15:0] doa, dob;
+    assign a_dout_o = doa[7:0];
+    assign b_dout_o = dob[7:0];
+    DPB #(
+        .READ_MODE0  (1'b0),   .READ_MODE1  (1'b0),
+        .WRITE_MODE0 (2'b00),  .WRITE_MODE1 (2'b00),
+        .BIT_WIDTH_0 (16),     .BIT_WIDTH_1 (16),
+        .BLK_SEL_0   (3'b000), .BLK_SEL_1   (3'b000),
+        .RESET_MODE  ("SYNC")
+    ) u_dpb (
+        .DOA(doa), .DOB(dob),
+        .DIA({8'h00, a_din_i}), .DIB({8'h00, b_din_i}),
+        .BLKSELA(3'b000), .BLKSELB(3'b000),
+        .ADA({4'b0000, a_addr_i, 2'b00, a_we_i, a_we_i}),
+        .ADB({4'b0000, b_addr_i, 2'b00, b_we_i, b_we_i}),
+        .WREA(a_we_i), .WREB(b_we_i),
+        .CLKA(clk_i), .CLKB(clk_i),
+        .CEA(a_ce_i), .CEB(b_ce_i),
+        .OCEA(1'b1), .OCEB(1'b1),
+        .RESETA(1'b0), .RESETB(1'b0)
+    );
 endmodule

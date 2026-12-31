@@ -29,7 +29,15 @@ module apple_memory #(
     // wait up to SHADOW_WR_HOLD clk cycles without a write before they are queued.
     // 0 = every byte write is its own memory transaction, as before.
     parameter SHADOW_WR_COALESCE = 1,
-    parameter SHADOW_WR_HOLD = 128   // clk cycles (2.4 us at 54 MHz), 1..255
+    parameter SHADOW_WR_HOLD = 128,  // clk cycles (2.4 us at 54 MHz), 1..255
+    // 1 = the shadow write FIFO's free slot is loaded on every clock it is free,
+    // and a push only sets its valid bit and advances the pointer. Same
+    // behaviour (a slot without its valid bit is never read), but the push
+    // decision, which ends a long path from the bus registers through the
+    // address decode and the coalescing compare, then enables about 20 flops
+    // and not the whole 16 x 57 array. The a2p25 passes 1: that path put one
+    // place-and-route roll in three under its +0.5 ns bar (2026-12-29).
+    parameter SHADOW_WR_PRESTORE = 0
 ) (
     a2bus_if.slave a2bus_if,
     a2mem_if.master a2mem_if,
@@ -414,8 +422,11 @@ module apple_memory #(
                 fa_r <= fb_r; fa_valid_r <= fb_valid_r; fb_valid_r <= 1'b0;
             end
 
-            if (sw_push_w) begin
+            // SHADOW_WR_PRESTORE: the slot at the write pointer is free unless
+            // the FIFO is full (then it is the head), so it may be loaded early
+            if ((SHADOW_WR_PRESTORE != 0) ? !sw_full_w : sw_push_w)
                 sw_fifo[sw_wr_ptr_r[SW_FIFO_ADDR_BITS-1:0]] <= sw_push_data_w;
+            if (sw_push_w) begin
                 sw_valid_r[sw_wr_ptr_r[SW_FIFO_ADDR_BITS-1:0]] <= 1'b1;
                 sw_wr_ptr_r <= sw_wr_ptr_r + 1'd1;
             end
@@ -618,6 +629,13 @@ module apple_memory #(
             if (fb_valid_r && fb_r[48] && (fb_r[45:34] == tag)) shadow_pending_matches = 1'b1;
         end
     endfunction
+
+    // One scan serves both deferred checks: RD_BURST_WAIT and RD_PF_WAIT are
+    // different states, so the tag is muxed ahead of a single set of
+    // comparators instead of building the 18-entry scan twice.
+    wire [11:0] stale_scan_tag_w = (rd_state_r == RD_PF_WAIT) ? pf_want_tag_r
+                                                              : inflight_burst_tag_w;
+    wire        stale_scan_hit_w = shadow_pending_matches(stale_scan_tag_w);
 
     // During SHR the legacy renderer's output is not displayed, but its
     // fetches must still COMPLETE — a swallowed pulse wedges the generator
@@ -822,7 +840,7 @@ module apple_memory #(
                     RD_BURST_WAIT: begin
                         // Deferred shadow-FIFO scan (see issue site)
                         if (stale_scan_todo_r) begin
-                            if (shadow_pending_matches(inflight_burst_tag_w))
+                            if (stale_scan_hit_w)
                                 burst_data_stale_r <= 1'b1;
                             stale_scan_todo_r <= 1'b0;
                         end
@@ -872,7 +890,7 @@ module apple_memory #(
                     RD_PF_WAIT: begin
                         // Deferred shadow-FIFO scan (see issue site)
                         if (stale_scan_todo_r) begin
-                            if (shadow_pending_matches(pf_want_tag_r))
+                            if (stale_scan_hit_w)
                                 pf_stale_r <= 1'b1;
                             stale_scan_todo_r <= 1'b0;
                         end
