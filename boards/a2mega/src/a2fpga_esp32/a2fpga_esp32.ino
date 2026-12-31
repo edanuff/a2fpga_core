@@ -139,20 +139,23 @@ extern "C" void a2_reset_hold_release(const char *why) {
 // bank 0: junk soft switches, text page and scanline resyncs, 2026-12-30),
 // the video state and the emulated cards' state. Put the machine back in
 // /RES so it re-initialises against the new fabric; the disk task releases
-// it as at boot once the remount is done. False where the FPGA owns /RES.
-extern "C" bool a2_reset_hold_begin(const char *why) {
+// it as at boot once the remount is done. backstop_ms: loop() lets go after
+// this long whatever the disk task does. False where the FPGA owns /RES.
+extern "C" bool a2_reset_hold_begin(const char *why, uint32_t backstop_ms) {
     if (!s_a2_held) {
         a2_reset_drive(true);
         s_a2_held = true;
         Serial.printf("[a2] /RES asserted (%s)\n", why ? why : "");
         osd_log("A2: /RES ASSERTED (%s)", why ? why : "");
     }
-    s_a2_hold_deadline_ms = millis() + 15000;
+    s_a2_hold_deadline_ms = millis() + backstop_ms;
     return true;
 }
 #else
 extern "C" void a2_reset_hold_release(const char *why) { (void)why; }
-extern "C" bool a2_reset_hold_begin(const char *why) { (void)why; return false; }
+extern "C" bool a2_reset_hold_begin(const char *why, uint32_t backstop_ms) {
+    (void)why; (void)backstop_ms; return false;
+}
 #endif
 
 // ============================================================================
@@ -1539,6 +1542,28 @@ void loop() {
     // came up, still boots
     if (s_a2_held && (int32_t)(millis() - s_a2_hold_deadline_ms) >= 0)
         a2_reset_hold_release("backstop");
+#if A2MEGA_HAS_OSPI_LINK
+    // The FPGA is being reprogrammed under a running machine (DONE low: a
+    // JTAG flash from a computer erases the fabric first and takes ~95 s).
+    // Left running, a IIgs went through a boot attempt against the dead
+    // card and sat at "Check startup device!" by the time the fabric was
+    // back (2026-12-30). Hold /RES from here; the disk task releases it
+    // after the reload's remount. Armed only once DONE has been seen high,
+    // and only after 50 ms low.
+    {
+        static bool     s_done_seen_high = false;
+        static uint32_t s_done_low_ms = 0;
+        if (digitalRead(PIN_FPGA_DONE)) {
+            s_done_seen_high = true;
+            s_done_low_ms = 0;
+        } else if (s_done_seen_high) {
+            if (!s_done_low_ms)
+                s_done_low_ms = millis() | 1;
+            else if (millis() - s_done_low_ms >= 50)
+                disk_fpga_down();     // no-op in the boot hold and once holding
+        }
+    }
+#endif
 #endif
     // One-shot debug-UART line diagnostic (2026-08-13: FPGA heartbeat up,
     // uart_tx placed on H13, yet zero bytes reach the telnet tee): raw-

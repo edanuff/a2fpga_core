@@ -47,7 +47,7 @@
 void a2_reset_hold_release(const char *why);
 /* .ino: puts the Apple back in /RES after an FPGA reload; false (and nothing
  * done) where the FPGA owns the line */
-bool a2_reset_hold_begin(const char *why);
+bool a2_reset_hold_begin(const char *why, uint32_t backstop_ms);
 #include "usbstorage.h"   /* USB stick as the image volume (backend switch) */
 #include "usbhost.h"      /* usbhost_settling(): hold /RES while a stick is on its way */
 #include "settings.h"     /* persisted image overrides + slot map */
@@ -184,9 +184,35 @@ static bool                   g_a2_released;
  * /RES was asserted again for a reload (0 = not), for a minimum pulse. */
 static bool                   g_fpga_reloaded;
 static int64_t                g_a2_rehold_us;
-#define A2_REHOLD_MIN_US      250000   /* the CLI's a2reset pulse is 200 ms */
+/* /RES asserted because the FPGA went unconfigured (disk_fpga_down): no
+ * release until the reload has been seen and remounted. */
+static volatile bool          g_fpga_down_hold;
+#define A2_FPGA_DOWN_BACKSTOP_MS  300000   /* a flash is ~95 s, two attempts ~200 s */
+/* After a reload the fabric must stay up this long before the release. A
+ * JTAG flash from a computer is two reloads: the loader reloads the old
+ * image, erases it 0.5 s later, writes for ~40 s and reloads again. Released
+ * in that 0.5 s (2026-12-30, 0.2 s of running) a IIgs went through a boot
+ * attempt, failed on the erased fabric, and the second reset then landed on
+ * "Check startup device!" as a warm reset. */
+#define A2_REHOLD_MIN_US      2000000
 
 bool disk_a2_released(void) { return g_a2_released; }
+
+void disk_fpga_down(void)
+{
+    if (g_fpga_down_hold)
+        return;
+    /* running, or held for a reload whose fabric has gone away again (a JTAG
+     * flash reloads the old image first, then erases it and writes); not
+     * the boot hold */
+    if (!g_a2_released && !g_a2_rehold_us)
+        return;
+    if (a2_reset_hold_begin("fpga unconfigured", A2_FPGA_DOWN_BACKSTOP_MS)) {
+        g_fpga_down_hold = true;
+        g_a2_rehold_us   = esp_timer_get_time();
+        g_a2_released    = false;
+    }
+}
 static int                    g_list_count;
 
 /* Display form of a resolved path: strip the "/sdcard/" prefix. */
@@ -784,7 +810,13 @@ static void disk_remount(void)
         g_fpga_reloaded = true;
     if (g_fpga_reloaded) {
         g_fpga_reloaded = false;
-        if (g_a2_released && a2_reset_hold_begin("fpga reloaded")) {
+        if (g_fpga_down_hold) {
+            /* held since the fabric went away: the usual backstop from here */
+            a2_reset_hold_begin("fpga reloaded", 15000);
+            g_a2_rehold_us   = esp_timer_get_time();
+            g_fpga_down_hold = false;
+            DLOGI("A2: HELD IN RESET (FPGA RELOADED)");
+        } else if (g_a2_released && a2_reset_hold_begin("fpga reloaded", 15000)) {
             g_a2_released  = false;
             g_a2_rehold_us = esp_timer_get_time();
             DLOGI("A2: HELD IN RESET (FPGA RELOADED)");
@@ -1469,8 +1501,17 @@ void disk_poll(void)
              * devices mounts 11-12 s in, after the Apple had scanned its
              * slots. Capped at 14 s, inside the FPGA's 15 s backstop. */
             int64_t up = esp_timer_get_time();
-            bool pulse_ok = !g_a2_rehold_us ||
-                            up - g_a2_rehold_us >= A2_REHOLD_MIN_US;
+            bool pulse_ok = true;
+            if (g_a2_rehold_us) {
+                /* after a reload: the minimum hold, and the fabric reporting
+                 * itself and its memory ready */
+                uint8_t st = 0;
+                pulse_ok = !g_fpga_down_hold &&
+                           up - g_a2_rehold_us >= A2_REHOLD_MIN_US &&
+                           fpga_reg_read_checked(A2REG_STATUS, &st) &&
+                           (st & (A2STAT_READY | A2STAT_DDR3_READY)) ==
+                               (A2STAT_READY | A2STAT_DDR3_READY);
+            }
             if (pulse_ok &&
                 ((any && !g_remount_req && gs_socket_ready()) ||
                  (up > 10000000 && !(usbhost_settling() && up < 14000000)))) {
