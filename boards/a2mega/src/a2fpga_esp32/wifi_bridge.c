@@ -17,6 +17,7 @@
 #include "w5100.h"
 
 #include <string.h>
+#include <stdio.h>
 
 #include "esp_log.h"
 #include "esp_wifi.h"
@@ -51,15 +52,20 @@ static uint8_t      s_cfg_ip[4], s_cfg_mask[4], s_cfg_gw[4];
 static volatile uint32_t s_rx_drop_ring;   /* ingress dropped: SPSC ring full */
 static volatile uint32_t s_tx_err;         /* esp_wifi_internal_tx failures */
 static volatile uint32_t s_rx_apple, s_tx_apple;   /* frames bridged for the Apple II */
+/* ring: frames offered and dropped by kind, deepest fill (the `net` command) */
+static volatile uint32_t s_rx_uni, s_rx_mc, s_rx_drop_uni, s_rx_drop_mc, s_rx_ring_max;
 
 /* ---- ingress SPSC ring (producer: WiFi task, consumer: main loop) ---- */
-#define BR_RX_SLOTS 8               /* power of two */
+/* 32 slots since 2026-12-31 (was 8), and multicast is refused once the ring
+ * is half full: see ER_SLOTS in usbeth.c, same reason. */
+#define BR_RX_SLOTS 32              /* power of two */
+#define BR_RX_MCAST_MAX (BR_RX_SLOTS / 2)
 #define BR_RX_MASK  (BR_RX_SLOTS - 1)
 typedef struct {
     uint16_t len;
     uint8_t  buf[W5100_MAX_FRAME];
 } rx_slot_t;
-/* 12 KB ring: filled by memcpy in the WiFi RX callback, drained by the main
+/* 48 KB ring: filled by memcpy in the WiFi RX callback, drained by the main
  * loop into the FPGA over SPI (the SPI master bounces non-DMA sources through
  * a temporary internal buffer), so it lives in PSRAM (heap diet 11-19). */
 static rx_slot_t *s_rx;
@@ -192,13 +198,17 @@ static esp_err_t bridge_rxcb(void *buffer, uint16_t len, void *eb)
         if (mcast || tous) {
             uint32_t head = __atomic_load_n(&s_rx_head, __ATOMIC_RELAXED);
             uint32_t tail = __atomic_load_n(&s_rx_tail, __ATOMIC_ACQUIRE);
-            if (head - tail < BR_RX_SLOTS) {
+            uint32_t depth = head - tail;
+            if (mcast) s_rx_mc++; else s_rx_uni++;
+            if (depth < (mcast ? BR_RX_MCAST_MAX : BR_RX_SLOTS)) {
                 rx_slot_t *slot = &s_rx[head & BR_RX_MASK];
                 memcpy(slot->buf, f, len);
                 slot->len = len;
                 __atomic_store_n(&s_rx_head, head + 1, __ATOMIC_RELEASE);
+                if (depth + 1 > s_rx_ring_max) s_rx_ring_max = depth + 1;
             } else {
                 s_rx_drop_ring++;
+                if (mcast) s_rx_drop_mc++; else s_rx_drop_uni++;
             }
         }
     }
@@ -208,6 +218,14 @@ static esp_err_t bridge_rxcb(void *buffer, uint16_t len, void *eb)
         return esp_netif_receive(s_netif, buffer, len, eb);
     esp_wifi_internal_free_rx_buffer(eb);
     return ESP_OK;
+}
+
+void wifi_bridge_diag(char *buf, size_t cap)
+{
+    snprintf(buf, cap, "WIFI bridge: a2 rx %lu tx %lu (err %lu); ring %u slots, deepest %lu; unicast %lu (drop %lu) multicast %lu (drop %lu)",
+             (unsigned long)s_rx_apple, (unsigned long)s_tx_apple, (unsigned long)s_tx_err,
+             (unsigned)BR_RX_SLOTS, (unsigned long)s_rx_ring_max,
+             (unsigned long)s_rx_uni, (unsigned long)s_rx_drop_uni, (unsigned long)s_rx_mc, (unsigned long)s_rx_drop_mc);
 }
 
 void wifi_bridge_poll(void)

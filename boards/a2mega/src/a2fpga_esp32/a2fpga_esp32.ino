@@ -582,6 +582,8 @@ static void cmd_process(String cmd) {
             static char db[480];
             usbeth_diag(db, sizeof(db));
             if (db[0]) Serial.println(db);
+            wifi_bridge_diag(db, sizeof(db));
+            Serial.println(db);
         }
         wifi_ap_record_t ap;
         if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK)

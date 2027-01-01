@@ -27,6 +27,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include "wifi_bridge.h"
 #include <string.h>
 
 #include "freertos/FreeRTOS.h"
@@ -670,6 +671,8 @@ static void tn_exec_line(int fd, char *line)
         tn_console_line(&fd, b);
         usbeth_diag(b, sizeof(b));
         if (b[0]) tn_console_line(&fd, b);
+        wifi_bridge_diag(b, sizeof(b));
+        tn_console_line(&fd, b);
         return;
     }
     if (!strcmp(tok[0], "meminfo")) {
