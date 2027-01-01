@@ -4894,9 +4894,9 @@ on any clock in any of them; the netlist check passes on each.
 | 2 | +0.013 | +0.495 | +1.116 |
 | 3 | +0.152 | +0.012 | +0.005 |
 
-(slack after each clock's 0.5 ns). No build of record is committed from
-them: `impl/pnr/a2mega_138B.fs` is still section 3s's, which has neither
-the XCE change nor the deferred decimal.
+(slack after each clock's 0.5 ns). Run 1 is the build of record,
+`impl/pnr/a2mega_138B.fs` (stamp 20270101085343, sha256
+`7931de0051d74795...`). It has not run on a card.
 
 **Placed, 120 MHz by `tools/build120.sh`** (`977ee54a`, its first run):
 one batch; two placements pass (least margin +0.726 and +1.017 ns, both
