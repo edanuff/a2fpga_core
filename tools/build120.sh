@@ -95,7 +95,7 @@ def one(s, rx, new):
     if n != 1: sys.exit("a2mega_138b.sdc: expected one line matching %r, found %d" % (rx, n))
     return s2
 d = rd("hdl/a2mega_138b_defines.v")
-if "A2MEGA_GS_ACCEL_" in re.sub(r"//.*", "", d): sys.exit("hdl/a2mega_138b_defines.v already sets an accelerator rate")
+if re.search(r"A2MEGA_GS_ACCEL_1\d\d", re.sub(r"//.*", "", d)): sys.exit("hdl/a2mega_138b_defines.v already sets an accelerator rate")
 wr("hdl/a2mega_138b_%s_defines.v" % tag, d + "\n// tools/build120.sh\n`define A2MEGA_GS_ACCEL_120\n")
 s = rd("hdl/a2mega_138b.sdc")
 s = one(s, r"^create_clock -name clk_gs -period [0-9.]+ -waveform \{0 [0-9.]+\}", "create_clock -name clk_gs -period %s -waveform {0 %s}" % (per, half))
