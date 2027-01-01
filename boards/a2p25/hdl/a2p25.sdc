@@ -57,3 +57,26 @@ set_clock_uncertainty 0.5 -setup -from [get_clocks {clk_mem}]
 set_clock_uncertainty 0.5 -setup -from [get_clocks {clk_mem_90}]
 
 set_clock_groups -asynchronous -group [get_clocks {clk50}] -group [get_clocks {clk54}] -group [get_clocks {clk_sym}] -group [get_clocks {clk_tx}] -group [get_clocks {clk_pix}] -group [get_clocks {clk_hr clk_mem clk_mem_90}]
+
+// ---------------------------------------------------------------------
+// Z80 SoftCard (hdl/softcard/z80_softcard.sv, built only when
+// A2_FEATURE_Z80_SOFTCARD is 1). Same exception, for the same reasons, as
+// boards/a2mega/hdl/a2mega_138b.sdc, which has the full explanation.
+// THE SIX set_multicycle_path LINES BELOW ARE COMMENTED OUT because the
+// card is off in this board's profile: the tool treats a constraint whose
+// objects do not exist as an error (TA2003) and the build stops. Remove
+// the comment mark from all six when the profile flag goes to 1, and put
+// it back when the flag goes to 0.
+// In short: the T80 advances only on z80_cen_r, at most every third
+// clk_logic, so paths inside it (register to register, and from the decode
+// block ROM's DO pins) have two periods; the exception rests on that
+// enable spacing (CEN_A_TICK / CEN_B_TICK), not on CE pins. The last two
+// lines cover the T80's power-up flag, which synthesis merges with an
+// identical flop in the Mockingboard's 6522.
+// ---------------------------------------------------------------------
+//set_multicycle_path 2 -setup -end -from [get_regs {z80_softcard/g_card.z80/* z80_softcard/g_card.z80/u0/* z80_softcard/g_card.z80/u0/Regs/*}] -to [get_regs {z80_softcard/g_card.z80/* z80_softcard/g_card.z80/u0/* z80_softcard/g_card.z80/u0/Regs/*}]
+//set_multicycle_path 1 -hold  -end -from [get_regs {z80_softcard/g_card.z80/* z80_softcard/g_card.z80/u0/* z80_softcard/g_card.z80/u0/Regs/*}] -to [get_regs {z80_softcard/g_card.z80/* z80_softcard/g_card.z80/u0/* z80_softcard/g_card.z80/u0/Regs/*}]
+//set_multicycle_path 2 -setup -end -from [get_pins {z80_softcard/g_card.z80/u0/*/DO*}] -to [get_regs {z80_softcard/g_card.z80/* z80_softcard/g_card.z80/u0/* z80_softcard/g_card.z80/u0/Regs/*}]
+//set_multicycle_path 1 -hold  -end -from [get_pins {z80_softcard/g_card.z80/u0/*/DO*}] -to [get_regs {z80_softcard/g_card.z80/* z80_softcard/g_card.z80/u0/* z80_softcard/g_card.z80/u0/Regs/*}]
+//set_multicycle_path 2 -setup -end -from [get_regs {mockingboard/m6522_left/port_b_c_7_s0}] -to [get_regs {z80_softcard/g_card.z80/* z80_softcard/g_card.z80/u0/* z80_softcard/g_card.z80/u0/Regs/*}]
+//set_multicycle_path 1 -hold  -end -from [get_regs {mockingboard/m6522_left/port_b_c_7_s0}] -to [get_regs {z80_softcard/g_card.z80/* z80_softcard/g_card.z80/u0/* z80_softcard/g_card.z80/u0/Regs/*}]
