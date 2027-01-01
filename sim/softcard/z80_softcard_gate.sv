@@ -26,6 +26,8 @@ module z80_softcard_gate #(
     input  [7:0]  a2_d_i,
     input         irq_n_i,
     input         nmi_n_i,
+    input         int_en_i,
+    input         nmi_en_i,
     output        dma_n_o,
     output        rdy_n_o,
     output        addr_dir_o,
@@ -54,12 +56,14 @@ module z80_softcard_gate #(
     assign slot_if.card_enable = card_enable;
 
     z80_softcard #(.ID(ID), .ENABLE(1'b1), .REFRESH_MAX(REFRESH_MAX),
-                   .INT_ENABLE(1'b1), .NMI_ENABLE(1'b1)) card (
+                   .INT_ENABLE(1'b0), .NMI_ENABLE(1'b0)) card (
         .a2bus_if(a2bus_if),
         .slot_if(slot_if),
         .a2_d_i(a2_d_i),
         .irq_n_i(irq_n_i),
         .nmi_n_i(nmi_n_i),
+        .int_en_i(int_en_i),
+        .nmi_en_i(nmi_en_i),
         .dma_n_o(dma_n_o),
         .rdy_n_o(rdy_n_o),
         .addr_dir_o(addr_dir_o),

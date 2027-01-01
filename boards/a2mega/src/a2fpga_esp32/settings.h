@@ -142,7 +142,13 @@ typedef struct {
      * One more reserved byte (0 = auto) so saved blobs load unchanged.
      * NETWORK -> WIFI RADIO, console `wifi radio auto|on|off`. Live. */
     uint8_t  wifi_mode;
-    uint8_t  reserved[8];               /* future fields (shrink as used) */
+    /* Z80 SoftCard interrupt switches (only in a core with the card):
+     * bit 0 = S1-4, the slot's /IRQ reaches the Z80's /INT; bit 1 = S1-3,
+     * /NMI reaches the Z80's /NMI. 0 = both off, as the card ships. Took
+     * one reserved byte (0 = off) so saved blobs load unchanged. Edited on
+     * SLOT ASSIGNMENTS, applied at boot with the slot map. */
+    uint8_t  z80_switches;
+    uint8_t  reserved[7];               /* future fields (shrink as used) */
 
     /* Image overrides for HDD units 3 and 4 (new in v5; hdd_img above keeps
      * units 1 and 2 where a v4 blob has them). Use settings_hdd_img(). */

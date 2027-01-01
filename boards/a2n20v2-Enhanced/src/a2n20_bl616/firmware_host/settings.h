@@ -65,7 +65,13 @@ typedef struct {
      * D1/D2, bits 4-5 = HDD unit 1/2. (Old blobs load as 0 = all mounted.) */
     uint8_t  eject_mask;
 
-    uint8_t  reserved[13];               /* future fields (shrink as used) */
+    /* Z80 SoftCard interrupt switches (only in a core with the card):
+     * bit 0 = S1-4, the slot's /IRQ reaches the Z80's /INT; bit 1 = S1-3,
+     * /NMI reaches the Z80's /NMI. 0 = both off, as the card ships. Took
+     * one reserved byte (0 = off) so saved blobs load unchanged. Edited on
+     * SLOT ASSIGNMENTS, applied at boot with the slot map. */
+    uint8_t  z80_switches;
+    uint8_t  reserved[12];               /* future fields (shrink as used) */
 
     uint32_t crc;                        /* CRC-32 of everything above */
 } a2_settings_t;
@@ -77,6 +83,8 @@ extern const uint8_t settings_slot_hw_defaults[8];
 /* Card ids (must match the gateware *_ID parameters in top.sv). */
 #define CARD_VIDEX      7      /* Videx VideoTerm: Apple ][+ SLOT 3 ONLY */
 #define CARD_VIDEX_SLOT 3
+#define CARD_Z80_SOFTCARD 8    /* Microsoft Z80 SoftCard: only in a core with CAP0 bit 5 */
+#define REG_Z80_SWITCHES  0x6Fu /* RW: the card's interrupt switches (settings z80_switches) */
 
 /* Card id that slot i should actually be programmed with: DEFAULT (0xFF)
  * resolves to the hardware map, and a card that can only live in one slot

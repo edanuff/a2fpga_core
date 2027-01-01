@@ -404,6 +404,7 @@ module top #(
     wire [15:0] z80_addr_w;
     wire        z80_rw_n_w;
     wire        z80_data_oe_w;
+    wire [1:0] z80_sw_w;   // SoftCard interrupt switches from the coprocessor: {S1-3 /NMI, S1-4 /IRQ}
     wire [7:0]  z80_d_w;
 
     wire [15:0] a2_a_in_w;
@@ -1465,6 +1466,8 @@ module top #(
         // IRQ_OUT_ENABLE, this FPGA's own), and this FPGA's own directly
         .irq_n_i(a2_irq_n && irq_n_w),
         .nmi_n_i(a2_nmi_n),
+        .int_en_i(z80_sw_w[0]),
+        .nmi_en_i(z80_sw_w[1]),
         .z80_active_o()
     );
 
@@ -2780,6 +2783,7 @@ module top #(
         .HDD_WIDE(1),             // 24-bit HDD block numbers for the SmartPort card
         .HDD_UNITS(4),
         .HDD_ACK_TAG(1),          // a late acknowledge cannot complete another request
+        .Z80_SOFTCARD(Z80_SOFTCARD_ENABLE),   // CAP0 bit 5: the slot menu offers the card
 `ifdef A2MEGA_OSD_VIDEO_BANK
         .OSD_RD_PIPE(0)
 `else
@@ -2859,6 +2863,7 @@ module top #(
         .dbg_doc_fdrop_i(doc_dbg_fetch_drop_w),
         .dbg_aud_i(aud_cdc_dbg_w),
         .aud_ctl_o(aud_ctl_w),
+        .z80_sw_o(z80_sw_w),
         .ddr3_reinit_tgl_o(ddr3_reinit_tgl_w),
 
         .gs_ctrl_o(gs_ctrl_w),

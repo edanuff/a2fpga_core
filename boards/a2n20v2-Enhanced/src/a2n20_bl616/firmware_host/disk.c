@@ -1023,6 +1023,7 @@ void disk_poll(void)
                         uint8_t c = settings_slot_effective(i);
                         fpga_spi_reg_write((uint8_t)(0x60 + i), c);
                     }
+                    fpga_spi_reg_write(REG_Z80_SWITCHES, settings()->z80_switches & 0x03);
                     fpga_spi_reg_write(0x6B, 1);   /* slotmaker reconfig strobe */
                     bt_mark(BT_SLOTS_APPLIED);
                 }

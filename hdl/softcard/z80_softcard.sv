@@ -98,9 +98,13 @@
 // inside and out of the core therefore has at least two clk_logic periods;
 // a board that enables the card declares that as a multicycle in its SDC.
 //
-// Interrupts, as on the Microsoft card: INT_ENABLE is its switch S1-4 (the
-// slot's /IRQ reaches the Z80's /INT) and NMI_ENABLE is S1-3 (/NMI to
-// /NMI). Both are off by default, which is also what the GGLabs gZ80 and
+// Interrupts, as on the Microsoft card: its switch S1-4 lets the slot's
+// /IRQ reach the Z80's /INT and S1-3 lets /NMI reach /NMI. Each switch is
+// on when its parameter (INT_ENABLE / NMI_ENABLE, a build-time "always on")
+// or its input (int_en_i / nmi_en_i, the coprocessor's runtime setting) is
+// set. The switch sits ahead of the line's synchronizer, so turning S1-3 on
+// while /NMI is low gives the Z80 an /NMI edge, as closing the real switch
+// would. Both are off by default, which is also what the GGLabs gZ80 and
 // the MiSTer core do. Nothing drives the data bus on the Z80's interrupt
 // acknowledge cycle and the original's pull-ups make it read $FF (RST 38h
 // in mode 0, Z80 $0038 = Apple $1038); the card supplies that $FF. The
@@ -132,9 +136,13 @@ module z80_softcard #(
     input  [7:0]  a2_d_i,
 
     // The slot's interrupt lines as the Z80 should see them (may be
-    // asynchronous; used only with INT_ENABLE / NMI_ENABLE)
+    // asynchronous; used only when the line's switch is on)
     input         irq_n_i,
     input         nmi_n_i,
+    // The two switches at run time (clk_logic, quasi-static): 1 = on. Tie
+    // to 0 on a board with no coprocessor setting.
+    input         int_en_i,     // S1-4: slot /IRQ -> Z80 /INT
+    input         nmi_en_i,     // S1-3: slot /NMI -> Z80 /NMI
 
     // Bus mastering. All registered, glitch-free.
     output        dma_n_o,      // 0 = pull /DMA low (open drain at the pad)
@@ -293,15 +301,18 @@ module z80_softcard #(
                                ((tick_r == 6'(CEN_A_TICK - 1)) && !bus_acc_r)));
         end
 
-        // Interrupt lines: two flops each, then the switches
+        // Interrupt lines: the switch, then two flops each (the T80's
+        // inputs come straight from a flop whatever the switches do)
+        wire int_sw_w = INT_ENABLE || int_en_i;
+        wire nmi_sw_w = NMI_ENABLE || nmi_en_i;
         reg [1:0] irq_sync_r = 2'b11;
         reg [1:0] nmi_sync_r = 2'b11;
         always @(posedge clk) begin
-            irq_sync_r <= {irq_sync_r[0], irq_n_i};
-            nmi_sync_r <= {nmi_sync_r[0], nmi_n_i};
+            irq_sync_r <= {irq_sync_r[0], irq_n_i || !int_sw_w};
+            nmi_sync_r <= {nmi_sync_r[0], nmi_n_i || !nmi_sw_w};
         end
-        wire z80_int_n = !INT_ENABLE || irq_sync_r[1];
-        wire z80_nmi_n = !NMI_ENABLE || nmi_sync_r[1];
+        wire z80_int_n = irq_sync_r[1];
+        wire z80_nmi_n = nmi_sync_r[1];
         // Interrupt acknowledge (M1 with IORQ): the bus floats, pulled up
         wire z80_inta_w = !z80_m1_n && !z80_iorq_n;
 

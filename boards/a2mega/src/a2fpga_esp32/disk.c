@@ -1413,6 +1413,13 @@ static void apply_slot_map(void)
     }
     fpga_reg_write(A2REG_SLOT_RECONFIG, 1);   /* slotmaker reconfig strobe */
 
+    /* Z80 SoftCard interrupt switches (window index 61; a core without the
+     * card has no such register and ignores the write) */
+    fpga_link_lock();
+    fpga_reg_write(A2REG_GS_SEL, A2GS_IDX_Z80_SWITCHES);
+    fpga_reg_write(A2REG_GS_DATA, settings()->z80_switches & (A2Z80_SW_IRQ | A2Z80_SW_NMI));
+    fpga_link_unlock();
+
     uint8_t eff[8];
     for (int i = 0; i < 8; i++)
         eff[i] = settings_slot_effective(i);

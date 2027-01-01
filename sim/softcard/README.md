@@ -14,7 +14,7 @@
   simulates the `.vg` with `gowin_cells.v`, plus the carry cell taken from the installed Gowin
   simulation library. Run it after any change under `hdl/softcard/` and after a Gowin
   upgrade: it is what caught the T80 being mis-wired by synthesis
-  (`hdl/softcard/t80/README`). The gate build has both interrupt switches on and the
+  (`hdl/softcard/t80/README`). The gate bench drives the card's two run-time interrupt switches: it first holds /IRQ and /NMI low with both off and checks the Z80 takes neither, then turns both on, and the
   testbench then also checks that the Z80 takes `/IRQ` (reading `$FF` on the acknowledge,
   handler at `$0038`) and `/NMI` (`$0066`); the stand-in Z80 of `run.sh` has no interrupts.
 - `run_bridge.sh` — the same testbench (`-DBRIDGE`) with the card behind the real
