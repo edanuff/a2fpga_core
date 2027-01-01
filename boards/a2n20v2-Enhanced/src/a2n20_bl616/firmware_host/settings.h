@@ -77,6 +77,7 @@ extern const uint8_t settings_slot_hw_defaults[8];
 /* Card ids (must match the gateware *_ID parameters in top.sv). */
 #define CARD_VIDEX      7      /* Videx VideoTerm: Apple ][+ SLOT 3 ONLY */
 #define CARD_VIDEX_SLOT 3
+#define CARD_Z80_SOFTCARD 8    /* Microsoft Z80 SoftCard: only in a core with CAP0 bit 5 */
 
 /* Card id that slot i should actually be programmed with: DEFAULT (0xFF)
  * resolves to the hardware map, and a card that can only live in one slot

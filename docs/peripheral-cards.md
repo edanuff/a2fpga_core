@@ -266,7 +266,7 @@ sequence. What differs from the level-shifter boards:
 
 The **a2n20v2-Enhanced** is wired the same way (one `top.sv` serves its three projects, and
 all three list the card's files), except that the slot comes from the slot table the BL616
-manages; whether the BL616 firmware's slot menu offers card ID 8 has not been checked. Trial
+manages (its slot screen offers the card when the core has it; see "Slot menus" below). Trial
 builds with the card on (2026-12-29, one each):
 
 | Project | card off | card on |
@@ -277,6 +277,17 @@ builds with the card on (2026-12-29, one each):
 
 So on the Enhanced the card is a dualrate-only option today; the framebuffer project would
 have to give something up first. Both SDCs carry the six T80 lines, commented out.
+
+**Slot menus (2027-01-01; firmware compiled, not run on hardware).** The card has no place in
+`slots.hex`, so it reaches a slot only through the coprocessor's slot map. Both connectors
+advertise a core built with it in CAP0 (register `0x05`) bit 5: `esp32_ospi_connector` and
+`bl616_spi_connector` take a `Z80_SOFTCARD` parameter that the a2mega, a2p25 and
+a2n20v2-Enhanced tops set from `Z80_SOFTCARD_ENABLE`. The ESP32 firmware (`A2CAP_Z80_SOFTCARD`,
+`A2CARD_Z80_SOFTCARD` in `a2fpga_regs.h`) and the BL616 host firmware (`CARD_Z80_SOFTCARD` in
+`settings.h`) read the bit when the SLOT ASSIGNMENTS screen opens and list Z80 SOFTCARD as a
+choice only when it is set. A core from before this reads 0 there, so older cores and every
+stock build (flag 0) never show the card. A saved map that names the card on a core without it
+leaves that slot empty. The card's two interrupt switches are still build parameters only.
 
 **Cost.** On the a2mega 138K (2026-12-29, card on against card off) the card adds about 2,600
 logic cells, 870 registers and one BSRAM (part of the T80's opcode decode); nearly all of it
@@ -348,8 +359,8 @@ off), 5,244 registers (34%, against 4,410) and 41 of 46 BSRAM (against 40). That
 3. Check the LSF0108 path for R/W: it is driven push-pull from the FPGA while the card has the
    bus and released otherwise. **On the a2n20v2, check R/W in a card read cycle first**: it
    is undriven there (see **Boards**), and a low or slow R/W turns Z80 reads into writes.
-4. Assign the card to a slot (coprocessor menu or `slots.hex`; `Z80_SOFTCARD_SLOT` on the
-   a2n20v2; CP/M expects slot 4, which displaces the Mockingboard) and boot a SoftCard CP/M
+4. Assign the card to a slot (the coprocessor's SLOT ASSIGNMENTS screen, which lists
+   Z80 SOFTCARD on a core built with it; `Z80_SOFTCARD_SLOT` on the a2n20v2; CP/M expects slot 4, which displaces the Mockingboard) and boot a SoftCard CP/M
    disk.
 
 Benches, in `sim/softcard/` (Verilator):

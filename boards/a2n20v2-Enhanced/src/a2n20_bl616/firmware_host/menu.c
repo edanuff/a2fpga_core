@@ -37,6 +37,9 @@
 /* Slot config registers */
 #define REG_SLOT_BASE     0x60u
 #define REG_SLOT_RECONFIG 0x6Bu
+/* Capabilities (bl616_spi_connector CAP0) */
+#define REG_CAPABILITIES  0x05u
+#define CAP_Z80_SOFTCARD  0x20u   /* the core has the Z80 SoftCard */
 
 /* ---- display modes ------------------------------------------------------ */
 typedef enum { VIEW_APPLE, VIEW_CONSOLE, VIEW_MENU } view_t;
@@ -268,6 +271,7 @@ static const char *card_name(uint8_t id)
     case 5:    return "UTHERNET II";
     case 6:    return "PRODOS HDD";
     case CARD_VIDEX: return "VIDEX 80-COL";
+    case CARD_Z80_SOFTCARD: return "Z80 SOFTCARD";
     case 0xFF: return "DEFAULT";
     default:   return "?";
     }
@@ -277,11 +281,20 @@ static const char *card_name(uint8_t id)
  * a Videx VideoTerm only ever works in slot 3 of an Apple ][+ (the
  * gateware refuses to enable it anywhere else, and settings_slot_effective
  * maps a stray one to EMPTY). */
-static const uint8_t k_slot_choices[] = { 0xFF, 0, 1, 2, 3, 4, 5, 6, CARD_VIDEX };
+/* The Z80 SOFTCARD is offered only when the core says it has one (CAP0
+ * bit 5, read when the screen is entered): it is off in every stock build.
+ * A saved map that names it on a core without it is left alone: the slot
+ * is empty there, and the choice can be stepped away from but not back to. */
+static const uint8_t k_slot_choices[] = { 0xFF, 0, 1, 2, 3, 4, 5, 6, CARD_VIDEX,
+                                          CARD_Z80_SOFTCARD };
 #define N_SLOT_CHOICES ((int)sizeof(k_slot_choices))
+
+static bool s_core_has_z80;            /* CAP_Z80_SOFTCARD, at slots_enter */
 
 static bool slot_choice_allowed(int slot, uint8_t card)
 {
+    if (card == CARD_Z80_SOFTCARD)
+        return s_core_has_z80;
     return card != CARD_VIDEX || slot == CARD_VIDEX_SLOT;
 }
 
@@ -477,6 +490,10 @@ static void slots_enter(void)
 {
     memcpy(s_slot_draft, settings()->slot_cards, sizeof(s_slot_draft));
     s_slot_back_warned = false;
+    /* CAP0 bit 0 always reads 1 and the unused bits 0: anything else is a
+     * dead link (0x00 / 0xFF), so do not offer the card. */
+    uint8_t caps = fpga_spi_reg_read(REG_CAPABILITIES);
+    s_core_has_z80 = (caps & 0xC1u) == 0x01u && (caps & CAP_Z80_SOFTCARD) != 0;
     screen_push(&SCR_SLOTS);
 }
 

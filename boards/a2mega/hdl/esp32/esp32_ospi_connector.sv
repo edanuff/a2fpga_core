@@ -73,6 +73,10 @@ module esp32_ospi_connector #(
     // gave up cannot complete a later request. CAP0 bit 4 advertises it. An
     // ACK write with bit 5 = 0 is not checked.
     parameter HDD_ACK_TAG = 0,
+    // 1: the core was built with the Z80 SoftCard (card ID 8). CAP0 bit 5
+    // advertises it, so the coprocessor's slot menu offers the card only on
+    // a core that has it. Changes nothing else in this module.
+    parameter Z80_SOFTCARD = 0,
     // 1: SPACE 5 is the HDD card's one 512-byte sector buffer (hdd_block_buf,
     // one block RAM; hdd.sv DIRECT_BUF = 1 on the other port) instead of a
     // 32-bit window the card copies to and from (two block RAMs here plus the
@@ -259,7 +263,7 @@ module esp32_ospi_connector #(
     localparam [7:0] DEVICE_ID2 = "F";
     localparam [7:0] DEVICE_ID3 = "P";
     localparam [7:0] PROTO_VER  = 8'h01;
-    wire [7:0] CAP0 = {3'b0, HDD_ACK_TAG[0], HDD_UNITS == 4, HDD_WIDE[0], USE_CRC[0], 1'b1};
+    wire [7:0] CAP0 = {2'b0, Z80_SOFTCARD[0], HDD_ACK_TAG[0], HDD_UNITS == 4, HDD_WIDE[0], USE_CRC[0], 1'b1};
 
     // =========================================================================
     // Register Address Map

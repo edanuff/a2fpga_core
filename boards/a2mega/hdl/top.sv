@@ -2780,6 +2780,7 @@ module top #(
         .HDD_WIDE(1),             // 24-bit HDD block numbers for the SmartPort card
         .HDD_UNITS(4),
         .HDD_ACK_TAG(1),          // a late acknowledge cannot complete another request
+        .Z80_SOFTCARD(Z80_SOFTCARD_ENABLE),   // CAP0 bit 5: the slot menu offers the card
 `ifdef A2MEGA_OSD_VIDEO_BANK
         .OSD_RD_PIPE(0)
 `else

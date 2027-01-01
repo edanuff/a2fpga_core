@@ -2668,6 +2668,7 @@ module top #(
         .CLOCK_SPEED_HZ(CLOCK_SPEED_HZ),
         .EVT_LOG(`A2_INSTR_EVENT_LOG),  // a2p25_profile.vh
         .TEST_MEM(`A2_INSTR_TEST_MEM),  // a2p25_profile.vh
+        .Z80_SOFTCARD(Z80_SOFTCARD_ENABLE),   // CAP0 bit 5: the slot menu offers the card
         // Register groups with nothing behind them on this board (they read 0):
         // no event log, the W5100 bridge's scratch bytes are never read, Disk II
         // ignores the volume size, the F18A GPU port is a placeholder, and there

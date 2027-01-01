@@ -43,7 +43,7 @@ The protocol is identical to the standard SPI version but transfers 8 bits per S
 | 0x02 | DEVICE_ID2 | R | 'F' (0x46) |
 | 0x03 | DEVICE_ID3 | R | 'P' (0x50) |
 | 0x04 | PROTO_VER | R | Protocol version (0x01) |
-| 0x05 | CAPABILITIES | R | [0]=SYNC [1]=CRC |
+| 0x05 | CAPABILITIES | R | [0]=SYNC [1]=CRC [2]=HDD_WIDE [3]=HDD 4 units [4]=HDD_ACK_TAG [5]=Z80 SoftCard in the core |
 | 0x06 | SCRATCH | R/W | Test register |
 | 0x07 | STATUS | R | System status |
 

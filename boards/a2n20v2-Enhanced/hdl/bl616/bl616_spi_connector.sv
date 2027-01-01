@@ -10,6 +10,10 @@ module bl616_spi_connector #(
     // within STANDALONE_TIMEOUT cycles after reset, release the Apple bus
     // anyway so the card works without the MCU firmware running.
     parameter bit STANDALONE_FALLBACK_ENABLE = 1,
+    // 1: the core was built with the Z80 SoftCard (card ID 8). CAP0 bit 5
+    // (reg 0x05, the same bit as esp32_ospi_connector) advertises it, so the
+    // BL616 slot menu offers the card only on a core that has it.
+    parameter Z80_SOFTCARD = 0,
     // 14-char build timestamp (YYYYMMDDHHMMSS), readable via reg 0x3F:
     // write 0x3F = digit index (0-13), read 0x3F = ASCII digit.
     // (0x7F is OFF-LIMITS: it is the XFER opcode in the SPI protocol.)
@@ -248,7 +252,7 @@ module bl616_spi_connector #(
     localparam [7:0] DEVICE_ID2 = "F";
     localparam [7:0] DEVICE_ID3 = "P";
     localparam [7:0] PROTO_VER  = 8'h01;
-    wire [7:0] CAP0 = {6'b0, USE_CRC[0], 1'b1};
+    wire [7:0] CAP0 = {2'b0, Z80_SOFTCARD[0], 3'b0, USE_CRC[0], 1'b1};
 
     // -------------------------------------------------------
     // System timer

@@ -16,6 +16,7 @@
 #define A2CAP_HDD_WIDE      0x04  // HDD bank carries 23-bit block numbers/sizes (SmartPort card)
 #define A2CAP_HDD_4UNIT     0x08  // HDD card has four units (see the HDD bank below)
 #define A2CAP_HDD_ACK_TAG   0x10  // HDD requests are numbered (see the HDD bank below)
+#define A2CAP_Z80_SOFTCARD  0x20  // the core has the Z80 SoftCard (A2CARD_Z80_SOFTCARD)
 #define A2REG_SCRATCH0      0x06
 #define A2REG_STATUS        0x07  // first read also latches "MCU alive" in the FPGA
 #define A2REG_SYSTIME0      0x08  // 32-bit LE free-running cycle counter
@@ -140,6 +141,7 @@
 #define A2CARD_HDD          6
 #define A2CARD_VIDEX        7   // Videx VideoTerm: Apple ][+ SLOT 3 ONLY
 #define A2CARD_VIDEX_SLOT   3   //   (videx_card.sv enables it nowhere else)
+#define A2CARD_Z80_SOFTCARD 8   // Microsoft Z80 SoftCard: only in a core with A2CAP_Z80_SOFTCARD
 
 // ---------------------------------------------------------------------------
 // DP link debug readback (0x3C-0x3F, read-only)

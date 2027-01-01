@@ -789,6 +789,7 @@ module top #(
     bl616_spi_connector #(
         .USE_CRC(0),
         .CLOCK_SPEED_HZ(CLOCK_SPEED_HZ),
+        .Z80_SOFTCARD(Z80_SOFTCARD_ENABLE),   // CAP0 bit 5: the slot menu offers the card
         .VERSION_STR(`BUILD_DATETIME)
     ) bl616_spi (
         .ssc_ctl_i(ssc_ctl_w),

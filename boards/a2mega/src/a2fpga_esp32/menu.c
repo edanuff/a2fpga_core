@@ -323,6 +323,7 @@ static const char *card_name(uint8_t id)
     case A2CARD_UTHERNET2:    return "UTHERNET II";
     case A2CARD_HDD:          return "PRODOS HDD";
     case A2CARD_VIDEX:        return "VIDEX 80-COL";
+    case A2CARD_Z80_SOFTCARD: return "Z80 SOFTCARD";
     case 0xFF:                return "DEFAULT";
     default:                  return "?";
     }
@@ -331,15 +332,25 @@ static const char *card_name(uint8_t id)
 /* cycle order for the per-slot choice. VIDEX is offered only in slot 3:
  * a Videx VideoTerm only ever works in slot 3 of an Apple ][+ (the
  * gateware refuses to enable it anywhere else, and settings_slot_resolve
- * maps a stray one to EMPTY). Like every other card here it is offered
- * whether or not the running core was built with it: only the a2p25
- * Apple II variant (a2p25_ii) has a Videx, and a card id no core module
- * answers to leaves the slot empty. */
-static const uint8_t k_slot_choices[] = { 0xFF, 0, 1, 2, 3, 4, 5, 6, A2CARD_VIDEX };
+ * maps a stray one to EMPTY). Like every other card but the Z80 SoftCard
+ * it is offered whether or not the running core was built with it: only
+ * the a2p25 Apple II variant (a2p25_ii) has a Videx, and a card id no core
+ * module answers to leaves the slot empty.
+ * The Z80 SOFTCARD is offered only when the core says it has one
+ * (A2CAP_Z80_SOFTCARD, read when the screen is entered): it is off in
+ * every stock build. A saved map that names it on a core without it is
+ * left alone: the slot is empty there, and the choice can be stepped away
+ * from but not back to. */
+static const uint8_t k_slot_choices[] = { 0xFF, 0, 1, 2, 3, 4, 5, 6, A2CARD_VIDEX,
+                                          A2CARD_Z80_SOFTCARD };
 #define N_SLOT_CHOICES ((int)sizeof(k_slot_choices))
+
+static bool s_core_has_z80;            /* A2CAP_Z80_SOFTCARD, at slots_enter */
 
 static bool slot_choice_allowed(int slot, uint8_t card)
 {
+    if (card == A2CARD_Z80_SOFTCARD)
+        return s_core_has_z80;
     return card != A2CARD_VIDEX || slot == A2CARD_VIDEX_SLOT;
 }
 
@@ -539,6 +550,9 @@ static void slots_enter(void)
 {
     memcpy(s_slot_draft, settings()->slot_cards, sizeof(s_slot_draft));
     s_slot_back_warned = false;
+    uint8_t caps = 0;                  /* a failed read: do not offer it */
+    s_core_has_z80 = fpga_reg_read_checked(A2REG_CAPABILITIES, &caps) &&
+                     (caps & A2CAP_Z80_SOFTCARD) != 0;
     screen_push(&SCR_SLOTS);
 }
 
