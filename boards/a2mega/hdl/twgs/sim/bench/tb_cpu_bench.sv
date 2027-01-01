@@ -200,8 +200,10 @@ module tb_cpu_bench;
             dut_steps++;
             if (dut_vpa && dut_vda && dut_we) begin
                 dut_instrs++;
-                r = '{pc: dut_a, a: u_dut.A, x: u_dut.X, y: u_dut.Y, sp: u_dut.SP, d: u_dut.D,
-                      p: u_dut.P, pbr: u_dut.PBR, dbr: u_dut.DBR};
+                // (A and P through the core's architectural view: for the one step after a decimal
+                // ADC / SBC, this opcode fetch, the registers themselves hold the binary result)
+                r = '{pc: dut_a, a: u_dut.A_arch, x: u_dut.X, y: u_dut.Y, sp: u_dut.SP, d: u_dut.D,
+                      p: u_dut.P_arch, pbr: u_dut.PBR, dbr: u_dut.DBR};
                 dut_arch_q.push_back(r);
             end
             if (!dut_we) begin
