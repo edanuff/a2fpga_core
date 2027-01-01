@@ -1,6 +1,6 @@
 # Peripheral Card Emulation
 
-> Status (2026-12-30): the a2mega's card-on timing figures marked as the 105 MHz constraint's (the accelerator's clock is 115 MHz since). 2026-12-29: Z80 SoftCard added (off in every profile; simulated at RTL and gate level, timing closed on the a2mega 138K and the a2n20v2, not yet run on hardware). Wired on the a2mega, a2p25, a2n20v2 and a2n20v2-Enhanced (fits its dualrate project, not its framebuffer one).
+> Status (2027-01-01): Z80 SoftCard trial-built on the a2p25 Apple II variant (fits at 98% of slices, timing clean, one build). 2026-12-30: the a2mega's card-on timing figures marked as the 105 MHz constraint's (the accelerator's clock is 115 MHz since). 2026-12-29: Z80 SoftCard added (off in every profile; simulated at RTL and gate level, timing closed on the a2mega 138K and the a2n20v2, not yet run on hardware). Wired on the a2mega, a2p25, a2n20v2 and a2n20v2-Enhanced (fits its dualrate project, not its framebuffer one).
 > 2026-10-25: catalog re-read from the board tops and `hdl/slots/slots.hex`. Disk II,
 > the ProDOS hard disk and Uthernet II ship on the coprocessor boards; CardROM is excised.
 
@@ -280,8 +280,10 @@ have to give something up first. Both SDCs carry the six T80 lines, commented ou
 
 **Cost.** On the a2mega 138K (2026-12-29, card on against card off) the card adds about 2,600
 logic cells, 870 registers and one BSRAM (part of the T80's opcode decode); nearly all of it
-is the T80. The 138K has the room; the a2p25 (96% of its logic in use) does not without
-dropping something else. The a2n20v2 has it: on 2026-12-29 the
+is the T80. The 138K has the room. The a2p25's Apple II variant takes it, barely: on
+2027-01-01 `a2p25_ii.gprj` with the card on used 19,918 of 23,040 logic cells (87%, against
+16,807 with the card off), 12,439 registers (against 11,581), 44 of 56 BSRAM (against 43) and
+11,207 of 11,520 slices (98%, against 92%). The a2n20v2 has it: on 2026-12-29 the
 card-on build used 11,656 of 20,736 logic cells (57%, against 8,715 and 43% with the card
 off), 5,244 registers (34%, against 4,410) and 41 of 46 BSRAM (against 40). That is about
 2,940 logic cells and 830 registers on this family, the bridge bus-master path included.
@@ -335,8 +337,13 @@ off), 5,244 registers (34%, against 4,410) and 41 of 46 BSRAM (against 40). That
    card off: 77 MHz). `a2n20v2.sdc` carries the same six
    lines, commented out in the same way; without them the T80 misses by 1.5 ns and nothing
    else fails. One build is not the three rolls a release wants.
-   The a2mega 60K SDC (`a2mega.sdc`) and the a2p25 have no exception yet and have not been
-   built with the card on. With the card off the four bus ports synthesize as plain `IBUF`s
+   **a2p25, Apple II variant: one clean build each way (2027-01-01)**, `a2p25_ii.gprj` card on
+   and card off, 0 setup / 0 hold (`clk_hr` 62.6 MHz against 54 with the card on). `a2p25.sdc`
+   carries the same six lines, commented out. At 98% of slices one build proves little: roll
+   it three times before relying on it. The IIgs variant (`a2p25.gprj`, same SDC) has not been
+   built with the card on.
+   The a2mega 60K SDC (`a2mega.sdc`) has no exception yet and has not been built with the
+   card on. With the card off the four bus ports synthesize as plain `IBUF`s
    and no card logic is built.
 2. Scope `/DMA`, RDY, an address line, R/W and a data line against PHI0 on a ][+ (NMOS 6502)
    and a //e: `/DMA` moving only just after PHI0 falls and high every second cycle, no
