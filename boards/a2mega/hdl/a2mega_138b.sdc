@@ -118,10 +118,13 @@ create_clock -name gs_ph2 -period 349.0 -waveform {209.4 349.0} [get_ports {gs_p
 // (boards/a2mega/docs/gs_socket_s7_accel_only_build.md, sections 3s and 3t)
 create_clock -name clk_gs -period 8.333 -waveform {0 4.167} [get_pins {i_gs_pll/u_pll/PLL_inst/CLKOUT0}]
 set_clock_groups -asynchronous -group [get_clocks {gs_ph2}] -group [get_clocks {clk_gs}] -group [get_clocks {clk}] -group [get_clocks {clk_logic clk_mem clk_mem_90}] -group [get_clocks {refclk135}] -group [get_clocks {clk_pix}] -group [get_clocks {clk_sym}] -group [get_clocks {cm_life}] -group [get_clocks {clk_pixel}] -group [get_clocks {clk4x}] -group [get_clocks {clk1x}]
-// 0.65 ns here, against the 0.5 ns of the other fabric clocks: the placer stops at
-// the line it is given, and asked for exactly 0.5 it leaves this clock's paths at
-// 0.5 or misses it now and then.  Reported clk_gs slack is after the 0.65.
-set_clock_uncertainty 0.65 -setup -from [get_clocks {clk_gs}]
+// 1.05 ns here, against the 0.5 ns of the other fabric clocks.  The pass line for
+// this clock is the same 0.5 ns: reported clk_gs slack is after the 1.05, so a
+// build passes when that slack is -0.55 ns or more, and a report that lists
+// clk_gs violations smaller than that is a pass.  The placer stops at the line
+// it is given: asked for 0.5 or 0.65 it leaves about one placement in ten of
+// this clock under 0.5, asked for 1.05 none of those placed so far (section 3t).
+set_clock_uncertainty 1.05 -setup -from [get_clocks {clk_gs}]
 
 // ---------------------------------------------------------------------
 // S7 accelerator exceptions (hdl/accel_only/accel_only_138b.sdc, verbatim:
