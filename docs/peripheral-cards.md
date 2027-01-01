@@ -156,6 +156,11 @@ not work yet; see the ESP32 port notes). Design and the FPGA-to-firmware contrac
 [ESP32_ENHANCED_PORT.md](../boards/a2mega/docs/ESP32_ENHANCED_PORT.md#networking). On the a2p25
 since the 2026-11-15 BSRAM pass.
 
+Throughput and integrity test for real machines: [`apple2/u2test`](../apple2/u2test/README.md),
+a ProDOS program that sends and receives a checked pattern through socket 0 against
+`tools/u2test_server.py` (bench: `sim/u2test/run.sh`; first runs on the a2p25 //e and ROM 03 IIgs 2026-12-31: no data
+errors; it found a lost-command race and an ingress ring overflow in the ESP32 firmware, both fixed, see the README).
+
 ## Z80 SoftCard — [`z80_softcard.sv`](../hdl/softcard/z80_softcard.sv)
 
 Emulates the **Microsoft Z80 SoftCard**: a Z80 that takes the Apple II bus over from the 6502 so

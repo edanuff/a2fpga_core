@@ -31,6 +31,7 @@
 #pragma once
 
 #include <stdint.h>
+#include <stddef.h>
 #include <stdbool.h>
 
 #ifdef __cplusplus
@@ -54,6 +55,8 @@ void wifi_bridge_config_ip(bool dhcp, const uint8_t ip[4],
 /* Drain queued ingress frames into w5100_macraw_rx(). Call from the same main
  * loop (same task) as w5100_poll(); ~1 kHz cadence recommended. */
 void wifi_bridge_poll(void);
+/* one line of bridge and ingress-ring counters for the `net` command */
+void wifi_bridge_diag(char *buf, size_t cap);
 
 /* ---- uplink interface (called by net_uplink.c) ----
  * Send one frame for the Apple II (egress MAC NAT applied); no-op until

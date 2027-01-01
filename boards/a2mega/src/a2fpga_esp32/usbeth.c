@@ -85,13 +85,24 @@ static volatile uint8_t s_rx_bad_hdr_len;
 #define TX_INFLIGHT_MAX 8
 
 /* ---- ingress SPSC ring (producer: client task, consumer: main loop) ---- */
-#define ER_SLOTS 8
+/* 32 slots since 2026-12-31 (was 8): a burst of LAN multicast (mDNS, SSDP)
+ * arriving while the main loop is busy filled 8 slots and pushed out frames
+ * addressed to the Apple II. Multicast is also refused once the ring is half
+ * full, so the second half is kept for unicast. */
+#define ER_SLOTS 32
+#define ER_MCAST_MAX (ER_SLOTS / 2)
 #define ER_MASK  (ER_SLOTS - 1)
 typedef struct { uint16_t len; uint8_t buf[W5100_MAX_FRAME]; } rx_slot_t;
-/* 12 KB ring, memcpy-filled from the USB transfer buffer and drained to the
+/* 48 KB ring, memcpy-filled from the USB transfer buffer and drained to the
  * FPGA over SPI (bounced), so it lives in PSRAM (heap diet 11-19) */
 static rx_slot_t *s_rx;
 static uint32_t  s_rx_head, s_rx_tail;
+/* Ring diagnostics (the `net` command): frames offered to the ring by kind,
+ * drops by kind, the deepest the ring has been, and the longest gap between
+ * two usbeth_poll() calls and the longest single drain (ms). */
+static volatile uint32_t s_rx_uni, s_rx_mc, s_rx_drop_uni, s_rx_drop_mc, s_rx_ring_max;
+static volatile uint32_t s_poll_gap_max_ms, s_drain_max_ms;
+static int64_t s_poll_last_us;
 
 /* main-loop log requests (set in callbacks, printed from usbeth_poll) */
 static volatile uint8_t s_pending_log;   /* bit0 link up, bit1 link down, bit2 got ip, bit3 lost ip */
@@ -275,12 +286,16 @@ static void deliver_frame(const uint8_t *f, uint16_t len)
         if (mcast || tous) {
             uint32_t head = __atomic_load_n(&s_rx_head, __ATOMIC_RELAXED);
             uint32_t tail = __atomic_load_n(&s_rx_tail, __ATOMIC_ACQUIRE);
-            if (s_rx && head - tail < ER_SLOTS) {
+            uint32_t depth = head - tail;
+            if (mcast) s_rx_mc++; else s_rx_uni++;
+            if (s_rx && depth < (mcast ? ER_MCAST_MAX : ER_SLOTS)) {
                 rx_slot_t *slot = &s_rx[head & ER_MASK];
                 memcpy(slot->buf, f, len); slot->len = len;
                 __atomic_store_n(&s_rx_head, head + 1, __ATOMIC_RELEASE);
+                if (depth + 1 > s_rx_ring_max) s_rx_ring_max = depth + 1;
             } else {
                 s_rx_drop_ring++;
+                if (mcast) s_rx_drop_mc++; else s_rx_drop_uni++;
             }
         }
     }
@@ -439,6 +454,8 @@ static bool start_function(void)
     }
     s_rx_head = s_rx_tail = 0;
     s_rx_frames = s_tx_frames = s_rx_apple = s_tx_apple = s_rx_drop_ring = s_tx_err = 0;
+    s_rx_uni = s_rx_mc = s_rx_drop_uni = s_rx_drop_mc = s_rx_ring_max = 0;
+    s_poll_gap_max_ms = s_drain_max_ms = 0; s_poll_last_us = 0;
     s_rx_xfers = s_rx_bytes = s_rx_ovf = s_rx_bad_ntb = s_rx_last_len = 0; s_rx_bad_hdr_len = 0;
     s_link_up = false; s_link_known = false; s_netif_link = false;
     s_e.attach_us = esp_timer_get_time();
@@ -634,8 +651,14 @@ void usbeth_poll(void)
         if (lg & 0x08) osd_log("USB ETH: IP LOST");
     }
 
+    int64_t t0 = esp_timer_get_time();
+    if (s_poll_last_us) {
+        uint32_t gap = (uint32_t)((t0 - s_poll_last_us) / 1000);
+        if (gap > s_poll_gap_max_ms) s_poll_gap_max_ms = gap;
+    }
     uint32_t tail = __atomic_load_n(&s_rx_tail, __ATOMIC_RELAXED);
     uint32_t head = __atomic_load_n(&s_rx_head, __ATOMIC_ACQUIRE);
+    bool drained = tail != head;
     while (tail != head) {
         rx_slot_t *slot = &s_rx[tail & ER_MASK];
         uint8_t apple[6];
@@ -647,6 +670,11 @@ void usbeth_poll(void)
         tail++;
         __atomic_store_n(&s_rx_tail, tail, __ATOMIC_RELEASE);
         head = __atomic_load_n(&s_rx_head, __ATOMIC_ACQUIRE);
+    }
+    s_poll_last_us = esp_timer_get_time();
+    if (drained) {
+        uint32_t d = (uint32_t)((s_poll_last_us - t0) / 1000);
+        if (d > s_drain_max_ms) s_drain_max_ms = d;
     }
 }
 
@@ -705,6 +733,11 @@ void usbeth_diag(char *buf, size_t cap)
                      s_e.alt_cfg ? s_e.alt_cfg : 1, s_e.cfgs[0] ? " (offers " : "", s_e.cfgs, s_e.cfgs[0] ? ")" : "",
                      s_e.fn.ep_in, s_e.fn.mps_in, s_e.fn.ep_out, s_e.fn.mps_out, (unsigned)s_e.rx_size,
                      (unsigned long)s_rx_xfers, (unsigned long)s_rx_bytes, (unsigned long)s_rx_last_len, (unsigned long)s_rx_ovf);
+    if (n < 0 || (size_t)n >= cap) return;
+    n += snprintf(buf + n, cap - (size_t)n, "\r\n  ring %u slots, deepest %lu; unicast %lu (drop %lu) multicast %lu (drop %lu); a2 buffer full %lu; poll gap max %lu ms, drain max %lu ms",
+                  (unsigned)ER_SLOTS, (unsigned long)s_rx_ring_max,
+                  (unsigned long)s_rx_uni, (unsigned long)s_rx_drop_uni, (unsigned long)s_rx_mc, (unsigned long)s_rx_drop_mc,
+                  (unsigned long)w5100_rx_drop_full(), (unsigned long)s_poll_gap_max_ms, (unsigned long)s_drain_max_ms);
     if (!s_e.fn.ncm || n < 0 || (size_t)n >= cap) return;
     n += snprintf(buf + n, cap - (size_t)n, "\r\n  ncm fmt %04X in max %lu div %u rem %u align %u; out max %lu div %u rem %u align %u dgrams %u; blocks without a datagram %lu",
                   s_e.ntb.formats, (unsigned long)s_e.ntb.in_max, s_e.ntb.in_div, s_e.ntb.in_rem, s_e.ntb.in_align,
