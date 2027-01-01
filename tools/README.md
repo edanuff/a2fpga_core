@@ -118,6 +118,23 @@ project (by cwd, not by name), so a timed-out roll does not take its neighbours 
 The same script runs unchanged on a self-hosted runner or a rented box; the
 constraint there is Gowin's node-locked licence, not cores (see docs/ci.md).
 
+## Bench network tools
+
+### Test-pattern VNC server: `tools/vnc_test_server.py`
+
+A VNC server that shows an animated 320x200 test picture and nothing of the host's desktop
+(no password, standard-library Python). Point a IIgs VNC client at it (VNCview GS over
+Marinetti with the Uthernet II link layer) to exercise a card's Uthernet II and Super Hi-Res
+together: sustained TCP receive while the screen is redrawn.
+
+```bash
+python3 tools/vnc_test_server.py            # port 5900, 5 frames/s
+```
+
+It logs each client's pixel format and requests and a running total. A correct picture is
+eight colour bars, a checkered band, a grey ramp and a moving striped block; the reference
+figures (2026-12-31, ROM 03 IIgs, a2p25) are a full picture in about 4 s and 2-3 updates/s.
+
 ## Command Line Synthesis with gw_sh
 
 The Gowin EDA includes a Tcl-based command line tool called `gw_sh` that can be used to run synthesis and place & route without opening the GUI.

@@ -2099,6 +2099,7 @@ module top #(
         .PREFILL_WORDS    (360),     // half a line
         .MGMT_DIV_LOG2    (DP_MGMT_DIV_LOG2),
         .AUX_FIFO_BSRAM   (1),       // AUX byte FIFOs in one block RAM
+        .SDP_PARITY_DB_DIRECT(1),    // SDP parity reads the payload register, no delayed copy
         .BLIND_SINK       (0),
         .HPD_DISCONNECT_RESETS(1),
         .ENABLE_AFE_ADJUST(0),       // swing/pre-emphasis live in the SN75DP130

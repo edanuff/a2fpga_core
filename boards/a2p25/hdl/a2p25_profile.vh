@@ -28,7 +28,7 @@
 `define A2_FEATURE_SHR            1   // IIgs Super Hi-Res (vgc_gen + its framebuffer writer)
 `define A2_FEATURE_VIDEX          0   // Videx VideoTerm 80-column (slot 3, Apple ][+): II variant only
 `define A2_FEATURE_VIDEX_PSRAM    0   // Videx 2 KB VRAM in the HyperRAM instead of block RAM: saves 2 BSRAM for ~830 LUT and a tight CPU read-back; off (the Uthernet move made the room)
-`define A2_FEATURE_U2_BUF_PSRAM   0   // Uthernet II 16 KB packet buffers in the HyperRAM instead of 8 BSRAM (II variant; not yet on hardware)
+`define A2_FEATURE_U2_BUF_PSRAM   1   // Uthernet II 16 KB packet buffers in the HyperRAM instead of 8 BSRAM (both variants)
 
 // ---- DisplayPort raster (RBR x 2 lanes, RGB 6 bpc on the wire) ----
 // Horizontal total of the 1920x1080 raster; the vertical total is 1111
