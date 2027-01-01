@@ -1,0 +1,609 @@
+{
+"board": "a2n20v2",
+"modules": {
+"top": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 40,
+"reg": 54,
+"rom16": 0,
+"ssram": 0
+},
+"top/COM2": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 49,
+"reg": 67,
+"rom16": 0,
+"ssram": 0
+},
+"top/IIR_filter": {
+"alu": 40,
+"bsram": 0,
+"dsp": 3,
+"lut": 36,
+"reg": 94,
+"rom16": 0,
+"ssram": 0
+},
+"top/a2bus_timing_inst": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 1,
+"reg": 0,
+"rom16": 0,
+"ssram": 0
+},
+"top/apple_bus": {
+"alu": 5,
+"bsram": 0,
+"dsp": 0,
+"lut": 186,
+"reg": 78,
+"rom16": 0,
+"ssram": 0
+},
+"top/apple_memory": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 214,
+"reg": 35,
+"rom16": 0,
+"ssram": 0
+},
+"top/apple_speaker": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 39,
+"reg": 23,
+"rom16": 0,
+"ssram": 0
+},
+"top/audio_cdc_left": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 0,
+"reg": 39,
+"rom16": 0,
+"ssram": 0
+},
+"top/audio_cdc_right": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 0,
+"reg": 39,
+"rom16": 0,
+"ssram": 0
+},
+"top/audio_clock_regeneration_packet": {
+"alu": 20,
+"bsram": 0,
+"dsp": 0,
+"lut": 8,
+"reg": 42,
+"rom16": 0,
+"ssram": 0
+},
+"top/audio_out": {
+"alu": 37,
+"bsram": 0,
+"dsp": 0,
+"lut": 66,
+"reg": 123,
+"rom16": 0,
+"ssram": 0
+},
+"top/audio_timing": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 67,
+"reg": 25,
+"rom16": 0,
+"ssram": 0
+},
+"top/clk_hdmi_inst": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 0,
+"reg": 0,
+"rom16": 0,
+"ssram": 0
+},
+"top/clk_logic_inst": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 0,
+"reg": 0,
+"rom16": 0,
+"ssram": 0
+},
+"top/dcb_l": {
+"alu": 117,
+"bsram": 0,
+"dsp": 0,
+"lut": 40,
+"reg": 65,
+"rom16": 0,
+"ssram": 0
+},
+"top/dcb_r": {
+"alu": 117,
+"bsram": 0,
+"dsp": 0,
+"lut": 41,
+"reg": 65,
+"rom16": 0,
+"ssram": 0
+},
+"top/debounce_a2reset": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 27,
+"reg": 15,
+"rom16": 0,
+"ssram": 0
+},
+"top/debug_overlay": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 117,
+"reg": 181,
+"rom16": 0,
+"ssram": 0
+},
+"top/f18a_core": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 0,
+"reg": 16,
+"rom16": 0,
+"ssram": 0
+},
+"top/gen_denoise.cdc_phi0": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 2,
+"reg": 8,
+"rom16": 0,
+"ssram": 0
+},
+"top/gen_denoise.cdc_phi1": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 2,
+"reg": 8,
+"rom16": 0,
+"ssram": 0
+},
+"top/gen_gs_detect.gs_detector_inst": {
+"alu": 16,
+"bsram": 0,
+"dsp": 0,
+"lut": 36,
+"reg": 23,
+"rom16": 0,
+"ssram": 0
+},
+"top/gen_pixel_stream_video.apple_direct": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 76,
+"reg": 2,
+"rom16": 0,
+"ssram": 0
+},
+"top/gen_pixel_stream_video.apple_video_gen": {
+"alu": 16,
+"bsram": 1,
+"dsp": 0,
+"lut": 511,
+"reg": 238,
+"rom16": 24,
+"ssram": 0
+},
+"top/gen_pixel_stream_video.vgc_direct": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 12,
+"reg": 2,
+"rom16": 0,
+"ssram": 0
+},
+"top/gen_pixel_stream_video.vgc_gen": {
+"alu": 17,
+"bsram": 0,
+"dsp": 0,
+"lut": 206,
+"reg": 136,
+"rom16": 0,
+"ssram": 3
+},
+"top/hdmi": {
+"alu": 9,
+"bsram": 0,
+"dsp": 0,
+"lut": 46,
+"reg": 59,
+"rom16": 0,
+"ssram": 0
+},
+"top/hires_aux_2000_5FFF": {
+"alu": 0,
+"bsram": 8,
+"dsp": 0,
+"lut": 8,
+"reg": 0,
+"rom16": 0,
+"ssram": 0
+},
+"top/hires_aux_6000_9FFF": {
+"alu": 0,
+"bsram": 8,
+"dsp": 0,
+"lut": 5,
+"reg": 0,
+"rom16": 0,
+"ssram": 0
+},
+"top/hires_main_2000_5FFF": {
+"alu": 0,
+"bsram": 8,
+"dsp": 0,
+"lut": 5,
+"reg": 0,
+"rom16": 0,
+"ssram": 0
+},
+"top/i_audio_mix_l": {
+"alu": 10,
+"bsram": 0,
+"dsp": 0,
+"lut": 14,
+"reg": 0,
+"rom16": 0,
+"ssram": 0
+},
+"top/i_audio_mix_r": {
+"alu": 10,
+"bsram": 0,
+"dsp": 0,
+"lut": 14,
+"reg": 0,
+"rom16": 0,
+"ssram": 0
+},
+"top/iir_tap_0": {
+"alu": 112,
+"bsram": 0,
+"dsp": 4,
+"lut": 40,
+"reg": 80,
+"rom16": 0,
+"ssram": 0
+},
+"top/iir_tap_1": {
+"alu": 80,
+"bsram": 0,
+"dsp": 4,
+"lut": 40,
+"reg": 80,
+"rom16": 0,
+"ssram": 0
+},
+"top/iir_tap_2": {
+"alu": 39,
+"bsram": 0,
+"dsp": 4,
+"lut": 39,
+"reg": 78,
+"rom16": 0,
+"ssram": 0
+},
+"top/inst_color": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 59,
+"reg": 6,
+"rom16": 0,
+"ssram": 12
+},
+"top/inst_counters": {
+"alu": 16,
+"bsram": 0,
+"dsp": 0,
+"lut": 80,
+"reg": 44,
+"rom16": 0,
+"ssram": 0
+},
+"top/inst_cpu": {
+"alu": 63,
+"bsram": 0,
+"dsp": 0,
+"lut": 457,
+"reg": 429,
+"rom16": 0,
+"ssram": 0
+},
+"top/inst_linebuf": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 256,
+"reg": 0,
+"rom16": 0,
+"ssram": 128
+},
+"top/inst_ram": {
+"alu": 0,
+"bsram": 8,
+"dsp": 0,
+"lut": 0,
+"reg": 0,
+"rom16": 0,
+"ssram": 0
+},
+"top/inst_sprites": {
+"alu": 28,
+"bsram": 2,
+"dsp": 0,
+"lut": 249,
+"reg": 153,
+"rom16": 0,
+"ssram": 0
+},
+"top/inst_tiles": {
+"alu": 192,
+"bsram": 0,
+"dsp": 0,
+"lut": 583,
+"reg": 342,
+"rom16": 0,
+"ssram": 2
+},
+"top/inst_vga_cont": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 7,
+"reg": 1,
+"rom16": 0,
+"ssram": 0
+},
+"top/inst_vram": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 114,
+"reg": 0,
+"rom16": 0,
+"ssram": 0
+},
+"top/m6522_left": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 301,
+"reg": 169,
+"rom16": 0,
+"ssram": 0
+},
+"top/m6522_right": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 295,
+"reg": 165,
+"rom16": 0,
+"ssram": 0
+},
+"top/mockingboard": {
+"alu": 34,
+"bsram": 0,
+"dsp": 0,
+"lut": 3,
+"reg": 1,
+"rom16": 0,
+"ssram": 0
+},
+"top/psg_left": {
+"alu": 19,
+"bsram": 0,
+"dsp": 0,
+"lut": 354,
+"reg": 220,
+"rom16": 0,
+"ssram": 0
+},
+"top/psg_right": {
+"alu": 19,
+"bsram": 0,
+"dsp": 0,
+"lut": 359,
+"reg": 220,
+"rom16": 0,
+"ssram": 0
+},
+"top/rom": {
+"alu": 0,
+"bsram": 1,
+"dsp": 0,
+"lut": 0,
+"reg": 0,
+"rom16": 0,
+"ssram": 0
+},
+"top/serializer": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 0,
+"reg": 0,
+"rom16": 0,
+"ssram": 0
+},
+"top/slotmaker": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 18,
+"reg": 8,
+"rom16": 0,
+"ssram": 0
+},
+"top/ssp_psg": {
+"alu": 19,
+"bsram": 0,
+"dsp": 0,
+"lut": 353,
+"reg": 220,
+"rom16": 0,
+"ssram": 0
+},
+"top/superserial": {
+"alu": 2,
+"bsram": 0,
+"dsp": 0,
+"lut": 16,
+"reg": 5,
+"rom16": 0,
+"ssram": 0
+},
+"top/supersprite": {
+"alu": 17,
+"bsram": 0,
+"dsp": 0,
+"lut": 28,
+"reg": 7,
+"rom16": 0,
+"ssram": 0
+},
+"top/text_vram": {
+"alu": 0,
+"bsram": 4,
+"dsp": 0,
+"lut": 10,
+"reg": 0,
+"rom16": 0,
+"ssram": 0
+},
+"top/tmds_gen[0].tmds_channel": {
+"alu": 12,
+"bsram": 0,
+"dsp": 0,
+"lut": 108,
+"reg": 14,
+"rom16": 0,
+"ssram": 0
+},
+"top/tmds_gen[1].tmds_channel": {
+"alu": 12,
+"bsram": 0,
+"dsp": 0,
+"lut": 83,
+"reg": 14,
+"rom16": 0,
+"ssram": 0
+},
+"top/tmds_gen[2].tmds_channel": {
+"alu": 12,
+"bsram": 0,
+"dsp": 0,
+"lut": 88,
+"reg": 14,
+"rom16": 0,
+"ssram": 0
+},
+"top/true_hdmi_output.packet_assembler": {
+"alu": 4,
+"bsram": 0,
+"dsp": 0,
+"lut": 362,
+"reg": 45,
+"rom16": 0,
+"ssram": 0
+},
+"top/true_hdmi_output.packet_picker": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 333,
+"reg": 438,
+"rom16": 0,
+"ssram": 0
+},
+"top/u_bml_mul": {
+"alu": 0,
+"bsram": 0,
+"dsp": 1,
+"lut": 0,
+"reg": 0,
+"rom16": 0,
+"ssram": 0
+},
+"top/uart_rx_inst": {
+"alu": 3,
+"bsram": 0,
+"dsp": 0,
+"lut": 83,
+"reg": 46,
+"rom16": 0,
+"ssram": 0
+},
+"top/uart_tx_inst": {
+"alu": 3,
+"bsram": 0,
+"dsp": 0,
+"lut": 66,
+"reg": 44,
+"rom16": 0,
+"ssram": 0
+},
+"top/vdp": {
+"alu": 0,
+"bsram": 0,
+"dsp": 0,
+"lut": 0,
+"reg": 0,
+"rom16": 0,
+"ssram": 0
+}
+},
+"pnr_totals": {
+"BSRAM": [
+40,
+46
+],
+"CLS": [
+6292,
+10368
+],
+"Logic": [
+8761,
+20736
+],
+"Register": [
+4408,
+15750
+]
+},
+"project": "a2n20v2"
+}

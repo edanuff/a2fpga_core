@@ -1,38 +1,38 @@
-//Copyright (C)2014-2025 Gowin Semiconductor Corporation.
+//Copyright (C)2014-2026 Gowin Semiconductor Corporation.
 //All rights reserved.
 
 
 1. PnR Messages
 
   <Report Title>: PnR Report
-  <Design File>: /Users/edanuff/GitHub/a2fpga_core/boards/a2n20v2-Enhanced/impl/gwsynthesis/a2n20v2_enhanced.vg
-  <Physical Constraints File>: /Users/edanuff/GitHub/a2fpga_core/boards/a2n20v2-Enhanced/hdl/a2n20v2_enhanced.cst
-  <Timing Constraints File>: /Users/edanuff/GitHub/a2fpga_core/boards/a2n20v2-Enhanced/hdl/a2n20v2_enhanced.sdc
-  <Tool Version>: V1.9.12.01
+  <Design File>: /Users/edanuff/GitHub/a2fpga_core/.claude/worktrees/card-rebuild-test-185b49/boards/a2n20v2-Enhanced/impl/gwsynthesis/a2n20v2_enhanced.vg
+  <Physical Constraints File>: /Users/edanuff/GitHub/a2fpga_core/.claude/worktrees/card-rebuild-test-185b49/boards/a2n20v2-Enhanced/hdl/a2n20v2_enhanced.cst
+  <Timing Constraints File>: /Users/edanuff/GitHub/a2fpga_core/.claude/worktrees/card-rebuild-test-185b49/boards/a2n20v2-Enhanced/hdl/a2n20v2_enhanced.sdc
+  <Tool Version>: V1.9.12.04-1
   <Part Number>: GW2AR-LV18QN88C8/I7
   <Device>: GW2AR-18
   <Device Version>: C
-  <Created Time>:Sat Aug  1 14:13:36 2026
+  <Created Time>:Fri Jan  1 11:25:47 2027
 
 
 2. PnR Details
 
   Running placement:
-    Placement Phase 0: CPU time = 0h 0m 5s, Elapsed time = 0h 0m 6s
-    Placement Phase 1: CPU time = 0h 0m 1s, Elapsed time = 0h 0m 2s
-    Placement Phase 2: CPU time = 0h 0m 17s, Elapsed time = 0h 0m 20s
-    Placement Phase 3: CPU time = 0h 0m 6s, Elapsed time = 0h 0m 7s
-    Total Placement: CPU time = 0h 0m 29s, Elapsed time = 0h 0m 35s
+    Placement Phase 0: CPU time = 0h 0m 3s, Elapsed time = 0h 0m 3s
+    Placement Phase 1: CPU time = 0h 0m 0.318s, Elapsed time = 0h 0m 0.32s
+    Placement Phase 2: CPU time = 0h 0m 8s, Elapsed time = 0h 0m 8s
+    Placement Phase 3: CPU time = 0h 0m 10s, Elapsed time = 0h 0m 11s
+    Total Placement: CPU time = 0h 0m 22s, Elapsed time = 0h 0m 22s
  Running routing:
-    Routing Phase 0: CPU time = 0h 0m 0.011s, Elapsed time = 0h 0m 0.012s
-    Routing Phase 1: CPU time = 0h 0m 1s, Elapsed time = 0h 0m 1s
-    Routing Phase 2: CPU time = 0h 0m 48s, Elapsed time = 0h 0m 53s
+    Routing Phase 0: CPU time = 0h 0m 0.006s, Elapsed time = 0h 0m 0.006s
+    Routing Phase 1: CPU time = 0h 0m 0.67s, Elapsed time = 0h 0m 0.672s
+    Routing Phase 2: CPU time = 0h 0m 24s, Elapsed time = 0h 0m 27s
     Routing Phase 3: CPU time = 0h 0m 0s, Elapsed time = 0h 0m 0s
-    Total Routing: CPU time = 0h 0m 49s, Elapsed time = 0h 0m 54s
+    Total Routing: CPU time = 0h 0m 25s, Elapsed time = 0h 0m 27s
  Generate output files:
-    CPU time = 0h 0m 4s, Elapsed time = 0h 0m 5s
+    CPU time = 0h 0m 0.913s, Elapsed time = 0h 0m 0.951s
 
- Total Time and Memory Usage: CPU time = 0h 1m 22s, Elapsed time = 0h 1m 34s, Peak memory usage = 606MB
+ Total Time and Memory Usage: CPU time = 0h 0m 47s, Elapsed time = 0h 0m 50s, Peak memory usage = 596MB
 
 
 3. Resource Usage Summary
@@ -40,15 +40,15 @@
   --------------------------------------------------------------------------------
   Resources                   | Usage                               | Utilization
   --------------------------------------------------------------------------------
-  Logic                       | 12820/20736                         |  62%
-    --LUT,ALU,ROM16           | 11608(10046 LUT, 1538 ALU, 24 ROM16)| -
-    --SSRAM(RAM16)            | 202                                 | -
-  Register                    | 6715/15915                          |  43%
+  Logic                       | 13675/20736                         |  66%
+    --LUT,ALU,ROM16           | 12487(10730 LUT, 1733 ALU, 24 ROM16)| -
+    --SSRAM(RAM16)            | 198                                 | -
+  Register                    | 7221/15915                          |  46%
     --Logic Register as Latch | 0/15552                             |  0%
-    --Logic Register as FF    | 6641/15552                          |  43%
+    --Logic Register as FF    | 7147/15552                          |  46%
     --I/O Register as Latch   | 0/363                               |  0%
     --I/O Register as FF      | 74/363                              |  21%
-  CLS                         | 8770/10368                          |  85%
+  CLS                         | 8987/10368                          |  87%
   I/O Port                    | 45/66                               |  69%
   I/O Buf                     | 41                                  | -
     --Input Buf               | 11                                  | -
@@ -56,13 +56,14 @@
     --Inout Buf               | 8                                   | -
   IOLOGIC                     | 6/121                               | 5%
     --OSER10                  | 3
-  BSRAM                       | 44/46                               | 96%
-    --SDPB                    | 20
+  BSRAM                       | 46/46                               | 100%
+    --SP                      | 1
+    --SDPB                    | 21
     --DPB                     | 18
     --DPX9B                   | 2
     --pROM                    | 4
-  DSP                         | 14.75/24                            | 62%
-    --MULT9X9                 | 7
+  DSP                         | 13.5/24                             | 57%
+    --MULT9X9                 | 2
     --MULT18X18               | 4
     --MULTADDALU18X18         | 11
   ================================================================================
@@ -104,13 +105,13 @@
   -------------------------------------------
   clk_d          | PRIMARY        |  BL
   spi_sclk_d     | PRIMARY        |  TR BL
-  a2bus_if.clk_logic| PRIMARY        |  TR TL BR BL
+  clk_logic_w    | PRIMARY        |  TR TL BR BL
   O_sdram_clk_d  | PRIMARY        |  TR
   clk_pixel_pll_w| PRIMARY        |  TR TL BR BL
   a2bus_if.system_reset_n| LW             |  -
-  n29_11         | LW             |  -
-  slot_card_r[0]_ER_init| LW             |  -
-  sdram_ports/sdram_inst/n3856_5| LW             |  -
+  n3841_5        | LW             |  -
+  n48_7          | LW             |  -
+  bl616_spi/mem_ports[4].data_0_14| LW             |  -
   supersprite/vdp/f18a_core/inst_cpu/n931_6| LW             |  -
   mockingboard/pb_l_o[2]| LW             |  -
   mockingboard/pb_r_o[2]| LW             |  -
