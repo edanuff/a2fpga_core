@@ -28,8 +28,8 @@
 
 module tb_gs_kbd;
     localparam real T14    = 69.841;    // 14.31818 MHz
-    localparam real TCLK   = 8.332;     // 120 MHz: the accelerator's clock on the board (top.sv GS_CLK_MDIV 24); 8.333 has an odd half period (tb_gs_broker.sv)
-    localparam int  CLK_KHZ = 120000;
+    localparam real TCLK   = 8.696;     // 115 MHz: the accelerator's clock on the board (top.sv GS_CLK_MDIV 23)
+    localparam int  CLK_KHZ = 115000;
     localparam real TLOG   = 18.519;    // 54 MHz: the connector's
     localparam real T_XCVR = 5.0;       // 74ALVC164245 / LV1T125 tpd
     localparam real T_XEN  = 6.0;       // enable / disable

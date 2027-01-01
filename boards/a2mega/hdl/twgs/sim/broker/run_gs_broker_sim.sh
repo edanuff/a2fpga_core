@@ -25,10 +25,10 @@
 #            never committed
 #      STEPS core steps for the rom suite (default 3000000)
 #      BCLK  the accelerator clock of the board-configuration builds (the bd<BCLK>_2* builds:
-#            the a2mega_138B.gprj configurations, memory behind gs_accel_exp), in MHz: 120
-#            (default: the board's, top.sv GS_CLK_MDIV 24), 115, 110, 105 or 100 (the
-#            fall-back rates, A2MEGA_GS_ACCEL_115 / _110 / _105 / _100; 115 is what the
-#            builds from 2026-12-30 had).  The builds named b100_*, b108_* and b110_* are
+#            the a2mega_138B.gprj configurations, memory behind gs_accel_exp), in MHz: 115
+#            (default: the board's, top.sv GS_CLK_MDIV 23, since 2026-12-30), 120 (the
+#            rate of tools/build120.sh, A2MEGA_GS_ACCEL_120), 110, 105 or 100 (the
+#            fall-back rates, A2MEGA_GS_ACCEL_110 / _105 / _100).  The builds named b100_*, b108_* and b110_* are
 #            fixed configurations at their own clocks and do not follow it.
 #      ISSUE those builds' issue point in fast mode: 0 (default: the card's power-up value
 #            since 2026-12-05 - PHY OUT_DELAY 1, out_extra 0) or 1 (every build before; the
@@ -50,7 +50,7 @@ FAST="$TWGS/fast"
 OUT="${OUT:-${TMPDIR:-/tmp}/gs_broker_sim}"
 SUITE="${1:-all}"
 STEPS="${STEPS:-3000000}"
-BCLK="${BCLK:-120}"
+BCLK="${BCLK:-115}"
 ISSUE="${ISSUE:-0}"
 ONLY="${ONLY:-}"
 JOBS="${JOBS:-0}"
@@ -154,8 +154,8 @@ build b110_2e +define+CLK110 -GNEAR_KW=4 -GACC_EXP=2 "${NEARX[@]}" & p12=$!
 # (these two with the split tag: its high address bits read a clk late, no two-clk step in an expansion bank)
 build b110_2r +define+CLK110 -GNEAR_KW=9 -GACC_EXP=2 -GEXP_DDR=1 -GNEAR_SPLIT=1 "${NEARX[@]}" & p13=$!
 build b110_2s +define+CLK110 -GNEAR_KW=9 -GACC_EXP=8 -GEXP_DDR=1 -GNEAR_SPLIT=1 "${NEARX[@]}" & p14=$!
-# ... and at the board's accelerator clock (BCLK: 120 MHz, 60 MHz steps; 115 MHz in the
-# builds from 2026-12-30, 105 MHz before) and its issue point (ISSUE), the configurations
+# ... and at the board's accelerator clock (BCLK: 115 MHz, 57.5 MHz steps; 120 MHz from
+# tools/build120.sh, 105 MHz before 2026-12-30) and its issue point (ISSUE), the configurations
 # with the DDR3 - the ${BB}_2* builds from here on - with the whole tag as the board has
 # it: a step in an expansion bank is a two-clk step too
 build ${BB}_2s "${BDEF[@]}" -GNEAR_KW=9 -GACC_EXP=8 -GEXP_DDR=1 "${NEARX[@]}" & p15=$!

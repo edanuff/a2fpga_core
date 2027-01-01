@@ -263,11 +263,12 @@ report).
     python3 tools/gs_accel_netlist_check.py boards/a2mega/impl/gwsynthesis/a2mega_138B.vg \
         --core-regs 447 --copies 9 --dd on --index-regs 58,74,65,97,42,24,46,41 \
         --two-clk-regs 228 --not-decided 16 --into-core 6,29 \
-        --exceptions 98,4f28509a36b55753 --sdc-text b0fe7ea7538d15ac \
+        --exceptions 98,b84b578ab184e683 --sdc-text ac4323c8c4d0805a \
         --sdc boards/a2mega/hdl/a2mega_138b.sdc
 
 (repository root; the numbers are those of `a2mega_138B.gprj` and of the tree's
-constraints file. A core without the deferred decimal: `--core-regs 406
+constraints file; `tools/build120.sh` runs the same check on each 120 MHz
+placement with the two values of its own constraints, which it holds. A core without the deferred decimal: `--core-regs 406
 --copies 8 --dd off --index-regs 58,74,65,97,42,24,46`, the other numbers as
 above.) `--exceptions` is the number of timing exceptions in the constraints
 file and a hash of them; when that set changes, a person reads the changed

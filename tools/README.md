@@ -122,6 +122,26 @@ constraint there is Gowin's node-locked licence, not cores (see docs/ci.md).
 
 The Gowin EDA includes a Tcl-based command line tool called `gw_sh` that can be used to run synthesis and place & route without opening the GUI.
 
+
+### The a2mega's 120 MHz accelerator build: `tools/build120.sh`
+
+The a2mega 138K core's accelerator runs at 115 MHz (57.5 MHz steps) by default, which
+closes timing in every placement. 120 MHz (60 MHz steps) closes in about nine of ten, so
+it is not the default and is built only through this script, which makes the project's
+120 MHz variant, places it in batches of three, and keeps a placement only if it has no
+hold violation, 0.5 ns of setup margin on every clock and a passing
+`tools/gs_accel_netlist_check.py`:
+
+```bash
+tools/build120.sh -o <a directory to keep>     # artifact/a2mega_138B_120.fs + BUILD120.txt
+```
+
+It needs a clean tree (or `ALLOW_DIRTY=1`, and the record then says the build is not
+shippable) and GowinIDE V1.9.12.02 or later. Exit 0 with an artifact, 1 when no placement
+of three batches passed. It touches nothing under `boards/a2mega/impl/` and flashes
+nothing: flash the artifact with `GPRJ=`/`FS=` as for any other image. Fork notes:
+`boards/a2mega/docs/gs_socket_s7_accel_only_build.md`, section 3t.
+
 ### Location
 
 **macOS:**

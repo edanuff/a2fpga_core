@@ -139,10 +139,10 @@ module tb_gs_broker #(
     localparam real TCLK   = 9.091;    // 110 MHz: the socket PLL (gowin_gs_pll); A2MEGA_GS_ACCEL_110
     localparam int  CLK_KHZ = 110000;
 `elsif CLK115
-    localparam real TCLK   = 8.696;    // 115 MHz: the board's accelerator clock in the builds from 2026-12-30 (A2MEGA_GS_ACCEL_115)
+    localparam real TCLK   = 8.696;    // 115 MHz: the board's accelerator clock (top.sv GS_CLK_MDIV 23)
     localparam int  CLK_KHZ = 115000;
 `elsif CLK120
-    localparam real TCLK   = 8.332;    // 120 MHz: the board's accelerator clock (top.sv GS_CLK_MDIV 24); 8.333 has an odd half period
+    localparam real TCLK   = 8.332;    // 120 MHz: tools/build120.sh's rate (A2MEGA_GS_ACCEL_120); 8.333 has an odd half period
     localparam int  CLK_KHZ = 120000;
 `else
     localparam real TCLK   = 9.259;    // 108 MHz
