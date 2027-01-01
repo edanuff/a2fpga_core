@@ -216,9 +216,14 @@ direction, then the FPGA pins) and refreshes the 6502 in between;
 and the MiSTer core's two-cycle guard counter after a toggle is not needed, because each write
 is one discrete strobe here.
 
-**Interrupts**, as on the Microsoft card and off by default. `INT_ENABLE` is its switch S1-4
-(the slot's `/IRQ` reaches the Z80's `/INT`) and `NMI_ENABLE` is S1-3 (`/NMI` to `/NMI`); the
-board tops expose them as `Z80_SOFTCARD_INT_ENABLE` and `Z80_SOFTCARD_NMI_ENABLE`. Nothing
+**Interrupts**, as on the Microsoft card and off by default. Its switch S1-4 lets the slot's
+`/IRQ` reach the Z80's `/INT` and S1-3 lets `/NMI` reach `/NMI`. Each is a run-time setting
+(2027-01-01): the card's `int_en_i` / `nmi_en_i` inputs, driven on the a2mega, a2p25 and
+a2n20v2-Enhanced by a coprocessor register and set from the SLOT ASSIGNMENTS screen (see
+"Slot menus" below). The parameters `INT_ENABLE` / `NMI_ENABLE` (`Z80_SOFTCARD_INT_ENABLE` /
+`Z80_SOFTCARD_NMI_ENABLE` on the board tops) remain as a build-time "always on" and are the
+only control on the a2n20v2, which has no coprocessor. The switch sits ahead of the line's
+synchronizer, so turning S1-3 on while `/NMI` is low gives the Z80 an `/NMI` edge. Nothing
 drives the data bus on the Z80's interrupt acknowledge, and the original's pull-ups make it
 read `$FF`: RST 38h in mode 0, so the handler is at Z80 `$0038` = Apple `$1038`. The card
 supplies that `$FF`. The handler is not meant to service the device: it hands the machine to
@@ -287,7 +292,16 @@ a2n20v2-Enhanced tops set from `Z80_SOFTCARD_ENABLE`. The ESP32 firmware (`A2CAP
 `settings.h`) read the bit when the SLOT ASSIGNMENTS screen opens and list Z80 SOFTCARD as a
 choice only when it is set. A core from before this reads 0 there, so older cores and every
 stock build (flag 0) never show the card. A saved map that names the card on a core without it
-leaves that slot empty. The card's two interrupt switches are still build parameters only.
+leaves that slot empty.
+
+The card's two interrupt switches are on the same screen, on a core that has the card:
+`Z80 /IRQ SWITCH S1-4` and `Z80 /NMI SWITCH S1-3`, each OFF or ON, part of the same draft as the
+slot rows (SAVE keeps them, SAVE + APPLY NOW also writes them to the core). They are saved as
+`z80_switches` in the settings blob (bit 0 = S1-4, bit 1 = S1-3; one reserved byte, so older
+blobs load as both off) and written to the core at boot with the slot map, before the Apple II
+is released. The register is GS window index 61 on `esp32_ospi_connector` and `0x6F` on
+`bl616_spi_connector`: RW, 0 at power-up, not cleared by the Apple II's reset, and absent
+(reads 0, writes ignored) in a core without the card.
 
 **Cost.** On the a2mega 138K (2026-12-29, card on against card off) the card adds about 2,600
 logic cells, 870 registers and one BSRAM (part of the T80's opcode decode); nearly all of it

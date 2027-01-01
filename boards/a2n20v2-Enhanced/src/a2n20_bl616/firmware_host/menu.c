@@ -40,6 +40,8 @@
 /* Capabilities (bl616_spi_connector CAP0) */
 #define REG_CAPABILITIES  0x05u
 #define CAP_Z80_SOFTCARD  0x20u   /* the core has the Z80 SoftCard */
+#define A2Z80_SW_IRQ      0x01u   /* z80_switches / REG_Z80_SWITCHES bit 0: S1-4 */
+#define A2Z80_SW_NMI      0x02u   /* bit 1: S1-3 */
 
 /* ---- display modes ------------------------------------------------------ */
 typedef enum { VIEW_APPLE, VIEW_CONSOLE, VIEW_MENU } view_t;
@@ -299,6 +301,7 @@ static bool slot_choice_allowed(int slot, uint8_t card)
 }
 
 static uint8_t s_slot_draft[8];        /* edited map; 0xFF = hw default */
+static uint8_t s_z80_sw_draft;         /* edited Z80 SoftCard switches (A2Z80_SW_*) */
 static bool    s_slot_back_warned;     /* B pressed once with unsaved edits */
 
 /* Effective card for slot i given a map entry: DEFAULT resolves to the
@@ -316,7 +319,8 @@ static uint8_t slot_resolve(uint8_t c, int i)
 static bool slots_dirty(void)
 {
     return memcmp(s_slot_draft, settings()->slot_cards,
-                  sizeof(s_slot_draft)) != 0;
+                  sizeof(s_slot_draft)) != 0 ||
+           s_z80_sw_draft != settings()->z80_switches;
 }
 
 /* Conflict scan of a map: returns a bitmask of the slots whose effective
@@ -381,6 +385,17 @@ static void slots_change(int id, int dir)
     screen_refresh();
 }
 
+/* One of the SoftCard's two interrupt switches (id 0 = S1-4 /IRQ, 1 = S1-3
+ * /NMI): step the draft only, like the slot rows. */
+static void z80_sw_change(int id, int dir)
+{
+    (void)dir;
+    s_z80_sw_draft ^= (uint8_t)(1u << id);
+    s_slot_back_warned = false;
+    set_status(slots_dirty() ? " UNSAVED - SAVE TO KEEP" : "");
+    screen_refresh();
+}
+
 /* Validate the draft and persist it. Returns -1 on a card-in-two-slots
  * conflict (nothing written), 0 when copied but the flash save failed,
  * 1 when saved. Sets the status line in every case. */
@@ -395,6 +410,7 @@ static int slots_commit(void)
         return -1;
     }
     memcpy(settings()->slot_cards, s_slot_draft, sizeof(s_slot_draft));
+    settings()->z80_switches = s_z80_sw_draft;
     s_slot_back_warned = false;
     if (!settings_save()) {
         set_status(" SAVE FAILED (RAM ONLY)");
@@ -418,6 +434,9 @@ static void slots_program_hw(void)
         fpga_spi_reg_write((uint8_t)(REG_SLOT_BASE + i),
                            slot_resolve(settings()->slot_cards[i], i));
     fpga_spi_reg_write(REG_SLOT_RECONFIG, 1);
+    /* the SoftCard's interrupt switches (no such register in a core without
+     * the card: the write does nothing there) */
+    fpga_spi_reg_write(REG_Z80_SWITCHES, settings()->z80_switches & (A2Z80_SW_IRQ | A2Z80_SW_NMI));
 }
 
 static void slots_apply_now(int id)
@@ -436,6 +455,7 @@ static void slots_load_defaults(int id)
 {
     (void)id;
     memset(s_slot_draft, 0xFF, sizeof(s_slot_draft));
+    s_z80_sw_draft = 0;                /* both switches off, as the card ships */
     s_slot_back_warned = false;
     set_status(slots_dirty() ? " DEFAULTS LOADED - SAVE TO KEEP"
                              : " ALREADY AT HW DEFAULTS");
@@ -472,6 +492,20 @@ static void slots_build(void)
         m->on_change = slots_change;
         m->id = i;
     }
+    /* The SoftCard's two interrupt switches, part of the same draft; only
+     * on a core that has the card. */
+    if (s_core_has_z80) {
+        static const char *const sw_name[2] = { "Z80 /IRQ SWITCH S1-4", "Z80 /NMI SWITCH S1-3" };
+        for (int b = 0; b < 2; b++) {
+            char label[MENU_LABEL_LEN + 1];
+            uint8_t bit = (uint8_t)(1u << b);
+            char mark = ((s_z80_sw_draft ^ settings()->z80_switches) & bit) ? '*' : ' ';
+            snprintf(label, sizeof(label), "%c%s", mark, sw_name[b]);
+            menu_item_t *t = mi_add(MI_TOGGLE, label, (s_z80_sw_draft & bit) ? "ON" : "OFF");
+            t->on_change = z80_sw_change;
+            t->id = b;
+        }
+    }
     mi_add(MI_INFO, "", "");
     menu_item_t *m = mi_add(MI_ACTION, "SAVE (APPLIES AT NEXT BOOT)", "");
     m->action = slots_save;
@@ -489,6 +523,7 @@ static const menu_screen_t SCR_SLOTS = { "SLOT ASSIGNMENTS", slots_build,
 static void slots_enter(void)
 {
     memcpy(s_slot_draft, settings()->slot_cards, sizeof(s_slot_draft));
+    s_z80_sw_draft = settings()->z80_switches;
     s_slot_back_warned = false;
     /* CAP0 bit 0 always reads 1 and the unused bits 0: anything else is a
      * dead link (0x00 / 0xFF), so do not offer the card. */

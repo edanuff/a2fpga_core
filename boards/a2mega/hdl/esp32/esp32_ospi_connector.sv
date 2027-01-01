@@ -75,7 +75,9 @@ module esp32_ospi_connector #(
     parameter HDD_ACK_TAG = 0,
     // 1: the core was built with the Z80 SoftCard (card ID 8). CAP0 bit 5
     // advertises it, so the coprocessor's slot menu offers the card only on
-    // a core that has it. Changes nothing else in this module.
+    // a core that has it, and window index 61 (RW) holds the card's two
+    // interrupt switches: bit 0 = S1-4 (/IRQ to the Z80), bit 1 = S1-3
+    // (/NMI). Power-up 0 = both off; not cleared by the Apple II's reset.
     parameter Z80_SOFTCARD = 0,
     // 1: SPACE 5 is the HDD card's one 512-byte sector buffer (hdd_block_buf,
     // one block RAM; hdd.sv DIRECT_BUF = 1 on the other port) instead of a
@@ -216,6 +218,8 @@ module esp32_ospi_connector #(
     output wire         slotcap_clr_o,       // one clk
     // M2B0 sample point (window 60, RW): {count mode, 0, count[5:0]}; power-up 0 = the parameter path (apple_bus)
     output wire [7:0]   slotcap_cfg_o,
+    // Z80 SoftCard interrupt switches (window 61; 0 without Z80_SOFTCARD): {S1-3 /NMI, S1-4 /IRQ}
+    output wire [1:0]   z80_sw_o,
     output wire        kbd_push_o,          // one clk: queue reg_wdata (kbd_data_o)
     output wire [7:0]  kbd_data_o,
     output wire        kbd_flush_o,         // one clk
@@ -490,6 +494,9 @@ module esp32_ospi_connector #(
     reg [7:0] aud_ctl_r = 8'h09;   // bit0 mailbox, bits[3:2] = Mockingboard gain select (2 = << 5)
     always @(posedge clk) if (reg_wr_req && reg_idx == REG_GS_DATA && gs_sel_r == 6'd55) aud_ctl_r <= reg_wdata;
     assign aud_ctl_o = aud_ctl_r;
+    reg [1:0] z80_sw_r = 2'b00;
+    always @(posedge clk) if (reg_wr_req && reg_idx == REG_GS_DATA && gs_sel_r == 6'd61) z80_sw_r <= reg_wdata[1:0];
+    assign z80_sw_o = Z80_SOFTCARD ? z80_sw_r : 2'b00;
     assign kbd_push_o  = reg_wr_req && reg_idx == REG_GS_DATA && gs_sel_r == 6'd56;
     assign kbd_flush_o = reg_wr_req && reg_idx == REG_GS_DATA && gs_sel_r == 6'd57 && reg_wdata[7];
     assign kbd_data_o  = reg_wdata;
@@ -609,6 +616,7 @@ module esp32_ospi_connector #(
             6'd58: gs_rdata = REGS_SLOTCAP ? slotcap_byte_w : 8'h00;
             6'd59: gs_rdata = REGS_SLOTCAP ? slotcap_idx_r : 8'h00;
             6'd60: gs_rdata = REGS_SLOTCAP ? slotcap_cfg_r : 8'h00;        // M2B0 sample point {count mode, 0, count}; WRITE sets it
+            6'd61: gs_rdata = {6'b0, z80_sw_o};                            // Z80 SoftCard switches {S1-3 /NMI, S1-4 /IRQ}; WRITE sets them
             default: gs_rdata = 8'h00;
         endcase
     end

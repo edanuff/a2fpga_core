@@ -142,6 +142,11 @@
 #define A2CARD_VIDEX        7   // Videx VideoTerm: Apple ][+ SLOT 3 ONLY
 #define A2CARD_VIDEX_SLOT   3   //   (videx_card.sv enables it nowhere else)
 #define A2CARD_Z80_SOFTCARD 8   // Microsoft Z80 SoftCard: only in a core with A2CAP_Z80_SOFTCARD
+// The card's two interrupt switches: GS window index 61 (A2REG_GS_SEL /
+// A2REG_GS_DATA), RW, 0 at power-up, not cleared by the Apple II's reset.
+#define A2GS_IDX_Z80_SWITCHES 61
+#define A2Z80_SW_IRQ        0x01  // S1-4: slot /IRQ reaches the Z80's /INT
+#define A2Z80_SW_NMI        0x02  // S1-3: slot /NMI reaches the Z80's /NMI
 
 // ---------------------------------------------------------------------------
 // DP link debug readback (0x3C-0x3F, read-only)

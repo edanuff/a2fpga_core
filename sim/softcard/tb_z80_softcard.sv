@@ -77,8 +77,10 @@ module tb_z80_softcard #(
     wire [15:0] addr_o;
     wire [7:0]  data_o;
     wire [7:0]  pad_d;
-    reg         irq_n = 1'b1;   // the slot's /IRQ and /NMI (gate bench: both switches on)
+    reg         irq_n = 1'b1;   // the slot's /IRQ and /NMI
     reg         nmi_n = 1'b1;
+    reg         int_en = 1'b0;  // the card's run-time switches (gate bench turns them on)
+    reg         nmi_en = 1'b0;
 
 `ifdef GATE
     // The synthesized netlist of the card with the real T80 (run_gate.sh)
@@ -99,6 +101,8 @@ module tb_z80_softcard #(
         .a2_d_i(pad_d),
         .irq_n_i(irq_n),
         .nmi_n_i(nmi_n),
+        .int_en_i(int_en),
+        .nmi_en_i(nmi_en),
         .dma_n_o(dma_n_o),
         .rdy_n_o(rdy_n_o),
         .addr_dir_o(addr_dir_o),
@@ -117,6 +121,8 @@ module tb_z80_softcard #(
         .a2_d_i(a2bus_if.data),
         .irq_n_i(irq_n),
         .nmi_n_i(nmi_n),
+        .int_en_i(int_en),
+        .nmi_en_i(nmi_en),
         .dma_n_o(dma_n_o),
         .rdy_n_o(rdy_n_o),
         .addr_dir_o(addr_dir_o),
@@ -134,6 +140,8 @@ module tb_z80_softcard #(
         .a2_d_i(pad_d),
         .irq_n_i(irq_n),
         .nmi_n_i(nmi_n),
+        .int_en_i(int_en),
+        .nmi_en_i(nmi_en),
         .dma_n_o(dma_n_o),
         .rdy_n_o(rdy_n_o),
         .addr_dir_o(addr_dir_o),
@@ -585,6 +593,15 @@ module tb_z80_softcard #(
         // /IRQ: the Z80 (EI, mode 0) must read $FF on the acknowledge and
         // run the handler at $0038 once; the bus data then is not $FF.
         if (mem[16'h3020] !== 8'h00) fail("interrupt handler ran with /IRQ high");
+        // Both switches off (the run-time inputs; the gate build's
+        // parameters are 0): neither line may reach the Z80.
+        irq_n = 0; nmi_n = 0; wait_cycles(30);
+        if (mem[16'h3020] !== 8'h00) fail("Z80 took /IRQ with switch S1-4 off");
+        if (mem[16'h3021] !== 8'h00) fail("Z80 took /NMI with switch S1-3 off");
+        irq_n = 1; nmi_n = 1; wait_cycles(4);
+        int_en = 1; nmi_en = 1; wait_cycles(8);
+        if (mem[16'h3020] !== 8'h00 || mem[16'h3021] !== 8'h00) fail("turning the switches on with both lines high interrupted the Z80");
+        $display("switches off: /IRQ and /NMI held low for 30 cycles, no interrupt");
         irq_n = 0;
         for (k = 0; k < 60 && mem[16'h3020] !== 8'hA5; k = k + 1) wait_cycles(1);
         irq_n = 1;

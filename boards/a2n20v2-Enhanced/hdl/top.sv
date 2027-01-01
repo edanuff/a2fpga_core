@@ -493,6 +493,7 @@ module top #(
     wire [15:0] z80_addr_w;
     wire z80_rw_n_w;
     wire z80_data_oe_w;
+    wire [1:0] z80_sw_w;   // SoftCard interrupt switches from the coprocessor: {S1-3 /NMI, S1-4 /IRQ}
     wire [7:0] z80_data_w;
 
     wire [7:0] a2_bridge_d_buf_w;
@@ -820,6 +821,7 @@ module top #(
         .cardrom_active_i(1'b0),        // CardROM excised
         .cardrom_release_o(),           // CardROM excised
         .button_i(s2),
+        .z80_sw_o(z80_sw_w),
         .led_o(mcu_led_w),
         .ws2812_o(mcu_ws2812_w),
         .sd_clk_o(sd_clk),
@@ -1801,6 +1803,8 @@ module top #(
         .a2_d_i(a2bus_if.data),
         .irq_n_i(a2bus_if.control_irq_n && irq_n_w),
         .nmi_n_i(a2bus_if.control_nmi_n),
+        .int_en_i(z80_sw_w[0]),
+        .nmi_en_i(z80_sw_w[1]),
         .dma_n_o(z80_dma_n_w),
         .rdy_n_o(z80_rdy_n_w),
         .addr_dir_o(),
