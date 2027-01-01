@@ -141,6 +141,9 @@ module tb_gs_broker #(
 `elsif CLK115
     localparam real TCLK   = 8.696;    // 115 MHz: the board's accelerator clock (top.sv GS_CLK_MDIV 23)
     localparam int  CLK_KHZ = 115000;
+`elsif CLK120
+    localparam real TCLK   = 8.332;    // 120 MHz: tools/build120.sh's rate (A2MEGA_GS_ACCEL_120); 8.333 has an odd half period
+    localparam int  CLK_KHZ = 120000;
 `else
     localparam real TCLK   = 9.259;    // 108 MHz
     localparam int  CLK_KHZ = 108000;

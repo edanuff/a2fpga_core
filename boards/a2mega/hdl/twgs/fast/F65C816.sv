@@ -24,7 +24,8 @@ import F65C816_pkg::*;
 
 module F65C816
   #(parameter int CEX = 4)   // copies of CE on CE_X: 4 (the groups below), or 7 (S7 2026-12-05: + the
-                             // step registers, the next-address register, the microinstruction's upper half)
+                             // step registers, the next-address register, the microinstruction's upper half),
+                             // or 8 (2026-12-31: + the registers of the deferred decimal)
   (
    input         CLK/*verilator public_flat*/,
    input         RST_N,
@@ -177,6 +178,11 @@ module F65C816
   wire EN_s  = RDY_IN & CE_s  & (~WAIExec) & (~STPExec);
   wire EN_a  = RDY_IN & CE_a  & (~WAIExec) & (~STPExec);
   wire EN_m2 = RDY_IN & CE_m2 & (~WAIExec) & (~STPExec);
+  // (CEX 8, 2026-12-31: the registers of the deferred decimal - dd_*, at the ALU - take
+  // CE_X[7], a copy of their own, so that the flags' copy keeps the loads it has.  With
+  // fewer copies they share that one, CE_X[3].)
+  wire CE_d  = (CEX > 7) ? CE_X[(CEX > 7) ? 7 : 3] : CE_X[3];
+  wire EN_d  = RDY_IN & CE_d  & (~WAIExec) & (~STPExec);
   // synthesis translate_off
   always @(posedge CLK) if (RST_N == 1'b1 && CE_X !== {CEX{CE}}) begin
      $display("ERROR: CE_X %b differs from CE %b @%0t", CE_X, CE, $time); $finish;
@@ -391,7 +397,74 @@ module F65C816
                ({16{MC.DB_SEL[4]}} & T) | ({16{MC.DB_SEL[5]}} & 16'h0001);
 
 
-   F65C816_ALU ALU(.CTRL(MC.ALU_CTRL), .L(SB), .R(DB), .w16(w16), .BCD(P[3]), .CI(P[0]), .VI(P[6]), .SI(P[7]), .CO(CO), .VO(VO), .SO(SO), .ZO(ZO), .RES(AluR), .IntR(AluIntR));
+   // ---- S7: the deferred decimal ------------------------------------------------
+   // The step's ALU always adds in binary (BCD 0).  The decimal digit sums and their
+   // carry lookahead were the deepest part of memory data -> ALU -> zero detect -> flags,
+   // one of the two paths that limit the accelerator clock at 120 MHz, and every step
+   // paid for them.
+   // A decimal ADC / SBC step loads A and N V Z C with the BINARY result, exactly as any
+   // other step does, and keeps what the decimal result is made from in registers of
+   // its own (dd_*: both operands, the carry in, the width, add or subtract, and what
+   // the step loaded).  A second ALU, fed from those registers and constants only,
+   // forms the decimal result during the NEXT step and delivers it at that step's edge:
+   // to A in the register file below, and to the flags as the base value of the next P
+   // (Pv), ahead of everything the step itself may load.
+   // That next step is always the opcode fetch.  A step that loads A or the flags from
+   // the adder ends its instruction, and the fetch microinstruction loads nothing but
+   // PC and puts nothing on the bus: for that one step raw A and P[7,6,1,0] hold the
+   // binary result and nothing reads them (the pins and every other register are the
+   // same in every clk).  chk_fast_mcode.py proves both of the table and the bench
+   // suite runs it before it builds; the assertions further down stop a simulation
+   // that finds otherwise.  A bench that looks at A or P reads A_arch / P_arch.
+   // The registers load under the step enable only, as every register of the core
+   // does (the constraints give a path between core registers two clks).
+   logic        dd_pend;            // the step before owes a decimal result
+   logic        dd_a16, dd_a8;      // ... to A: all of it / the low byte
+   logic        dd_pf, dd_pz;       // ... to N, V and C / to Z
+   logic        dd_w16;             // that step's width,
+   logic        dd_sub, dd_fc;      // subtract, and the control bit beside it,
+   logic        dd_c;               // its carry in
+   logic [15:0] dd_a, dd_b;         // and its operands (SB, DB)
+   logic [15:0] DecR;               // the second ALU: the decimal result
+   logic        DecCO, DecVO, DecSO, DecZO;   // and its flags
+   logic [15:0] AluO;               // the step's result without the adder's sum
+   logic [15:0] AluZs;              // the 16 bits whose NOR is ZO (P5_LZ)
+
+   F65C816_ALU ALU(.CTRL(MC.ALU_CTRL), .L(SB), .R(DB), .w16(w16), .BCD(1'b0), .CI(P[0]), .VI(P[6]), .SI(P[7]), .CO(CO), .VO(VO), .SO(SO), .ZO(ZO), .RES(AluR), .IntR(AluIntR), .RESO(AluO), .ZSRC(AluZs));
+
+   // a step that would have added in decimal (the flag, the adder's sum selected, ADC or
+   // SBC and not CMP): registers and the microinstruction only
+   wire dec_sel = P[3] & MC.ALU_CTRL.SEL_ADD & MC.ALU_CTRL.secOp[0];
+
+   // The second ALU's control word: the operand passes (every row that adds has that
+   // first operation), second operation ADC (011) or SBC (111), the sum selected.
+   // FALUCtrl_r is {FST, SEC, SEL_ADD, fstOp, secOp, fc, w16}.  It reads neither V nor
+   // N: with these words V comes from the adder (an SBC row has fc set) and N from the
+   // result.
+   FALUCtrl_r   dd_ctl;
+   assign dd_ctl = {8'h10, (dd_sub ? 8'h80 : 8'h08), 1'b1, 3'b100, dd_sub, 2'b11, dd_fc, 1'b0};
+   F65C816_ALU ALU_D(.CTRL(dd_ctl), .L(dd_a), .R(dd_b), .w16(dd_w16), .BCD(1'b1), .CI(dd_c), .VI(1'b0), .SI(1'b0),
+                     .CO(DecCO), .VO(DecVO), .SO(DecSO), .ZO(DecZO), .RES(DecR), .IntR(), .RESO(), .ZSRC());
+
+   // X and Y load the first operation's result and T the result without the sum: no
+   // row that loads X or Y has a second operation, none that loads T from the ALU
+   // selects the adder (chk_fast_mcode.py), so these are the values AluR has in those
+   // rows, without the adder in front of the three registers.
+   wire [15:0] AluXY = AluIntR;
+   wire [15:0] AluT  = AluO;
+
+`ifdef P5_LZ
+   // (not built: the zero flag of an ALU result formed from a registered copy of the
+   // result, ZS, in the step after)
+   logic [15:0] ZS;
+   logic        zpend;
+   wire         P1v = zpend ? (ZS == 16'h0000) : P[1];
+`else
+   wire         P1v = P[1];
+`endif
+   // P with what the step before owes applied: the base value of the next P
+   wire [8:0]   Pv = dd_pend ? {P[8], dd_pf ? DecSO : P[7], dd_pf ? DecVO : P[6], P[5:2], dd_pz ? DecZO : P1v, dd_pf ? DecCO : P[0]}
+                             : {P[8:2], P1v, P[0]};
 
    assign MF = P[5];
    assign XF = P[4];
@@ -473,6 +546,16 @@ module F65C816
          // P[0]=carry, P[8]=emulation BEFORE the swap. After XCE: new_E=old_C, new_C=old_E.
          // Force when: entering emulation (P[0]=1), OR leaving emulation (P[8]=1, SP was
          // constrained to 0x01xx). Only skip when both=0 (native with C=0, stays native).
+         // (S7: under the step enable, as every other register load in this module is.  The stock term
+         // has none and loads in any clk; the constraints give a path between core registers
+         // two clks, true only of a load at the step's own edge.  The values are the same.)
+         // (The step enable stands alone, outermost, around both branches: written as a term of
+         // the first branch's condition it was not taken as the clock enable of X[15:8] and
+         // Y[15:8]; those sixteen registers then held through their D inputs, and in one
+         // synthesis run two of them did so through logic that reconverges on a net which is
+         // given two clks to settle.)
+         if (EN_r == 1'b1)
+         begin
          if (IR == 8'hFB & (P[0] == 1'b1 | P[8] == 1'b1) & MC.LOAD_P == 3'b101)
          begin
             X[15:8] <= 8'h00;
@@ -480,18 +563,18 @@ module F65C816
             SP <= SP_n;
             oldXF <= 1'b1;
          end
-         else if (EN_r == 1'b1)
+         else
          begin
             if (MC.LOAD_AXY == 3'b110)
             begin
                if (MC.BYTE_SEL[1] == 1'b1 & XF == 1'b0 & EF == 1'b0)
                begin
-                  X[15:8] <= AluR[15:8];
-                  X[7:0] <= AluR[7:0];
+                  X[15:8] <= AluXY[15:8];
+                  X[7:0] <= AluXY[7:0];
                end
                else if (MC.BYTE_SEL[0] == 1'b1 & (XF == 1'b1 | EF == 1'b1))
                begin
-                  X[7:0] <= AluR[7:0];
+                  X[7:0] <= AluXY[7:0];
                   X[15:8] <= 8'h00;
                end
             end
@@ -514,12 +597,12 @@ module F65C816
             begin
                if (MC.BYTE_SEL[1] == 1'b1 & XF == 1'b0 & EF == 1'b0)
                begin
-                  Y[15:8] <= AluR[15:8];
-                  Y[7:0] <= AluR[7:0];
+                  Y[15:8] <= AluXY[15:8];
+                  Y[7:0] <= AluXY[7:0];
                end
                else if (MC.BYTE_SEL[0] == 1'b1 & (XF == 1'b1 | EF == 1'b1))
                begin
-                  Y[7:0] <= AluR[7:0];
+                  Y[7:0] <= AluXY[7:0];
                   Y[15:8] <= 8'h00;
                end
             end
@@ -532,6 +615,18 @@ module F65C816
             end
 
             SP <= SP_n;
+
+            // the decimal result the step before owes to A.  (This step is the opcode
+            // fetch, which loads none of A, X, Y: the assignment stands alone, an early
+            // leg beside the ALU's result and not a cell behind it.)
+            if (dd_pend == 1'b1)
+            begin
+               if (dd_a16 == 1'b1)
+                  A <= DecR;
+               else if (dd_a8 == 1'b1)
+                  A[7:0] <= DecR[7:0];
+            end
+         end
          end
       end
 
@@ -540,12 +635,14 @@ module F65C816
    // carry / zero), so they are selected LAST, one level, against everything else
    // (P_o: the registers, the microinstruction and the data bus).  The same values
    // as the stock case statement, which had the ALU branch inside it.
+   // (The base value is Pv - P with what a decimal step before owes applied - and not P:
+   // what is owed enters ahead of the late select, no cell behind it.)
    wire pf_alu = (MC.LOAD_P == 3'b001) & ~MC.PF_PLB & ~MC.PF_PLD & ~MC.PF_TSX &
                  (MC.PF_FORCE | (MC.PF_M8 & (MF | EF)) | (MC.PF_X8 & (XF | EF)) | (MC.PF_M16 & ((~MF & ~EF) | w16)) | (MC.PF_X16 & ~XF & ~EF));
    wire pf_z   = pf_alu | (MC.LOAD_P == 3'b111);
    logic [8:0] P_o;
    always_comb begin
-      P_o = P;
+      P_o = Pv;
       case (MC.LOAD_P)
          3'b001 :
             begin
@@ -611,9 +708,9 @@ module F65C816
          3'b110 :
             case (IR[5])
                1'b1 :
-                  P_o[7:0] = P[7:0] | ({DR[7:6], (DR[5] & (~EF)), (DR[4] & (~EF)), DR[3:0]});
+                  P_o[7:0] = Pv[7:0] | ({DR[7:6], (DR[5] & (~EF)), (DR[4] & (~EF)), DR[3:0]});
                1'b0 :
-                  P_o[7:0] = P[7:0] & ((~({DR[7:6], (DR[5] & (~EF)), (DR[4] & (~EF)), DR[3:0]})));
+                  P_o[7:0] = Pv[7:0] & ((~({DR[7:6], (DR[5] & (~EF)), (DR[4] & (~EF)), DR[3:0]})));
                default :
                   ;
             endcase
@@ -621,8 +718,101 @@ module F65C816
             ;
       endcase
    end
+`ifdef P5_LZ
+   // (not built, see P1v: the step keeps P[1] and the result's bits; the zero flag is formed in the step after)
+   wire [8:0] P_n = {P_o[8], pf_alu ? SO : P_o[7], pf_alu ? VO : P_o[6], P_o[5:2],
+                     pf_z ? P[1] : P_o[1], pf_alu ? CO : P_o[0]};
+   always @(posedge CLK or negedge RST_N)
+      if (RST_N == 1'b0)
+      begin
+         ZS <= 16'h0000;
+         zpend <= 1'b0;
+      end
+      else if (EN_p == 1'b1)
+      begin
+         zpend <= pf_z;
+         if (pf_z == 1'b1)
+            ZS <= AluZs;
+      end
+`else
    wire [8:0] P_n = {P_o[8], pf_alu ? SO : P_o[7], pf_alu ? VO : P_o[6], P_o[5:2],
                      pf_z ? ZO : P_o[1], pf_alu ? CO : P_o[0]};
+`endif
+
+   // The deferred decimal's registers (see at the ALU).  Each loads in every step, under
+   // the step enable and nothing else; the five that say what is owed are zero unless
+   // the step is a decimal ADC / SBC that loads A or the flags, so a result is owed for
+   // one step and never twice.
+   wire a_sel  = (MC.LOAD_AXY == 3'b101) & (IR != 8'hEB);
+   wire a_ld16 = a_sel & ((MC.BYTE_SEL[1] & ~MF & ~EF) | (MC.BYTE_SEL[1] & w16));   // the register file's
+   wire a_ld8  = a_sel & ~a_ld16 & MC.BYTE_SEL[0] & (MF | EF);                      // two loads of A
+   always @(posedge CLK or negedge RST_N)
+      if (RST_N == 1'b0)
+      begin
+         dd_pend <= 1'b0;
+         dd_a16 <= 1'b0;
+         dd_a8 <= 1'b0;
+         dd_pf <= 1'b0;
+         dd_pz <= 1'b0;
+         dd_w16 <= 1'b0;
+         dd_sub <= 1'b0;
+         dd_fc <= 1'b0;
+         dd_c <= 1'b0;
+         dd_a <= 16'h0000;
+         dd_b <= 16'h0000;
+      end
+      else if (EN_d == 1'b1)
+      begin
+         dd_pend <= dec_sel & (a_ld16 | a_ld8 | pf_alu | pf_z);
+         dd_a16 <= dec_sel & a_ld16;
+         dd_a8 <= dec_sel & a_ld8;
+         dd_pf <= dec_sel & pf_alu;
+         dd_pz <= dec_sel & pf_z;
+         dd_w16 <= w16;
+         dd_sub <= MC.ALU_CTRL.secOp[2];
+         dd_fc <= MC.ALU_CTRL.fc;
+         dd_c <= P[0];
+         dd_a <= SB;
+         dd_b <= DB;
+      end
+
+`ifdef VERILATOR
+   // The architectural view, for benches: A and P as a core without the deferral holds
+   // them (the registers, with what is owed applied).
+   wire [15:0] A_arch /*verilator public_flat*/ = (dd_pend & dd_a16) ? DecR : (dd_pend & dd_a8) ? {A[15:8], DecR[7:0]} : A;
+   wire [8:0]  P_arch /*verilator public_flat*/ = Pv;
+   // What the deferral rests on, checked in every step of every simulation:
+   always @(posedge CLK)
+      if (RST_N == 1'b1 && EN == 1'b1) begin
+         // a result is owed only in the opcode fetch, whose row loads nothing but PC
+         if (dd_pend &&
+             !(STATE == 4'd0 && MC.LOAD_AXY == 3'b000 && MC.LOAD_P == 3'b000 && MC.LOAD_T == 2'b00 && MC.LOAD_DKB == 2'b00 &&
+               MC.LOAD_SP == 3'b000 && MC.OUT_BUS == 3'b000 && MC.STATE_CTRL == 3'b000 && MC.LOAD_PC == 3'b001 &&
+               MC.ALU_CTRL.FST == 8'h10 && MC.ALU_CTRL.SEC == 8'h10 && MC.ALU_CTRL.SEL_ADD == 1'b0)) begin
+            $display("ERROR: a decimal result is owed in a step that is not the plain fetch (STATE %0d IR %02h) @%0t", STATE, IR, $time);
+            $finish;
+         end
+         // a decimal step that loads ends its instruction, passes its operand, takes V from the adder
+         if (dec_sel && (a_ld16 | a_ld8 | pf_alu | pf_z) &&
+             !(NS_ZERO && MC.ALU_CTRL.FST == 8'h10 && MC.ALU_CTRL.secOp[1] && (MC.ALU_CTRL.fc || !MC.ALU_CTRL.secOp[2]))) begin
+            $display("ERROR: decimal step premise (IR %02h STATE %0d NS_ZERO %b FST %02h secOp %03b fc %b) @%0t",
+                     IR, STATE, NS_ZERO, MC.ALU_CTRL.FST, MC.ALU_CTRL.secOp, MC.ALU_CTRL.fc, $time);
+            $finish;
+         end
+         // a row that loads X or Y has no second operation; one that loads T from the ALU does not select the adder
+         if (((MC.LOAD_AXY == 3'b110 || MC.LOAD_AXY == 3'b111) && AluR !== AluIntR) ||
+             (MC.LOAD_T == 2'b10 && AluR !== AluO)) begin
+            $display("ERROR: X / Y / T would load another value than the ALU's result (IR %02h STATE %0d) @%0t", IR, STATE, $time);
+            $finish;
+         end
+`ifdef P5_LZ
+         if (zpend && (IsBranchCycle1 || MC.OUT_BUS == 3'b001)) begin
+            $display("ERROR: P[1] read raw while the zero flag is owed (IR %02h STATE %0d) @%0t", IR, STATE, $time);
+            $finish;
+         end
+`endif
+      end
+`endif
 
    always @(posedge CLK or negedge RST_N)
       if (RST_N == 1'b0)
@@ -685,7 +875,7 @@ module F65C816
                   else
                      T[7:0] <= D_IN;
                2'b10 :
-                  T <= AluR;
+                  T <= AluT;
                default :
                   ;
             endcase

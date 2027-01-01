@@ -2918,11 +2918,17 @@ module top #(
     // spine (framebuffer, shadow, DOC) is on the PSRAM.
     //
     // Clock (gowin_acc_pll): 50 MHz * GS_CLK_MDIV / 10, two clks a step.
-    // 115 MHz (57.5 MHz steps) since 2026-12-30; every build from 2026-11-13
-    // to then ran at 105 MHz.  115 closes under the tool's commercial-grade
-    // delay data (GowinIDE V1.9.12.02 and later, junction 0-85 C, core
-    // >= 0.873 V: docs/gs_socket_s7_accel_only_build.md, section 3s) and not
-    // under the industrial-grade figures the older tools used for this part.
+    // The default is 115 MHz (57.5 MHz steps), the rate of the builds from
+    // 2026-12-30; every build from 2026-11-13 to then ran at 105 MHz.  115 is
+    // a rate for the tool's commercial-grade delay data (GowinIDE V1.9.12.02
+    // and later, junction 0-85 C, core >= 0.873 V:
+    // docs/gs_socket_s7_accel_only_build.md, sections 3s, 3t) and not for the
+    // industrial-grade figures the older tools used for this part.
+    // A2MEGA_GS_ACCEL_120 is 120 MHz (60 MHz steps).  It does not close in
+    // every placement, so it is built by tools/build120.sh, which makes the
+    // project's 120 MHz variant (this define and the period in the SDC),
+    // places it until a placement holds 0.5 ns on every clock, and checks
+    // that one; do not set the define by hand for a build that ships.
     // The lower rates stay as defines for a fall-back: one line in
     // hdl/a2mega_138b_defines.v and no other edit.  The project's SDC carries
     // the 115 MHz period, which over-constrains them.
@@ -2934,6 +2940,8 @@ module top #(
     localparam int GS_CLK_MDIV = 21;   // 105 MHz (52.5 MHz steps)
 `elsif A2MEGA_GS_ACCEL_110
     localparam int GS_CLK_MDIV = 22;   // 110 MHz (55 MHz steps)
+`elsif A2MEGA_GS_ACCEL_120
+    localparam int GS_CLK_MDIV = 24;   // 120 MHz (60 MHz steps): tools/build120.sh
 `else
     localparam int GS_CLK_MDIV = 23;   // 115 MHz (57.5 MHz steps)
 `endif

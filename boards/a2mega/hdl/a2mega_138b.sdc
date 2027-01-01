@@ -111,7 +111,12 @@ create_clock -name gs_ph2 -period 349.0 -waveform {209.4 349.0} [get_ports {gs_p
 // hdl/a2mega_138b_defines.v (the PLL), and here period 9.524, waveform
 // {0 4.762} and the max delay below 9.524.  The period alone, with the PLL
 // left at 115 MHz, would sign off a clock the design does not run at.
-// (boards/a2mega/docs/gs_socket_s7_accel_only_build.md, section 3s)
+// 120 MHz (A2MEGA_GS_ACCEL_120) is built by tools/build120.sh, which writes
+// this file's 120 MHz twin: period 8.333, waveform {0 4.167}, max delay
+// 8.333 and a larger setup uncertainty on this clock.  The three statements
+// it rewrites are the create_clock, the set_clock_uncertainty and the
+// set_max_delay of clk_gs; keep each on one line.
+// (boards/a2mega/docs/gs_socket_s7_accel_only_build.md, sections 3s and 3t)
 create_clock -name clk_gs -period 8.696 -waveform {0 4.348} [get_pins {i_gs_pll/u_pll/PLL_inst/CLKOUT0}]
 set_clock_groups -asynchronous -group [get_clocks {gs_ph2}] -group [get_clocks {clk_gs}] -group [get_clocks {clk}] -group [get_clocks {clk_logic clk_mem clk_mem_90}] -group [get_clocks {refclk135}] -group [get_clocks {clk_pix}] -group [get_clocks {clk_sym}] -group [get_clocks {cm_life}] -group [get_clocks {clk_pixel}] -group [get_clocks {clk4x}] -group [get_clocks {clk1x}]
 set_clock_uncertainty 0.5 -setup -from [get_clocks {clk_gs}]
@@ -307,6 +312,10 @@ set_output_delay -clock clk_mem -max -9.259 [get_ports {hr_ck hr_cs_n hr_dq[*] h
 set_output_delay -clock clk_mem -min 0 [get_ports {hr_ck hr_cs_n hr_dq[*] hr_rwds}]
 
 report_timing -setup -max_paths 400 -max_common_paths 1
+// the 200 least hold slacks of the design, one per endpoint (a clock that is
+// not among them is bounded by the last row); without this line the only
+// hold list in the report is the PSRAM pins' below
+report_timing -hold -max_paths 200 -max_common_paths 1
 // the PSRAM output pins, both corners, read by tools/hr_pin_check.py
 // (4 paths per pin: a DQ/RWDS pin's least-delay path is its tristate enable
 // (ODDR Q1 -> buffer OE), not its data; the script keeps the Q0 data paths)
