@@ -7,7 +7,9 @@ Mac or any host with Python 3 on the same LAN.
 
 Status (2026-12-31): assembled, run on an emulated 6502 against a model of the card
 ([`sim/u2test`](../../sim/u2test/test_u2test.py)), and booted to its first prompt in MAME's
-//e and IIgs. **Not yet run on a card.**
+//e and IIgs. Run on the a2p25 in a //e and a ROM 03 IIgs over USB Ethernet (2026-12-31):
+zero data errors; about 45 / 38 KB/s send / receive on the //e and 76 / 72 KB/s on the IIgs.
+Not yet run over the Wi-Fi uplink.
 
 ## Why MACRAW and UDP, and why its own server
 
@@ -125,7 +127,13 @@ faster machine (about 0.7 s on a IIgs in fast mode).
 doorbell race in the ESP32 firmware up to 2026-12-31 (`w5100_poll()` cleared the doorbell
 after zeroing `Sn_CR`, so a command written in between lost its doorbell bit); they should be
 zero on firmware with the clear moved ahead of the service. Both cards showed `CARD` events
-on the first hardware runs (2026-12-31, a2p25 //e and ROM 03 IIgs, zero data errors).
+on the first hardware runs (2026-12-31, a2p25 //e and ROM 03 IIgs, zero data errors), about
+one per test on the //e; with the firmware change they went to zero on both.
+
+The same runs showed `TIMEOUT` and `OUT-OF-SEQ` from frames lost in the firmware's 8-slot
+ingress ring, which also takes every multicast frame on the LAN. With a 32-slot ring that
+keeps half for unicast, the losses stopped (`net` on the card's telnet console shows the ring
+counters).
 
 Lost frames are not errors of the card by themselves (WiFi drops frames), but a rate that
 changes with the gateware does mean something; `B` at 7 with `P` at 1100 fills the receive
