@@ -4690,6 +4690,246 @@ change at 105 MHz) had not run on a card either, by its own commit
 message. Owed on a card with this image, beside the list above: the
 DisplayPort link coming up, and the SuperSprite under the menu.
 
+## 3t. 120 MHz, 60 MHz steps: a screened build, not the default (2026-12-31 and 2027-01-01; simulated; 120 MHz closes in about nine placements of ten; the default stays 115 MHz, three placements with no violation; not flashed)
+
+This section tried to take the accelerator's clock in the full core
+(`a2mega_138B.gprj`) from 115 to 120 MHz: a step of 16.7 ns where it is
+17.4, 60 MHz steps against 57.5. It does not close in every placement,
+by any means found, so the outcome is:
+
+1. **the default stays 115 MHz**, and keeps three things built on the
+   way: a load in the core that the two-clk constraints did not describe
+   goes under the step enable (`6fc81b4a`); decimal ADC and SBC deliver
+   their result one step late, which takes the decimal digit sums out of
+   the deepest step path (`bd8f86d3`); and a check on the synthesized
+   netlist and the constraints file (`tools/gs_accel_netlist_check.py`);
+2. **120 MHz is a screened build**, `tools/build120.sh` (`3b709806`,
+   `977ee54a`): it makes the project's 120 MHz variant
+   (`A2MEGA_GS_ACCEL_120`, the period, and 1.05 ns of setup margin asked
+   of `clk_gs`), places it in batches of three, and keeps a placement
+   only if it has no hold violation, 0.5 ns of setup margin on every
+   clock and a passing netlist check. That is a re-roll, allowed here by
+   the owner's decision of 2027-01-01 for this one build and recorded in
+   the artifact: every placement tried is listed with its margins.
+
+The delay data, and what they assume of the card, are section 3s's and
+unchanged: commercial grade, a junction of 0 to 85 C, a core of 0.873
+to 0.927 V.
+
+**Where section 3s left 120 MHz.** `3e42fe9d` at 120 MHz was 0 of 3
+(-0.045, -0.229, -2.184 ns), before that section's own change took the
+ROM copy's group off the one-clk front. Main after it (`223407ee`), with
+nothing but the ratio and the period changed, placed six times with no
+violation at the 0.5 ns ask, all six within 0.1 ns of the line. Those
+six sign nothing off, for the reason in the next paragraph.
+
+**A load the constraints did not describe** (`6fc81b4a`). The
+constraints give a path between two registers of the core two clks.
+That is true of a register that loads at a step's edge and at no other
+time. One term in `F65C816.sv` had no enable: the XCE force (X and Y
+high bytes to 0, SP's high byte, `oldXF`), as the stock core has it. It
+loaded in the clk after the edge of the step that made its condition
+true, from inputs the constraints had given two clks. That is 25
+registers, in every build of this core so far, the 115 MHz image on
+board #2 included; a netlist of that build shows exactly those 25 as
+the core registers that can load with the step enable off. Nothing seen
+on a card is attributed to it.
+
+The term is now under the step enable, written alone and outermost
+around both branches of the block. Written as one more term of the
+first branch's condition (the first form tried), synthesis took it as
+the clock enable of `SP[15:8]` and `oldXF` only; `X[15:8]` and
+`Y[15:8]` held through their D inputs, and in one synthesis run of a
+larger tree two of them held through logic that reconverged on a net
+given two clks. Written outermost, the enable is the clock enable of
+every one of the core's registers, and the netlist check below fails a
+build in which it is not.
+
+**The deferred decimal** (`bd8f86d3`; `fast/README.md`). With the clock
+alone at 120 MHz the worst accelerator path in most placements was near
+memory, through the ALU, to the zero flag, and almost all of it through
+the decimal digit sums: 15 LUT levels and no long wire. The step now
+always adds in binary. A decimal ADC or SBC keeps its operands (41
+flops), and a second adder, outside the step's paths, delivers the
+decimal A and N, V, Z, C at the next step's edge. That step is always
+the opcode fetch of the next instruction, which reads neither. The flag
+path is 11 levels in the netlists read.
+
+Inside the core, then, A and four flags hold the binary result for one
+step. No pin shows it. What could see it is anything that takes A or P
+in that one step: an interrupt, a reset or ABORT entered there, a
+refused step enable, a block move fetched there. `sim/dd` puts the core
+against the stock core on the same pins, and both against a model of
+decimal arithmetic written in the bench, with each of those in the step
+after a decimal instruction, and fails a run that did not exercise one
+of them. A ninth copy of the step enable feeds the new registers.
+
+**Asked for 0.5 or 0.65 ns: about nine in ten.** Real margin below is
+reported slack plus the ask; the line is +0.5 ns on every clock.
+
+| design, ask on `clk_gs` | distinct placements | at or above the line | lowest `clk_gs` |
+|---|---|---|---|
+| clock alone, 0.65 | 21 | 14 | |
+| with the deferred decimal, 0.65 (three trees) | 43 | 39 | +0.21 |
+
+The four that miss are 0.07 to 0.3 ns under the line and none is
+negative. Read cell by cell against good placements of the same trees
+(134 placements), they have nothing measurable in common: not the
+floorplan, the wire total, the congestion report, or where the 24
+microcode ROM blocks land. Their short endpoints carry about 0.7 ns more
+routing than the same endpoints in a good placement, in several path
+groups at once (near memory 29 % of the short endpoints, the broker's
+first-clk decision 19 %, the step-enable copies into the core 16 %, the
+tag compare 11 %, the microcode ROM 4 %). Making any one group
+comfortable, with nothing else moved, would lift at most 3 of 23 poor
+placements.
+
+**What the placer does with the ask.** The same 17 netlists (the
+deferred decimal with the DisplayPort changes below; a netlist does not
+depend on the constraints), placed three times:
+
+| asked of `clk_gs` | at or above the line on every clock | lowest `clk_gs` | median | place-and-route CPU, median |
+|---|---|---|---|---|
+| 0.65 | 15 of 17 | +0.21 | +0.71 | 344 s |
+| 0.85 | 16 of 17 | +0.43 | +0.86 | 366 s |
+| 1.05 | 17 of 17 | +0.56 | +0.95 | 543 s |
+
+At 1.05 no report has a hold violation, and the lowest margin of any
+other clock is +0.60. What it costs:
+
+- **The tool's verdict no longer reads as pass or fail.** 10 of those 18
+  runs ended "with violations" against the 1.05 (up to 44 endpoints) and
+  pass the line. A `clk_gs` slack of -0.55 ns or better is a pass; the
+  SDC says so where the figure is set. Read it with arithmetic, not from
+  the exit code.
+- **Run time**, as the table has it; the longest run went from 12 to 19
+  minutes.
+- **It can move a netlist down.** Once the placer cannot meet the ask,
+  one netlist fell from +0.81 to +0.62 and another, at the 0.85 step,
+  from +0.73 to +0.52. Both pass.
+- **It is most of the headroom.** Eight of the 17 reach the full 1.05.
+  There is little left to ask for.
+
+The 17 are the same netlists each time, and out of sample it did not
+hold. On 18 build stamps not used before, 17 pass and one is a poor
+placement outright (`clk_gs` at -0.04 ns of real margin, 118 endpoints
+short of the ask). Three placements of the committed 120 MHz source
+(`4f8c32f3`) gave one pass: one left `clk_gs` at +0.44 ns and one left
+the DisplayPort symbol clock at +0.43. Of 41 placements asked for 1.05
+ns, 2 leave `clk_gs` under the line, and 1 of the 6 without the
+DisplayPort changes below leaves the symbol clock under it. The ask
+raises the typical margin and not the worst case; 120 MHz is about nine
+in ten at every ask tried.
+
+**Built, measured and left out.** Each of these is proven equal to what
+it replaces and is not in the tree, because its placements were no
+better:
+
+| change | what it did | placements at the line, ask 0.65 |
+|---|---|---|
+| one LUT in place of two after the microcode ROM | the ROM path off the front; 27 % more LUTs in the core, opcode nets of about 785 loads | 15 of 18 (asks 0.5 to 0.75) |
+| the microcode ROM in 12 dual-port blocks in place of 24 | frees 12 block RAMs | 16 of 17 (24 blocks: 15 of 17) |
+| the next address selected flat | near memory to the address pins 8 levels in place of 12 | 15 of 18 |
+| five more two-clk statements that are true of the design | cover little of what is short | not placed |
+
+Five timing changes to the DisplayPort transmit path were also built.
+They lift the symbol clock's worst margin over 17 placements from +0.20
+to +0.54 ns and the pixel clock's from -0.09 to +1.43, and add one
+symbol clock of latency on every lane. They are not in this change: they want a link check on a card of
+their own. Without them a 120 MHz placement misses on the symbol clock
+now and then, which the screen catches.
+
+**The netlist check.** `tools/gs_accel_netlist_check.py` reads the
+synthesized netlist and the constraints file of a build (the command is
+in `fast/README.md`) and fails unless every register that a two-clk path
+of the core ends on is held when the step enable is off, by its clock
+enable; the core has exactly 447 registers and nine step-enable copies;
+the microcode ROM's blocks are read in every clk; the timing exceptions
+are the 98 that were read (`--exceptions`); and the constraints file's
+text, apart from the numbers of the `clk_gs` period and uncertainty
+lines, is the text that was read (`--sdc-text`). The last is there
+because the check's reader of the constraints and the tool's are not the
+same reader: three rounds of trying to slip a statement past the check
+found ways each time (a statement after a report command on one line, a
+`/*` at the head of a pattern, a continued line). With the text pinned,
+nothing enters the file without failing the check until a person has
+read the file again. The `clk_gs` period and uncertainty are printed and
+not judged.
+
+**What follows the clock.** Everything in the socket PHY is a count of
+clks, so each time is 4.2 % shorter than at 115 MHz:
+
+| | clks | at 115 MHz | at 120 MHz | against |
+|---|---|---|---|---|
+| PH2's fall at the pin to the clk edge that registers the next address, fast mode (issue point 0) | 4 to 5 | 34.8 to 43.5 ns | 33.3 to 41.7 ns | earlier is the direction that cured the dashes; 1.4 to 1.8 ns earlier than the card has run |
+| high samples in a row before a low one is a fall (`FALL_HIGH`) | 8 | 60.9 to 69.6 ns of high | 58.3 to 66.7 ns | PHI2 is high for 200 ns and more |
+| BE low before the card lets go (`BE_MIN_CLKS`) | 12 | 104.3 ns | 100.0 ns | the FPI's pulse, about 66 ns as measured |
+| PHI2 taken as stopped after (`ALIVE_BITS`) | 131,072 | 1.14 ms | 1.09 ms | a PHI2 period of about 1 us |
+| a stray high pulse on PH2 that is certain to be ignored | less than 1 | 8.70 ns | 8.33 ns | the pulse of 2026-11-24 was never measured |
+
+The keyboard-micro window (section 3o, 19.5 us) is `ADB_CLKS` 2340.
+Telemetry word 12 reads `2EE0057E` on a good start. The speed rules pace
+on the machine's PHI2 and do not move. Firmware needs no change: it
+divides by the rate the gateware reports (section 3s) and accepts 90 to
+130 MHz; the firmware on board #2 predates that and will print PHI2
+figures 9.1 % long.
+
+**The rates in the source.** `top.sv`'s `GS_CLK_MDIV` is 23 by default
+and 24 with `A2MEGA_GS_ACCEL_120` (22, 21, 20 with `_110`, `_105`,
+`_100`); `a2mega_138b.sdc` has `clk_gs` at 8.696 ns and asked for 0.5 ns,
+as in section 3s, and one more report line (the design's 200 least hold
+slacks). `build120.sh` writes the 120 MHz twin of the project, the
+defines file and the constraints beside them while it runs (period
+8.333, the same figure in the first-clk copies' limit, the 1.05 ns) and
+removes them; the names are in `.gitignore`. The benches default to 115
+MHz and take `BCLK=120`.
+
+**Placed, 115 MHz default** (`977ee54a`, GowinIDE V1.9.12.04-1,
+`tools/roll_farm.sh`, three placements): no setup and no hold violation
+on any clock in any of them; the netlist check passes on each.
+
+| run | `clk_gs` slack | `clk_sym` | `clk_pix` |
+|---|---|---|---|
+| 1 | +0.080 | +0.708 | +1.138 |
+| 2 | +0.013 | +0.495 | +1.116 |
+| 3 | +0.152 | +0.012 | +0.005 |
+
+(slack after each clock's 0.5 ns). No build of record is committed from
+them: `impl/pnr/a2mega_138B.fs` is still section 3s's, which has neither
+the XCE change nor the deferred decimal.
+
+**Placed, 120 MHz by `tools/build120.sh`** (`977ee54a`, its first run):
+one batch; two placements pass (least margin +0.726 and +1.017 ns, both
+on the symbol clock) and one fails (symbol clock +0.361). The artifact
+is the third, `a2mega_138B_120.fs`, sha256 `21db8901...15d5fec`, stamp
+20270101085300. Not flashed.
+
+**Simulated.** On the accelerator source of `bd8f86d3`, unchanged since:
+the board-configuration suite with both ROM boots at 120 MHz and issue
+point 0 (364 runs), the board configurations at 120 with issue point 1,
+at 115 with both issue points, and at 110, 105 and 100 (213 runs each):
+1,642 runs, none failing, ROM boot step hashes unchanged. The
+deferred-decimal bench on the committed tree: six runs, 0 errors, every
+required case exercised. The keyboard and trace benches were run at 120
+MHz on that source and not again at their restored 115 MHz clocks.
+
+**Not done.**
+
+- No card has run this. Owed on one: build stamp and word 12, the BE
+  filter and hold-mismatch counters, dashes (the issue point is 1.4 to
+  1.8 ns earlier again), a paced verify and 20 recopies, 20 or more warm
+  resets, BenchmarkV2, a cold start with USB in, a soak. Section 3s's
+  own list (warm resets, USB-in cold start, soak) was still open at 115
+  MHz when this was built.
+- Decimal arithmetic on a card: the bench compares against the stock
+  core and a model; no program that uses decimal mode has been run on
+  this core on hardware.
+- The `_110`, `_105` and `_100` defines have not been synthesized.
+- The card's power-up issue point 1 is simulated at 120 and 115 MHz
+  only.
+- The 115 MHz default with the XCE change and the deferred decimal has
+  not run on a card either; board #2 runs section 3s's source.
+
 ## 4. What is verified, and what is not
 
 Verified in simulation (the broker suite, `hdl/twgs/sim/broker`):
@@ -4796,7 +5036,8 @@ accelerator-only projects below are no longer in the tree:
 with GowinIDE V1.9.12.02 or later (section 3s: the 115 MHz clock closes
 with that generation's delay data and not with the older tools'). A lower
 clock is one define in `hdl/a2mega_138b_defines.v` (`A2MEGA_GS_ACCEL_110`,
-`_105` or `_100`); the SDC keeps the 115 MHz period for all of them.
+`_105` or `_100`); the SDC keeps the 115 MHz period for all of them. 120 MHz is
+`tools/build120.sh -o <a directory to keep>` and nothing else (section 3t).
 
 As it was, for the accelerator-only card:
 
