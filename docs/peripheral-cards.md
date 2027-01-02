@@ -1,6 +1,6 @@
 # Peripheral Card Emulation
 
-> Status (2027-01-01): Z80 SoftCard runs CP/M 2.23 60K on a real ][+ (a2p25, Apple II variant) after its read-data sample point was moved; open: a garbled `DIR` with a 1980 Microsoft RAMCard, no //e test yet, and the a2n20v2 boards' read sample looks marginal on a ][+. Still off in every profile. 2026-12-30: the a2mega's card-on timing figures marked as the 105 MHz constraint's (the accelerator's clock is 115 MHz since). 2026-12-29: Z80 SoftCard added (off in every profile; simulated at RTL and gate level, timing closed on the a2mega 138K and the a2n20v2, not run on hardware by then). Wired on the a2mega, a2p25, a2n20v2 and a2n20v2-Enhanced (fits its dualrate project, not its framebuffer one).
+> Status (2027-01-01): Z80 SoftCard boots CP/M on a real ][+ (2.23 60K) and a real //e (a2p25, Apple II variant) after its read-data sample point was moved; open: a garbled `DIR` with a 1980 Microsoft RAMCard on the ][+, and the a2n20v2 boards' read sample looks marginal on a ][+. Still off in every profile. 2026-12-30: the a2mega's card-on timing figures marked as the 105 MHz constraint's (the accelerator's clock is 115 MHz since). 2026-12-29: Z80 SoftCard added (off in every profile; simulated at RTL and gate level, timing closed on the a2mega 138K and the a2n20v2, not run on hardware by then). Wired on the a2mega, a2p25, a2n20v2 and a2n20v2-Enhanced (fits its dualrate project, not its framebuffer one).
 > 2026-10-25: catalog re-read from the board tops and `hdl/slots/slots.hex`. Disk II,
 > the ProDOS hard disk and Uthernet II ship on the coprocessor boards; CardROM is excised.
 
@@ -342,8 +342,8 @@ strobes and the data pads at all eight taps. It assumes the card is in slot 4. I
 Apple's RESET, not a power cycle. `tools/z80_trace_read.py` reads it over the ESP32's telnet
 console and can move the sample point at run time (`--tap 0..7`).
 
-**Hardware status (2027-01-01)**, one ][+ with an a2p25 in slot 7 and the virtual card in slot 4,
-both interrupt switches off, core with the trace, one build:
+**Hardware status (2027-01-01)**, a2p25, one core build with the trace. On a ][+ with the a2p25 in
+slot 7, the virtual card in slot 4 and both interrupt switches off:
 
 - A Z80 test program took the machine and handed it back five times out of five.
 - CP/M 2.23 60K boots and runs, with the virtual Videx in 80 columns, using a modern (JD Micro)
@@ -352,7 +352,10 @@ both interrupt switches off, core with the trace, one build:
   `STAT` works but `DIR` is garbled and sometimes hangs. That RAMCard has not been cleared or
   blamed. 6502 reads of it were right at all eight taps; the Z80's own accesses to it have not
   been traced.
-- Not tested: a //e, the interrupt switches, long Z80 sessions, any other board.
+
+On a //e, the same core: CP/M boots and `DIR` is clean.
+
+Not tested: the interrupt switches, long Z80 sessions, any other board.
 
 **Bring-up list** (before `A2_FEATURE_Z80_SOFTCARD` goes to 1 on a board):
 
