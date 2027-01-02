@@ -30,6 +30,22 @@ boards/a2p25/TODO.md
 # Bitstreams of record from the bring-up campaigns (provenance for the fork's journals)
 boards/a2mega/impl/archive/
 
+# ESP32 firmware images of record: they embed the builder's home-directory paths,
+# which the export's path gate rejects. Upstream builds from source (ed, 2027-01-01).
+boards/a2mega/src/a2fpga_esp32/build_out/
+
+# Bootable U2TEST images: they carry Apple's ProDOS 2.4.2. The program-only images ship, and
+# apple2/u2test/build.sh makes the bootable pair from a ProDOS image (ed, 2027-01-01).
+apple2/u2test/u2test_boot.po
+apple2/u2test/u2test_boot.dsk
+
+# One-off a2p25 bench project, 1080p at 18 bpp (ed, 2027-01-01)
+boards/a2p25/a2p25_dp_test_1080p18.gprj
+boards/a2p25/hdl/dp_test/a2p25_dp_test_1080p18.sdc
+boards/a2p25/hdl/dp_test/dp_dphy_defines_1080p18.v
+boards/a2p25/impl/a2p25_dp_test_1080p18*
+boards/a2p25/impl/pnr/a2p25_dp_test_1080p18*
+
 # Vendor documents, if any ever reappear (board schematics under boards/*/sch are ours and stay)
 docs/**/*.pdf
 

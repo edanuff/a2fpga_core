@@ -168,9 +168,10 @@ the machine can run CP/M. The Z80 is the **T80** core; the CPU select flip-flop,
 translation and the clocking scheme were lifted from the Apple-II_MiSTer core's SoftCard
 (`rtl/apple2_top.v` there).
 
-**Status: simulated only, off in every profile.** It is the first card in this project that
-**masters the Apple II bus**; nothing has driven `/DMA` or the address bus from the FPGA before.
-Read the bring-up list below before turning it on.
+**Status (2027-01-01): boots CP/M on a real ][+ and a real //e, on the a2p25's Apple II variant
+only; simulated only on every other board; off in every profile.** It is the first card in this
+project that **masters the Apple II bus**. Read the hardware status (with one open issue) and the
+bring-up list below before turning it on.
 
 How it works:
 
@@ -205,9 +206,9 @@ How it works:
   address on the bus about 200 ns into PHI1, and internal T states run at 2 MHz, as on the
   MiSTer core. A card cycle in which the Z80 turns out to have no access is driven as a read of
   `$FFFF`, so the Z80's refresh address never touches a soft switch.
-- Read data is taken from the raw data pads just before PHI0 falls (`a2bus_if.data` is sampled
-  mid-PHI0, which is right for 6502 write data and too early for RAM read data). On the
-  a2bridge boards there are no raw pads; see **Boards**.
+- Read data is taken from the raw data pads as PHI0 falls, by default about 9 ns after it (see
+  **Read-data sample point** below; `a2bus_if.data` is sampled mid-PHI0, which is right for 6502
+  write data and too early for RAM read data). On the a2bridge boards there are no raw pads; see **Boards**.
 
 Differences from the MiSTer original, all because the 6502 here is a real one on the
 motherboard and not a core in the same FPGA: the Z80 cannot simply be muxed onto an internal CPU
