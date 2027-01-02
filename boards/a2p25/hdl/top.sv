@@ -76,6 +76,7 @@ module top #(
     // Microsoft Z80 SoftCard: a DMA bus master (hdl/softcard/z80_softcard.sv)
     parameter bit Z80_SOFTCARD_ENABLE = `A2_FEATURE_Z80_SOFTCARD,
     parameter bit [7:0] Z80_SOFTCARD_ID = 8,
+    parameter bit Z80_TRACE_ENABLE = (`A2_FEATURE_Z80_SOFTCARD != 0) && (`A2_INSTR_Z80_TRACE != 0),
     parameter bit Z80_SOFTCARD_INT_ENABLE = 0,   // SoftCard switch S1-4: /IRQ reaches the Z80's /INT
     parameter bit Z80_SOFTCARD_NMI_ENABLE = 0,   // SoftCard switch S1-3: /NMI reaches the Z80's /NMI
 
@@ -263,6 +264,14 @@ module top #(
     wire [15:0] z80_addr_w;
     wire        z80_rw_n_w;
     wire        z80_data_oe_w;
+    wire [13:0] z80_dbg_w;
+    wire [63:0] z80_taps_w, z80_trace_taps_w;
+    wire [3:0]  z80_tap_w;
+    wire        z80_trace_arm_w;
+    wire [7:0]  z80_trace_idx_w;
+    wire [35:0] z80_trace_w;
+    wire [1:0]  z80_trace_status_w;
+    wire [7:0]  z80_trace_toggles_w;
     wire [1:0] z80_sw_w;   // SoftCard interrupt switches from the coprocessor: {S1-3 /NMI, S1-4 /IRQ}
     wire [7:0]  z80_d_w;
 
@@ -1558,7 +1567,38 @@ module top #(
         .nmi_n_i(a2_nmi_n),
         .int_en_i(z80_sw_w[0]),
         .nmi_en_i(z80_sw_w[1]),
-        .z80_active_o()
+        .read_tap_i(Z80_TRACE_ENABLE ? z80_tap_w : 4'd0),
+        .z80_active_o(),
+        .dbg_o(z80_dbg_w),
+        .dbg_taps_o(z80_taps_w)
+    );
+
+    // Diagnostic: the Apple cycles around the Z80's takeover, read by the
+    // ESP32 at regs 0x71-0x77 (the data pins at taps 0-7: 0x1C-0x1F, 0x7C,
+    // 0x7D, 0x20, 0x21) (index through window 60, re-arm = 0x80 to
+    // window 58).
+    z80_bus_trace #(
+        .ENABLE(Z80_TRACE_ENABLE)
+    ) z80_bus_trace (
+        .clk(clk_logic_w),
+        .rst_n(device_reset_n_w),
+        .arm_i(z80_trace_arm_w),
+        .phi0_i(a2bus_if.phi0),
+        .phi1_posedge_i(a2bus_if.phi1_posedge),
+        .data_in_strobe_i(a2bus_if.data_in_strobe),
+        .addr_i(a2bus_if.addr),
+        .rw_n_i(a2bus_if.rw_n),
+        .card_rw_n_i(z80_rw_n_w),
+        .card_dbg_i(z80_dbg_w),
+        .card_taps_i(z80_taps_w),
+        .pin_rw_n_i(a2_rw_n_in_w),
+        .pin_dma_n_i(a2_dma_n_in_w),
+        .pin_rdy_n_i(a2_rdy_n_in_w),
+        .rd_idx_i(z80_trace_idx_w),
+        .rd_data_o(z80_trace_w),
+        .rd_taps_o(z80_trace_taps_w),
+        .status_o(z80_trace_status_w),
+        .toggles_o(z80_trace_toggles_w)
     );
 
     // Data output
@@ -2683,7 +2723,7 @@ module top #(
         .REGS_GPU       (0),
         .REGS_DBG_MEM   (`A2_INSTR_MEM_PEEK),
         .REGS_GS_SOCKET (0),
-        .REGS_SLOTCAP   (0)
+        .REGS_SLOTCAP   (Z80_TRACE_ENABLE)   // its index register addresses the Z80 bus trace
     ) esp32_ospi (
         .clk(clk_logic_w),
         .rst_n(device_reset_n_w),
@@ -2718,19 +2758,19 @@ module top #(
         .dbg_video_ss_i(`A2_DBG(dbg_video_ss_w)),
         // a2p25: viddbg 0x71 "C029 writes" = DOC fetch timeouts (wraps),
         //        viddbg 0x72 "last"        = DOC max fetch latency (clk_logic cycles, 18.5 ns)
-        .dbg_c029_cnt_i(`A2_DBG(doc_dbg_stale_fetch_w)),
-        .dbg_c029_last_i(`A2_DBG(doc_dbg_prime_miss_w)),
-        .dbg_vgc_hsync_i(`A2_DBG(vgc_dbg_missed_hsync_w)),
-        .dbg_shadow_drop_i(`A2_DBG(`A2_DIAG_LIVE(shadow_dbg_drop_w))),
-        .dbg_fb_flags_i(`A2_DBG(fb_dbg_flags_w)),
-        .dbg_resp_ovfl_i(`A2_DBG(dbg_resp_ovfl_sync1)),
-        .dbg_shadow_rd_i(`A2_DBG(`A2_DIAG_LIVE(shadow_dbg_rd_state_w))),
+        .dbg_c029_cnt_i(Z80_TRACE_ENABLE ? z80_trace_w[7:0] : `A2_DBG(doc_dbg_stale_fetch_w)),
+        .dbg_c029_last_i(Z80_TRACE_ENABLE ? z80_trace_w[15:8] : `A2_DBG(doc_dbg_prime_miss_w)),
+        .dbg_vgc_hsync_i(Z80_TRACE_ENABLE ? z80_trace_w[23:16] : `A2_DBG(vgc_dbg_missed_hsync_w)),
+        .dbg_shadow_drop_i(Z80_TRACE_ENABLE ? z80_trace_w[31:24] : `A2_DBG(`A2_DIAG_LIVE(shadow_dbg_drop_w))),
+        .dbg_fb_flags_i(Z80_TRACE_ENABLE ? {z80_trace_status_w, 2'b00, z80_trace_w[35:32]} : `A2_DBG(fb_dbg_flags_w)),
+        .dbg_resp_ovfl_i(Z80_TRACE_ENABLE ? z80_trace_toggles_w : `A2_DBG(dbg_resp_ovfl_sync1)),
+        .dbg_shadow_rd_i(Z80_TRACE_ENABLE ? z80_trace_idx_w : `A2_DBG(`A2_DIAG_LIVE(shadow_dbg_rd_state_w))),
         .dbg_vgc_starved_i(`A2_DBG(vgc_dbg_starved_w)),
         .dbg_usb_line_i(ENABLE_CLOCK_SYNC ? sync_dbg_w : `A2_DBG(dbg_usb_line_w)),   // 0x79
         .dbg_usb_pc_i(`A2_DBG(dbg_usb_pc_w)),
-        .dbg_usb_desc_i((`A2_INSTR_DP_DIAG != 0) ? {fb_dbg_nr_event_w[16:9], fb_dbg_nr_event_w[7:0], usb_dbg_desc_sync1[31:0]} : `A2_DBG(usb_dbg_desc_sync1)),
-        .dbg_usb_flags_i((`A2_INSTR_DP_DIAG != 0) ? fb_dbg_line_not_ready_total_w : `A2_DBG(usb_dbg_flags_sync1)),
-        .dbg_usb_cnt_start_i((`A2_INSTR_DP_DIAG != 0) ? {4'd0, fb_dbg_nr_event_w[19:18], fb_dbg_nr_event_w[17], fb_dbg_nr_event_w[8]} : `A2_DBG(usb_cnt_start_sync1)),
+        .dbg_usb_desc_i(Z80_TRACE_ENABLE ? z80_trace_taps_w[47:0] : (`A2_INSTR_DP_DIAG != 0) ? {fb_dbg_nr_event_w[16:9], fb_dbg_nr_event_w[7:0], usb_dbg_desc_sync1[31:0]} : `A2_DBG(usb_dbg_desc_sync1)),
+        .dbg_usb_flags_i(Z80_TRACE_ENABLE ? z80_trace_taps_w[55:48] : (`A2_INSTR_DP_DIAG != 0) ? fb_dbg_line_not_ready_total_w : `A2_DBG(usb_dbg_flags_sync1)),
+        .dbg_usb_cnt_start_i(Z80_TRACE_ENABLE ? z80_trace_taps_w[63:56] : (`A2_INSTR_DP_DIAG != 0) ? {4'd0, fb_dbg_nr_event_w[19:18], fb_dbg_nr_event_w[17], fb_dbg_nr_event_w[8]} : `A2_DBG(usb_cnt_start_sync1)),
         .dbg_usb_cnt_rdy_i((`A2_INSTR_DP_DIAG != 0) ? {dp_dbg_locks_w, dd_phy1_r} : `A2_DBG(usb_cnt_rdy_sync1)),
         .dbg_ddr3_retry_i(`A2_DBG(ddr3_retry_sync1)),
         .dbg_ddr3_seq_i(`A2_DBG({3'b0, ddr3_seq_sync1})),
@@ -2742,6 +2782,10 @@ module top #(
         .dbg_aud_i(`A2_DBG(aud_cdc_dbg_w)),
         .aud_ctl_o(aud_ctl_w),
         .z80_sw_o(z80_sw_w),
+        .z80_tap_o(z80_tap_w),
+        .dbg_slotcap_i(664'd0),
+        .slotcap_clr_o(z80_trace_arm_w),
+        .slotcap_cfg_o(z80_trace_idx_w),
         // a2mega-only debug sources, tied off (2026-10-22 merge): DP SERDES /
         // link readback and the IIgs CPU-socket window. The a2p25 could
         // feed dbg_dp_caps_i from dp_transmitter's debug_sink_caps (census

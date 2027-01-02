@@ -718,6 +718,7 @@ module top #(
         .nmi_n_i(a2bus_if.control_nmi_n),
         .int_en_i(1'b0),          // no coprocessor: the switches are the two parameters
         .nmi_en_i(1'b0),
+        .read_tap_i(4'd0),
         .dma_n_o(z80_dma_n_w),
         .rdy_n_o(z80_rdy_n_w),
         .addr_dir_o(),

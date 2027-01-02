@@ -1468,6 +1468,7 @@ module top #(
         .nmi_n_i(a2_nmi_n),
         .int_en_i(z80_sw_w[0]),
         .nmi_en_i(z80_sw_w[1]),
+        .read_tap_i(4'd0),
         .z80_active_o()
     );
 
@@ -2864,6 +2865,7 @@ module top #(
         .dbg_aud_i(aud_cdc_dbg_w),
         .aud_ctl_o(aud_ctl_w),
         .z80_sw_o(z80_sw_w),
+        .z80_tap_o(),
         .ddr3_reinit_tgl_o(ddr3_reinit_tgl_w),
 
         .gs_ctrl_o(gs_ctrl_w),

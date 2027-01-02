@@ -1,6 +1,6 @@
 # Apple II Bus Interface
 
-> Status (2026-12-29): bus mastering section added with the Z80 SoftCard, on the level-shifter boards and through the a2bridge CPLD (`BUS_MASTER_ENABLE`); the a2bridge table
+> Status (2027-01-01): card-read sampling on the a2bridge path marked as marginal on a ][+. 2026-12-29: bus mastering section added with the Z80 SoftCard, on the level-shifter boards and through the a2bridge CPLD (`BUS_MASTER_ENABLE`); the a2bridge table
 > corrected (the CPLD does have address output registers). 2026-11-19: IIgs autodetect now sticky across Apple /RES (device reset only);
 > 2026-10-25: data-mux example and `apple_bus` sharing re-read from the tops; IIgs
 > autodetect and the a2mega socket mode added.
@@ -201,7 +201,7 @@ On the a2n20v2 the read data is `a2bus_if.data` and the interrupt lines are `con
   it, that was every address read after a card write), and the control lines are read back
   while the CPLD drives the host port. With the parameter off the state machine is the one
   the other boards have always had. Bench: `sim/softcard/run_bridge.sh`. Open on hardware:
-  R/W is open drain (see [peripheral-cards.md](peripheral-cards.md#z80-softcard--z80_softcardsv)),
+  the card-read sample point looks marginal on a ][+ and R/W is open drain (see [peripheral-cards.md](peripheral-cards.md#z80-softcard--z80_softcardsv)),
   and no IIgs or mbaudit regression pass has been run with the parameter on.
 
 ## Adding a new virtual card

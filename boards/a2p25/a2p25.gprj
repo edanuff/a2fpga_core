@@ -73,6 +73,7 @@
         <File path="../../hdl/memory/mem_port_if.sv" type="file.verilog" enable="1"/>
         <File path="../../hdl/mockingboard/mockingboard.sv" type="file.verilog" enable="1"/>
         <File path="../../hdl/softcard/z80_softcard.sv" type="file.verilog" enable="1"/>
+        <File path="../../hdl/softcard/z80_bus_trace.sv" type="file.verilog" enable="1"/>
         <File path="../../hdl/softcard/t80/T80_Pack.vhd" type="file.vhdl" enable="1"/>
         <File path="../../hdl/softcard/t80/T80_MCode.vhd" type="file.vhdl" enable="1"/>
         <File path="../../hdl/softcard/t80/T80_ALU.vhd" type="file.vhdl" enable="1"/>
