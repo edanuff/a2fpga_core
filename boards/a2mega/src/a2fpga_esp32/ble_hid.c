@@ -98,6 +98,8 @@ typedef struct {
 static portMUX_TYPE          s_mux = portMUX_INITIALIZER_UNLOCKED;
 static volatile ble_hid_state_t s_state = BLEH_OFF;
 static volatile bool         s_ready;                /* host synced */
+static volatile bool         s_started;              /* nimble_port_init done, not torn down */
+static volatile bool         s_stopping;             /* ble_hid_stop in progress */
 static volatile bool         s_dirty;
 static volatile uint16_t     s_buttons;
 static uint8_t               s_own_addr_type;
@@ -780,18 +782,21 @@ static void host_task(void *param)
 
 void ble_hid_start(void)
 {
-    static bool started;
-    if (started) return;
-    started = true;
+    static bool init_failed;           /* no retry: the port may be half up */
+    if (s_started || s_stopping || init_failed) return;
 
     size_t heap0 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     int rc = nimble_port_init();
     if (rc != 0) {
+        init_failed = true;
         ESP_LOGE(TAG, "nimble_port_init rc=%d", rc);
         osd_log("BLE: INIT FAILED (%d)", rc);
         set_msg("BLE INIT FAILED (%d)", rc);
         return;
     }
+    s_started = true;
+    s_setup_fail = 0;
+    set_msg("BLUETOOTH STARTING");
     ble_hs_cfg.reset_cb = on_reset;
     ble_hs_cfg.sync_cb  = on_sync;
     ble_hs_cfg.store_status_cb = ble_store_util_status_rr;   /* evict the oldest bond when full */
@@ -814,6 +819,47 @@ void ble_hid_start(void)
              (unsigned)(heap0 - heap1));
 }
 
+/* Radio off, live: nimble_port_stop() ends the link and any scan or
+ * initiation and returns once the host task has left nimble_port_run();
+ * nimble_port_deinit() then frees the host and disables + deinits the
+ * controller, which is what lets the PHY power down (fully only when WiFi
+ * is stopped too). The paired-peer record and the bond stay in NVS, so a
+ * later ble_hid_start() reconnects as after a boot. Blocks for up to a few
+ * seconds when a link has to be terminated. Not from the host task. */
+bool ble_hid_stop(void)
+{
+    if (!s_started) return true;
+    if (s_stopping) return false;
+    s_stopping = true;
+    bool was_ready = s_ready;
+    s_ready = false;                   /* start_reconnect() and the menu API stand down */
+    if (s_pairing) { s_pairing = false; s_pair_result = -1; }
+    s_pair_pending = false;
+
+    size_t heap0 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    int rc = nimble_port_stop();
+    if (rc != 0) {
+        ESP_LOGE(TAG, "nimble_port_stop rc=%d", rc);
+        s_ready = was_ready;
+        s_stopping = false;
+        set_msg("BLE STOP FAILED (%d)", rc);
+        return false;
+    }
+    esp_err_t err = nimble_port_deinit();
+    if (err != ESP_OK) ESP_LOGW(TAG, "nimble_port_deinit: %s", esp_err_to_name(err));
+
+    s_conn = BLE_HS_CONN_HANDLE_NONE;
+    s_conn_is_pair_target = false;
+    s_buttons = 0; s_nchr = 0; s_setup_fail = 0;
+    s_started = false;
+    s_stopping = false;
+    set_state(BLEH_OFF);
+    set_msg("BLUETOOTH RADIO OFF");
+    size_t heap1 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    osd_log("BLE OFF: INT HEAP %u -> %u", (unsigned)heap0, (unsigned)heap1);
+    return true;
+}
+
 /* ---- menu-side API ------------------------------------------------------------------- */
 void ble_hid_poll(void)
 {
@@ -832,6 +878,7 @@ void ble_hid_poll(void)
 }
 
 bool            ble_hid_available(void) { return s_ready; }
+bool            ble_hid_radio_on(void)  { return s_started; }
 ble_hid_state_t ble_hid_state(void)     { return s_state; }
 bool            ble_hid_connected(void) { return s_state == BLEH_CONNECTED; }
 uint16_t        ble_hid_buttons(void)   { return s_state == BLEH_CONNECTED ? s_buttons : 0; }
@@ -973,15 +1020,18 @@ void ble_hid_forget(void)
 {
     if (!peer_known() && s_conn == BLE_HS_CONN_HANDLE_NONE) return;
     s_pairing = false; s_pair_pending = false; s_setup_fail = 0;
-    if (ble_gap_disc_active()) ble_gap_disc_cancel();
-    bool cancelling = ble_gap_conn_active();
-    if (cancelling) ble_gap_conn_cancel();        /* EAPP -> resume_after_cancel -> IDLE */
-    if (s_conn != BLE_HS_CONN_HANDLE_NONE)
-        ble_gap_terminate(s_conn, BLE_ERR_REM_USER_CONN_TERM);   /* DISCONNECT -> IDLE */
-    if (peer_known()) {
-        ble_addr_t a = { .type = s_peer.addr_type };
-        memcpy(a.val, s_peer.addr, 6);
-        ble_store_util_delete_peer(&a);
+    bool cancelling = false;
+    if (s_started && !s_stopping) {    /* radio off: no host to ask; the bond stays in NVS */
+        if (ble_gap_disc_active()) ble_gap_disc_cancel();
+        cancelling = ble_gap_conn_active();
+        if (cancelling) ble_gap_conn_cancel();        /* EAPP -> resume_after_cancel -> IDLE */
+        if (s_conn != BLE_HS_CONN_HANDLE_NONE)
+            ble_gap_terminate(s_conn, BLE_ERR_REM_USER_CONN_TERM);   /* DISCONNECT -> IDLE */
+        if (peer_known()) {
+            ble_addr_t a = { .type = s_peer.addr_type };
+            memcpy(a.val, s_peer.addr, 6);
+            ble_store_util_delete_peer(&a);
+        }
     }
     portENTER_CRITICAL(&s_mux);
     memset(&s_peer, 0, sizeof(s_peer));
@@ -1017,10 +1067,11 @@ void ble_hid_console(int argc, const char *const *argv, void (*out)(void *ctx, c
         if (!strcmp(v, "on") || !strcmp(v, "off")) {
             settings()->ble_off = !strcmp(v, "off");
             settings_save();
-            if (!settings()->ble_off && !s_ready) ble_hid_start();
+            if (settings()->ble_off) ble_hid_stop();
+            else                     ble_hid_start();
         }
         snprintf(b, sizeof(b), "ble: radio %s%s", settings()->ble_off ? "OFF" : "ON",
-                 (settings()->ble_off && s_ready) ? " (stays up until the next boot)" : "");
+                 (settings()->ble_off && s_started) ? " (the host did not stop)" : "");
         out(ctx, b);
         return;
     }
@@ -1083,8 +1134,10 @@ void ble_hid_console(int argc, const char *const *argv, void (*out)(void *ctx, c
 #else  /* !A2MEGA_HAS_OSPI_LINK: dp_test builds carry no menu/pad path */
 
 void            ble_hid_start(void) {}
+bool            ble_hid_stop(void) { return true; }
 void            ble_hid_poll(void) {}
 bool            ble_hid_available(void) { return false; }
+bool            ble_hid_radio_on(void) { return false; }
 ble_hid_state_t ble_hid_state(void) { return BLEH_OFF; }
 const char     *ble_hid_state_str(void) { return "OFF"; }
 const char     *ble_hid_message(void) { return ""; }

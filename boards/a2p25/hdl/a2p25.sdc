@@ -18,8 +18,10 @@ create_clock -name clk_sym -period 12.346 -waveform {0 6.173} [get_pins {i_phy/u
 // 101.25 MHz D-PHY byte clock (16-bit gearbox), from the hard PHY
 create_clock -name clk_tx -period 9.877 -waveform {0 4.938} [get_pins {i_phy/u_dphy/u_mipi_dphy/mipi_dphy_inst/TX_CLK_O}]
 
-// 148.5 MHz pixel clock: 81 MHz * 11 / 6 (gowin_pixel_pll, VCO 891)
-create_clock -name clk_pix -period 6.734 -waveform {0 3.367} [get_pins {i_dp/i_pixel_pll/PLLA_inst/CLKOUT0}]
+// Pixel clock: 135 MHz (81 MHz * 10 / 6, VCO 810) or 138.857 MHz (81 MHz *
+// 12 / 7, VCO 972), by A2_DP_H_TOTAL in a2p25_profile.vh. Constrained at the
+// faster of the two so one file covers both builds.
+create_clock -name clk_pix -period 7.201 -waveform {0 3.600} [get_pins {i_dp/i_pixel_pll/PLLA_inst/CLKOUT0}]
 
 // All domain crossings go through gray-coded FIFOs or 2FF synchronizers.
 
@@ -37,38 +39,9 @@ set_false_path -from [get_regs {i_hr_ctrl/dly_code*}]
 // is not real (it failed -0.148 ns on a placement roll, 8.9 ns of route).
 // Scoped to this crossing only; clk_hr-domain release paths stay timed.
 set_false_path -from [get_regs {hr_rst_sync_r_2*}] -to [get_regs {i_hr_ctrl/rst_n_m*}]
-# Audio output filter (hdl/support/iir_filter_gw5a.v under i_audio_out): every
-# register inside IIR_filter is enabled by the filter ce (or the 48 kHz sample
-# ce), and audio_out's accumulator fires that ce at most every fifth clk54
-# (54 MHz / 11.19 MHz), so a tap update -- the input product, the 40-bit add,
-# the tap product (MULT12X12 pieces and their adder trees) -- may take three
-# cycles. Register-to-register inside the
-# filter only; the inputs (cl/cr in audio_out) and the outputs stay single-cycle.
-# Two things learned on the first builds (2026-11-18): a `*` in get_regs /
-# get_pins did not cross a hierarchy level here (SUG940 says it can), so the
-# taps' intreg one level down (iir_tap_N/intreg) get their own `*/*` patterns;
-# and synthesis folds the ce-enabled `inp` register into the input multipliers'
-# DSP pipeline registers (the q_* cells), so those paths launch from the DSP
-# cells' DOUT pins, not from a fabric register (single-cycle the 27x36 version
-# was -0.05 .. +0.02 ns; covered, a DSP -> DSP -> intreg path arrived at 26 ns
-# against 57 ns).
-# No bare -to pattern: it would also relax the single-cycle flt_ce -> CE paths.
-set_multicycle_path 3 -setup -from [get_regs {i_audio_out/IIR_filter/*}] -to [get_regs {i_audio_out/IIR_filter/*}]
-set_multicycle_path 2 -hold  -from [get_regs {i_audio_out/IIR_filter/*}] -to [get_regs {i_audio_out/IIR_filter/*}]
-set_multicycle_path 3 -setup -from [get_regs {i_audio_out/IIR_filter/*}] -to [get_regs {i_audio_out/IIR_filter/*/*}]
-set_multicycle_path 2 -hold  -from [get_regs {i_audio_out/IIR_filter/*}] -to [get_regs {i_audio_out/IIR_filter/*/*}]
-set_multicycle_path 3 -setup -from [get_regs {i_audio_out/IIR_filter/*/*}] -to [get_regs {i_audio_out/IIR_filter/*}]
-set_multicycle_path 2 -hold  -from [get_regs {i_audio_out/IIR_filter/*/*}] -to [get_regs {i_audio_out/IIR_filter/*}]
-set_multicycle_path 3 -setup -from [get_regs {i_audio_out/IIR_filter/*/*}] -to [get_regs {i_audio_out/IIR_filter/*/*}]
-set_multicycle_path 2 -hold  -from [get_regs {i_audio_out/IIR_filter/*/*}] -to [get_regs {i_audio_out/IIR_filter/*/*}]
-set_multicycle_path 3 -setup -from [get_pins {i_audio_out/IIR_filter/*/DOUT*}] -to [get_regs {i_audio_out/IIR_filter/*}]
-set_multicycle_path 2 -hold  -from [get_pins {i_audio_out/IIR_filter/*/DOUT*}] -to [get_regs {i_audio_out/IIR_filter/*}]
-set_multicycle_path 3 -setup -from [get_pins {i_audio_out/IIR_filter/*/DOUT*}] -to [get_regs {i_audio_out/IIR_filter/*/*}]
-set_multicycle_path 2 -hold  -from [get_pins {i_audio_out/IIR_filter/*/DOUT*}] -to [get_regs {i_audio_out/IIR_filter/*/*}]
-set_multicycle_path 3 -setup -from [get_pins {i_audio_out/IIR_filter/*/*/DOUT*}] -to [get_regs {i_audio_out/IIR_filter/*}]
-set_multicycle_path 2 -hold  -from [get_pins {i_audio_out/IIR_filter/*/*/DOUT*}] -to [get_regs {i_audio_out/IIR_filter/*}]
-set_multicycle_path 3 -setup -from [get_pins {i_audio_out/IIR_filter/*/*/DOUT*}] -to [get_regs {i_audio_out/IIR_filter/*/*}]
-set_multicycle_path 2 -hold  -from [get_pins {i_audio_out/IIR_filter/*/*/DOUT*}] -to [get_regs {i_audio_out/IIR_filter/*/*}]
+# Audio output filter (i_audio_out, hdl/sound/audio_out_dec.sv): single-cycle,
+# no exception. (The full-rate filter it replaced on 2026-12-29 had three-cycle
+# multicycle paths here for its cascaded multipliers.)
 // Setup margin, the a2mega policy (boards/a2mega/hdl/a2mega.sdc, 2026-09-05):
 // Gowin's placer stops improving a clock once its slack is barely positive,
 // so a build that "closes" does so at +0.0x ns and the next roll does not.
@@ -84,3 +57,26 @@ set_clock_uncertainty 0.5 -setup -from [get_clocks {clk_mem}]
 set_clock_uncertainty 0.5 -setup -from [get_clocks {clk_mem_90}]
 
 set_clock_groups -asynchronous -group [get_clocks {clk50}] -group [get_clocks {clk54}] -group [get_clocks {clk_sym}] -group [get_clocks {clk_tx}] -group [get_clocks {clk_pix}] -group [get_clocks {clk_hr clk_mem clk_mem_90}]
+
+// ---------------------------------------------------------------------
+// Z80 SoftCard (hdl/softcard/z80_softcard.sv, built only when
+// A2_FEATURE_Z80_SOFTCARD is 1). Same exception, for the same reasons, as
+// boards/a2mega/hdl/a2mega_138b.sdc, which has the full explanation.
+// THE SIX set_multicycle_path LINES BELOW ARE COMMENTED OUT because the
+// card is off in this board's profile: the tool treats a constraint whose
+// objects do not exist as an error (TA2003) and the build stops. Remove
+// the comment mark from all six when the profile flag goes to 1, and put
+// it back when the flag goes to 0.
+// In short: the T80 advances only on z80_cen_r, at most every third
+// clk_logic, so paths inside it (register to register, and from the decode
+// block ROM's DO pins) have two periods; the exception rests on that
+// enable spacing (CEN_A_TICK / CEN_B_TICK), not on CE pins. The last two
+// lines cover the T80's power-up flag, which synthesis merges with an
+// identical flop in the Mockingboard's 6522.
+// ---------------------------------------------------------------------
+//set_multicycle_path 2 -setup -end -from [get_regs {z80_softcard/g_card.z80/* z80_softcard/g_card.z80/u0/* z80_softcard/g_card.z80/u0/Regs/*}] -to [get_regs {z80_softcard/g_card.z80/* z80_softcard/g_card.z80/u0/* z80_softcard/g_card.z80/u0/Regs/*}]
+//set_multicycle_path 1 -hold  -end -from [get_regs {z80_softcard/g_card.z80/* z80_softcard/g_card.z80/u0/* z80_softcard/g_card.z80/u0/Regs/*}] -to [get_regs {z80_softcard/g_card.z80/* z80_softcard/g_card.z80/u0/* z80_softcard/g_card.z80/u0/Regs/*}]
+//set_multicycle_path 2 -setup -end -from [get_pins {z80_softcard/g_card.z80/u0/*/DO*}] -to [get_regs {z80_softcard/g_card.z80/* z80_softcard/g_card.z80/u0/* z80_softcard/g_card.z80/u0/Regs/*}]
+//set_multicycle_path 1 -hold  -end -from [get_pins {z80_softcard/g_card.z80/u0/*/DO*}] -to [get_regs {z80_softcard/g_card.z80/* z80_softcard/g_card.z80/u0/* z80_softcard/g_card.z80/u0/Regs/*}]
+//set_multicycle_path 2 -setup -end -from [get_regs {mockingboard/m6522_left/port_b_c_7_s0}] -to [get_regs {z80_softcard/g_card.z80/* z80_softcard/g_card.z80/u0/* z80_softcard/g_card.z80/u0/Regs/*}]
+//set_multicycle_path 1 -hold  -end -from [get_regs {mockingboard/m6522_left/port_b_c_7_s0}] -to [get_regs {z80_softcard/g_card.z80/* z80_softcard/g_card.z80/u0/* z80_softcard/g_card.z80/u0/Regs/*}]

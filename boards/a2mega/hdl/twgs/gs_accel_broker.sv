@@ -242,7 +242,8 @@ module gs_accel_broker #(
     parameter int          NEAR_AW   = 14,           // ... its index bits (>= 14: the tag starts at A14)
     parameter int          NEAR_KW   = 10,           // ... RAM address bits above the index its tag holds (4..10;
                                                      //     10 = all 24 bits; fewer: banks out of reach are never cached)
-    parameter bit          ROM3      = 1'b0,         // 0 = ROM 01 machine, 1 = ROM 3
+    parameter bit          ROM3      = 1'b0,         // 1 = a ROM 3 machine whatever rom3_i says (benches)
+    parameter bit          ROM_LO    = 1'b1,         // the ROM image holds banks FC/FD of a ROM 3 (gs_mmu_decode rom_lo)
     parameter bit          WEN_ONE   = 1'b0,         // lm_wen_o's copies are registered again by what takes them: all from one register
     parameter bit          SOCK_PRE  = 1'b1,         // NEAR, fast mode: raise the request of a step that is certainly a
                                                      // socket cycle in its first clk (0 = at the strobe, for comparison)
@@ -254,6 +255,9 @@ module gs_accel_broker #(
                                                      // read, at its physical address, and waits (gs_accel FAR_DDR)
     parameter bit          ROM_BRAM  = 1'b0,         // FAR_DDR: ... except the ROM image, read from its block memories as
                                                      // without FAR_DDR (gs_accel ROM_BRAM)
+    parameter bit          ROM_SPLIT = 1'b0,         // NEAR, EXP_WAIT, not FAR_DDR: the ROM image's banks FC/FD (a ROM 3's) are in
+                                                     // that memory, its banks FE/FF in block memories: a far read of the
+                                                     // image's lower half is launched as an expansion read (gs_accel ROM_SPLIT)
     parameter bit          EXP_WAIT  = 1'b0,         // NEAR: the expansion banks are in a memory that makes a far read wait
                                                      // (lm_rwait_i).  A fast step waits in place; a native step's socket
                                                      // cycle is not taken as complete until the byte is there (the cycle,
@@ -270,6 +274,7 @@ module gs_accel_broker #(
     // control (quasi-static; taken at step boundaries)
     input  logic        native_i,        // 1 = PHI2-paced, every step a socket cycle (S6)
     input  logic        mem_bypass_i,    // native only: 1 = read data from the socket for everything
+    input  logic        rom3_i,          // replica: the machine is a ROM 3 (gs_accel_romcopy; changes only while the core is held)
     input  logic        cxrom_local_i,   // replica: internal $C100-$CFFF firmware served locally
     input  logic [6:0]  exp_banks_i,     // replica: expansion banks backed by the card
     input  logic        slow_local_i,    // SLOW_COPY: reads of Mega II RAM below $C000 come from the card's copy
@@ -359,6 +364,7 @@ module gs_accel_broker #(
     input  logic [NEAR_KW+1:0]   nm_rtag_i,
     output logic                 nm_wen_o,
     output logic [NEAR_AW-1:0]   nm_wa_o,
+    output logic [NEAR_AW-1:0]   nm_dwa_o,        // (NEAR_LINE) ... for the data blocks: nm_wa_o without the flush's index
     output logic [7:0]           nm_wdata_o,
     output logic [NEAR_KW+1:0]   nm_wtag_o,
     // (NEAR_SPLIT) nm_rtag_i[NEAR_KW-1:4] is read by nm_ren_hi_o at nm_ra_hi_o, in the
@@ -371,7 +377,9 @@ module gs_accel_broker #(
     // written too, from the far read that has just completed - the caller has them:
     // the line of the ROM image if lm_risrom_o, else of RAM at lm_raddr_o (the
     // expansion memory's if that read was one of its).  nm_dwen_o writes the one
-    // byte nm_wa_o (nm_wdata_o) and no tag.
+    // byte nm_wa_o (nm_wdata_o) and no tag.  The data blocks are addressed by
+    // nm_dwa_o, which is nm_wa_o in every clk nm_dwen_o or nm_lfill_o is set and
+    // leaves the flush's index out (2026-12-30); the tags by nm_wa_o.
     output logic                 nm_dwen_o,
     output logic                 nm_lfill_o,
     output logic                 lm_risrom_o,
@@ -626,8 +634,8 @@ module gs_accel_broker #(
     logic        fl_we;
     logic [7:0]  fl_data;
 
-    gs_mmu_replica #(.ROM3(ROM3)) u_replica (
-        .clk(clk), .rst_n(rst_n), .sw_reset_i(~run_c),
+    gs_mmu_replica #(.ROM3(ROM3), .ROM_LO(ROM_LO)) u_replica (
+        .clk(clk), .rst_n(rst_n), .sw_reset_i(~run_c), .rom3_i(rom3_i),
         .cxrom_local_i(cxrom_local_i), .exp_banks_i(exp_banks_i),
         .slow_copy_i(SLOW_COPY), .slow_local_i(slow_q),
         // data-late: the switches take a socket cycle's effect the clk after it completes
@@ -668,7 +676,7 @@ module gs_accel_broker #(
     logic        aq_local, aq_fwd, aq_local_we, aq_local_rom, aq_side, aq_hit, aq_sonly;
     logic [23:0] aq_phys;
     logic [17:0] aq_rom_addr;
-    logic [7:0]  cfg_q;
+    logic [8:0]  cfg_q;
     logic        sw_touch_q;
     logic        ev_hit, ev_miss, ev_pww;    // statistics events, registered
 
@@ -1140,7 +1148,7 @@ module gs_accel_broker #(
     wire                w_calias = (eff_addr[15:12] == 4'hC) & ~|d_phys[23:17];
     wire [NEAR_AW-1:0]  w_idx    = {eff_addr[NEAR_AW-1:13], eff_addr[12] | w_calias, eff_addr[11:0]};
     wire [NTW-1:0]      w_tag    = nm_sfar_only(w_phys) ? NM_EMPTY : nm_stag(1'b0, w_phys, 4'd0, w_idx[12]);
-    // (with 8 copies the last is the near memory's read enable alone: cpu_ce_o is the _q
+    // (with 8 copies or more the last is the near memory's read enable alone: cpu_ce_o is the _q
     // registers, which also feed the sequencer - fb_q -> near-memory CEB -0.8 ns, 138B 12-05)
     assign nm_ren_o   = NEAR & ((CE_COPIES >= 8) ? cpu_ce_c_o[(CE_COPIES >= 8) ? CE_COPIES - 1 : 0] : cpu_ce_o);
     assign nm_ra_o    = cpu_na_i[NEAR_AW-1:0];
@@ -1148,13 +1156,21 @@ module gs_accel_broker #(
     wire   nm_flush   = nm_flush_i & held_r;
     assign nm_wen_o   = NEAR & (NEAR_LINE ? ((lm_wen & winv_r) | nfill_r | nm_flush) : (lm_wen | nfill_r | nm_flush));
     assign nm_wa_o    = nm_flush ? nm_flush_idx_i : nfill_r ? fill_idx : widx_r;
+    // (the same without the flush: a flush writes tags alone and no step ends in one, so
+    // the data blocks' write address and the record of a step's last write need not see
+    // it - and the ROM copy's state is then no part of their paths)
+    wire [NEAR_AW-1:0] nm_wa_nf  = nfill_r ? fill_idx : widx_r;
+    wire               nm_wen_nf = NEAR & (NEAR_LINE ? ((lm_wen & winv_r) | nfill_r) : (lm_wen | nfill_r));
+    assign nm_dwa_o   = nm_wa_nf;
     assign nm_wtag_o  = nm_flush ? NM_EMPTY : nfill_r ? fill_tag : NEAR_LINE ? NM_EMPTY : wtag_r;
     assign nm_wdata_o = nfill_r ? alt_q    : wd_r;
     assign nm_dwen_o  = NEAR & NEAR_LINE & lm_wen & whit_r;
     assign nm_lfill_o = NEAR & NEAR_LINE & nfill_r;
     // the far read of this step is a read of the memory at the expansion port: an
     // expansion bank's; with FAR_DDR every far read, except (ROM_BRAM) the ROM image's
-    wire far_x = FAR_DDR ? ~(ROM_BRAM & ml_isrom) : (~ml_isrom & (|ml_phys[23:17]));
+    // (ROM_SPLIT: ... and the ROM image's lower half's, banks FC/FD - bit 17 of the image's
+    // address is 1 in banks FE/FF and in every read of a ROM 01's)
+    wire far_x = FAR_DDR ? ~(ROM_BRAM & ml_isrom) : ml_isrom ? (ROM_SPLIT & ~ml_rom[17]) : (|ml_phys[23:17]);
     assign lm_risrom_o = ml_isrom;
     // (the cheap view's tag against the tag read at the launch: a write of the cheap view
     // is decided in its first clk like a read)
@@ -1277,9 +1293,9 @@ module gs_accel_broker #(
             end
             if (NEAR & cpu_ce_o) begin
                 nl_idx <= cpu_na_i[NEAR_AW-1:0];
-                lw_r   <= nm_wen_o | nm_dwen_o;
-                lwt_r  <= nm_wen_o;
-                lwa_r  <= nm_wa_o;
+                lw_r   <= nm_wen_nf | nm_dwen_o;
+                lwt_r  <= nm_wen_nf;
+                lwa_r  <= nm_wa_nf;
             end
             // what the memories' output registers hold
             if (lm_ren) begin
@@ -1403,8 +1419,8 @@ module gs_accel_broker #(
             end
             // ... and is good for the one step that follows, unless the map is touched
             // or the core did not take the step
-            cfg_q <= {cxrom_local_i, exp_banks_i};
-            if (sw_touch_q | (cfg_q != {cxrom_local_i, exp_banks_i})) pl_fresh <= 1'b0;
+            cfg_q <= {rom3_i, cxrom_local_i, exp_banks_i};
+            if (sw_touch_q | (cfg_q != {rom3_i, cxrom_local_i, exp_banks_i})) pl_fresh <= 1'b0;
             else if (pf_launch)                                     pl_fresh <= cpu_rdy_i & ~NEAR;
             else if (cpu_ce_o)                                      pl_fresh <= 1'b0;
             // (the next step's status: with ea_r, above)
@@ -1690,6 +1706,7 @@ module gs_accel_broker #(
     initial if (FAR_CLKS != 1 && !(NEAR && FAR_CLKS == 2)) $fatal(1, "gs_accel_broker: FAR_CLKS is 1, or 2 with NEAR");
     initial if (FAR_DDR && !(NEAR && EXP_WAIT)) $fatal(1, "gs_accel_broker: FAR_DDR needs NEAR and EXP_WAIT");
     initial if (ROM_BRAM && !FAR_DDR) $fatal(1, "gs_accel_broker: ROM_BRAM is a variant of FAR_DDR");
+    initial if (ROM_SPLIT && (FAR_DDR || !(NEAR && EXP_WAIT && ROM_LO))) $fatal(1, "gs_accel_broker: ROM_SPLIT needs NEAR, EXP_WAIT and ROM_LO, without FAR_DDR");
 
     assign lm_rexp_o   = rexp_r;
     assign nm_ren_hi_o = NEAR & NEAR_SPLIT & ~dec_ok;         // the first clk of a step
@@ -1719,6 +1736,11 @@ module gs_accel_broker #(
         end
         for (int k = 0; k < 16; k++)
             if (nm_tag(1'b1, 24'd0, 4'(k), 1'b0) === NM_EMPTY) $fatal(1, "gs_accel_broker: the empty near-memory tag is a ROM tag");
+    end
+    // no step ends and no data block is written while the near memory is flushed (what lets
+    // nm_dwa_o and the step's write record leave the flush's index out)
+    always @(posedge clk) if (rst_n && NEAR && nm_flush && (cpu_ce_o || nm_dwen_o || nm_lfill_o)) begin
+        $display("ERROR: broker: a step or a data-block write during a near-memory flush @%0t", $time); $finish;
     end
     // an entry is never written with the empty tag but to empty it
     // (or for a byte the tag cannot name, whose entry is emptied by its write)

@@ -21,12 +21,23 @@ boards/a2mega/docs/gs_socket_s7_fast_core_exploration.md):
 Rung 2a: the module carries syn_romstyle = "logic" (the attribute is ignored
 on a localparam table; SUG550 §5.17).  Run from anywhere; rewrites
 fast/mcode.sv in place.
+
+  gen_fast_mcode.py            write fast/mcode.sv and run chk_fast_mcode.py on it
+  gen_fast_mcode.py -o FILE    write FILE instead (fast/mcode.sv is not touched)
+  gen_fast_mcode.py --check    write nothing: exit 1 unless fast/mcode.sv is, byte for
+                               byte, what this script writes, and passes chk_fast_mcode.py
 """
-import re, pathlib
+import re, pathlib, sys
 
 HERE = pathlib.Path(__file__).resolve().parent
 SRC = HERE.parent / "65C816" / "mcode.sv"
 DST = HERE / "mcode.sv"
+ARGS = sys.argv[1:]
+CHECK_ONLY = ARGS == ["--check"]
+if len(ARGS) == 2 and ARGS[0] == "-o":
+    DST = pathlib.Path(ARGS[1])
+elif ARGS and not CHECK_ONLY:
+    sys.exit("usage: gen_fast_mcode.py [-o FILE | --check]")
 
 src = SRC.read_text()
 a0 = src.index("localparam logic [52:0] M_TAB[0:2047] = '{")
@@ -310,6 +321,7 @@ sync_mod = ("\n\n// S7 rung 5: the microcode table as a synchronous memory with 
             "// NextState decision selects.  Same ports and the same registered row as\n"
             "// F65C816_mcode, which is the reference (the lockstep bench runs either).\n"
             "module F65C816_mcode_s\n  (\n   input       CLK,\n   input       RST_N,\n   input       EN,\n"
+            "   input       EN_B,        // EN again (same value), for the row register's upper half (2026-12-05)\n"
             "   input [7:0] IR,          // registered opcode\n"
             "   input [3:0] STATE,       // registered state\n"
             "   input [7:0] NIR,         // fetch step: the opcode on the data bus (00 for an interrupt)\n"
@@ -327,9 +339,15 @@ sync_mod = ("\n\n// S7 rung 5: the microcode table as a synchronous memory with 
             "   // STATE_CTRL 000, so NS_ZERO and NS_INC2 are 0 there and need no qualifying)\n"
             "   wire [126:0] early = (STATE == 4'b0000) ? q1 : qa;\n"
             "   logic [126:0] R;\n"
+            "   wire  [126:0] R_n = NS_ZERO ? FETCH_ROW : NS_INC2 ? qb : early;\n"
+            "   // (two copies of the step enable, one per half of the row: 127 loads on one net\n"
+            "   // spanned the microcode ROM's 24 blocks)\n"
             "   always @(posedge CLK or negedge RST_N)\n"
-            "      if (RST_N == 1'b0)   R <= FETCH_ROW;\n"
-            "      else if (EN == 1'b1) R <= NS_ZERO ? FETCH_ROW : NS_INC2 ? qb : early;\n"
+            "      if (RST_N == 1'b0)     R[63:0] <= FETCH_ROW[63:0];\n"
+            "      else if (EN == 1'b1)   R[63:0] <= R_n[63:0];\n"
+            "   always @(posedge CLK or negedge RST_N)\n"
+            "      if (RST_N == 1'b0)     R[126:64] <= FETCH_ROW[126:64];\n"
+            "      else if (EN_B == 1'b1) R[126:64] <= R_n[126:64];\n"
             "   FMicroInst_r MI;\n   FALUCtrl_r   AF, ALUFlags;\n   logic [24:0] XT;\n"
             "   assign {MI, AF, XT, SN} = R;\n"
             "   assign ALUFlags = AF;\n"
@@ -351,5 +369,22 @@ sync_mod = ("\n\n// S7 rung 5: the microcode table as a synchronous memory with 
             "endmodule\n")
 
 out = out.rstrip("\n") + naf_mod + st1_mod + sync_mod
-DST.write_text(out)
-print(f"wrote {DST}: {len(af)} rows, {sum('x' in a for a in af)} X rows")
+if CHECK_ONLY:
+    if not DST.is_file() or DST.read_bytes() != out.encode():
+        sys.exit(f"gen_fast_mcode: {DST} is not the file this script writes from {SRC}: do not build from it")
+    print(f"{DST} is the file this script writes: {len(af)} rows, {sum('x' in a for a in af)} X rows")
+else:
+    DST.write_text(out)
+    print(f"wrote {DST}: {len(af)} rows, {sum('x' in a for a in af)} X rows")
+
+# ---- the table just written must carry what the core's deferred decimal rests on ----
+# chk_fast_mcode.py stands beside this script.  (Where a copy of this script is run on its
+# own, with 65C816/ a link into a tree, it is taken from that tree's fast/.)  Without it,
+# or with a finding, the exit status is not zero: the file is written and must not be built.
+import subprocess
+chk = next((p for p in (HERE / "chk_fast_mcode.py", SRC.resolve().parent.parent / "fast" / "chk_fast_mcode.py") if p.is_file()), None)
+sys.stdout.flush()
+if chk is None:
+    sys.exit(f"gen_fast_mcode: chk_fast_mcode.py not found: {DST} is written and NOT checked")
+if subprocess.call([sys.executable, str(chk), str(DST)]) != 0:
+    sys.exit(f"gen_fast_mcode: {DST} is written and FAILS chk_fast_mcode.py: do not build from it")

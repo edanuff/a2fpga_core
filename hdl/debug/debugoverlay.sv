@@ -122,12 +122,26 @@ module DebugOverlay #(
         bits1_r <= debug_bits_1_i;
     end
 
-    (* syn_keep = 1, syn_preserve = 1 *) reg [11:0] s0_x_r;
-    (* syn_keep = 1, syn_preserve = 1 *) reg [10:0] s0_y_r;
+    // The preserved position registers exist only with the overlay built:
+    // with ENABLE = 0 nothing reads them, and syn_preserve would keep 23
+    // flip-flops with no load.
+    wire [11:0] s0_x_r;
+    wire [10:0] s0_y_r;
+    generate if (ENABLE) begin : g_s0_pos
+        (* syn_keep = 1, syn_preserve = 1 *) reg [11:0] x_r;
+        (* syn_keep = 1, syn_preserve = 1 *) reg [10:0] y_r;
+        always @(posedge clk_i) begin
+            x_r <= screen_x_i;
+            y_r <= screen_y_i;
+        end
+        assign s0_x_r = x_r;
+        assign s0_y_r = y_r;
+    end else begin : g_s0_nopos
+        assign s0_x_r = 12'd0;
+        assign s0_y_r = 11'd0;
+    end endgenerate
     reg [7:0]  s0_r_r, s0_g_r, s0_b_r;
     always @(posedge clk_i) begin
-        s0_x_r <= screen_x_i;
-        s0_y_r <= screen_y_i;
         s0_r_r <= r_i;
         s0_g_r <= g_i;
         s0_b_r <= b_i;

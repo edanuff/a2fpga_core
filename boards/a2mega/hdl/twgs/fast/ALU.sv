@@ -30,7 +30,9 @@ module F65C816_ALU
    output logic        SO,
    output logic        ZO,
    output logic [15:0] RES,
-   output logic [15:0] IntR
+   output logic [15:0] IntR,
+   output logic [15:0] RESO,   // RES without the adder's sum: RES itself when SEL_ADD is 0
+   output logic [15:0] ZSRC    // the 16 bits whose NOR is ZO
    );
 
    wire [7:0] F = CTRL.FST;
@@ -99,5 +101,7 @@ module F65C816_ALU
 
    assign RES  = Res;
    assign IntR = IntRx;
+   assign RESO = ResO;
+   assign ZSRC = S[5] ? (IntRx & Lm) : Res;
 
 endmodule

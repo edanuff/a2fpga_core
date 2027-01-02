@@ -1,6 +1,6 @@
-// The accelerator-only build's alternative sequencer clocks (see gowin_acc_pll_mod.v):
-// gowin_gs_pll's wrapper (hdl/dp_test_138b/gowin_plls_138b.sv) with MDIV 21 (105 MHz)
-// or 20 (100 MHz).
+// The accelerator's clock (see gowin_acc_pll_mod.v): gowin_gs_pll's wrapper
+// (hdl/dp_test_138b/gowin_plls_138b.sv) with the ratio as a parameter - 50 MHz x MDIV / 10,
+// set by top.sv's GS_CLK_MDIV (23 = 115 MHz since 2026-12-30; 22, 21, 20 as fall-backs).
 module gowin_acc_pll #(parameter int MDIV = 21) (output lock, output clkout, input clkin);
 
     wire [5:0] icpsel;

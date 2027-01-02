@@ -44,13 +44,18 @@ typedef enum {
     BLEH_ERROR,        /* last attempt failed (see ble_hid_message)        */
 } ble_hid_state_t;
 
-/* Start the NimBLE host (production builds only). Safe to call once; logs
- * the internal-heap cost to the OSD console. */
+/* Start the NimBLE host (production builds only). No-op while it is up;
+ * logs the internal-heap cost to the OSD console. */
 void            ble_hid_start(void);
+/* Radio off, live: drop the link, stop the host and deinit the controller
+ * (the paired device is kept; ble_hid_start() brings it all back). Blocks
+ * up to a few seconds. Returns false if the host would not stop. */
+bool            ble_hid_stop(void);
 /* Call every ~20 ms from the menu task: pairing countdown + timeouts. */
 void            ble_hid_poll(void);
 
 bool            ble_hid_available(void);     /* stack up and synced */
+bool            ble_hid_radio_on(void);      /* host + controller up (start .. stop), synced or not */
 ble_hid_state_t ble_hid_state(void);
 const char     *ble_hid_state_str(void);     /* <= 12 chars, menu value column */
 const char     *ble_hid_message(void);       /* last event, one line, "" if none */

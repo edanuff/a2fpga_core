@@ -1,7 +1,7 @@
 # Audio
 
-> Status (2026-11-18): the a2p25 now runs the output filter too (GW5A arithmetic, on the logic
-> clock ahead of the CDC); 2026-10-25: rewritten against the board tops. Every board now runs its IIgs
+> Status (2026-12-29): the a2p25's output filter is now `audio_out_dec` (one multiplier, same
+> response; on the logic clock ahead of the CDC); 2026-10-25: rewritten against the board tops. Every board now runs its IIgs
 > sound in the fabric; the a2mega and a2p25 DOC wavetables live in DDR3 / HyperRAM behind the
 > pipelined DOC, and the DisplayPort boards carry audio in DP secondary-data packets.
 
@@ -13,7 +13,7 @@ boards and 48 kHz on the DisplayPort boards.
 
 ```
 sources (clk_logic 54 MHz)  →  mix (sum, signed 16-bit)  →  CDC (→ clk_pixel)
-   →  filter (audio_out: IIR low-pass + DC block; optional)
+   →  filter (audio_out, or audio_out_dec on the a2p25: low-pass + DC block; optional)
    →  HDMI audio packets (Tang Nano boards)  |  DP SDP audio packets (a2mega, a2p25)
 ```
 
@@ -37,7 +37,9 @@ equivalent to the baseline by the differential bench in [`sim/doc5503/`](../sim/
 its design and the a2mega port history are in
 `boards/a2mega/docs/ensoniq_ddr3_pipelined_design.md`.
 On the a2p25 the DOC's HyperRAM port must be the arbiter's highest priority and runs through
-[`doc_fetch_cache`](../hdl/sound/doc_fetch_cache.sv); the per-frame LATE counter the ESP32
+[`doc_fetch_cache_ram`](../hdl/sound/doc_fetch_cache.sv) (the same word cache with its tags in
+the cache's block RAM, `DOC_CACHE_TAGS_IN_BSRAM` on `sound_glu`: 240 flops against 728 on a
+device with no distributed RAM); the per-frame LATE counter the ESP32
 firmware reads is the audio health metric (see
 `boards/a2p25/docs/RESOURCE_AUDIT.md`).
 
@@ -71,7 +73,23 @@ by coefficients passed from `top.sv` (`flt_rate`, `cx`/`cx0..2`, `cy0..2`); the 
 are the tuned configuration: flat to 8 kHz, −0.7 dB at 10 kHz, −4.9 dB at 15 kHz, −11 dB at
 20 kHz, −34 dB at 50 kHz (measured by [`sim/audio_out/run.sh`](../sim/audio_out/run.sh)).
 
-Two things to know about it:
+The **a2p25** runs the same response from a different structure,
+[`audio_out_dec`](../hdl/sound/audio_out_dec.sv), because `audio_out` on a GW5A took every DSP
+block of the GW5A-25 and 1,824 logic cells (see the notes below). `audio_out_dec` averages the
+54 MHz mix over 125 clocks (a running sum, no multiplier), then runs the same three poles at
+432 kHz, where 29-bit state and 23-bit constants are enough and there are 125 clocks per
+sample: one MULT12X12 and one accumulator do every product of both channels in turn, and the
+DC blocker is one more first-order section on the same datapath. No placement pins and no
+timing exceptions. [`sim/audio_out/run_dec.sh`](../sim/audio_out/run_dec.sh) checks the RTL
+bit-exact against a model of its arithmetic and measures it beside `audio_out`: within 0.1 dB
+to 30 kHz, silence reads exactly 0. Its constants are for 54 MHz / 125;
+[`sim/audio_out/design_dec.py`](../sim/audio_out/design_dec.py) derives them from
+`audio_out`'s coefficients and prints new ones for another rate. Its outputs change at 432 kHz,
+each channel at its own time, so the consumer must take one word per sample period itself (the
+a2p25's CDC mailbox does).
+
+Things to know about `audio_out` itself (the Tang Nano boards; no longer built on the a2p25):
+
 
 - **`flt_rate` is not the filter rate.** `audio_out`'s accumulator drops its increment on the
   cycle it fires, so the filter `ce` runs at `clk / (CLK_RATE / (2·flt_rate) + 1)`, not at
@@ -89,9 +107,10 @@ Two things to know about it:
   proof here, so that is what the filter uses: 16 DSP blocks and about 1,350 LUT/ALU.
   Every DSP block on the GW5A-25 is in one row (`DSP_R19[0..27]`); left unpinned, the filter's
   cells scattered along it and its adder chains displaced the DP channel-management cluster and
-  the HyperRAM PHY's edge flops, costing timing on unrelated clocks. `a2p25.cst` pins the 32
-  cells to `DSP_R19[11..26]` (the filter's own paths have a 3-cycle budget, so its placement is
-  free). A top that adds this filter on another GW5A should pin likewise.
+  the HyperRAM PHY's edge flops, costing timing on unrelated clocks. While the a2p25 used this
+  filter (2026-11-18 to 2026-12-29) `a2p25.cst` pinned the cells to `DSP_R19[11..26]` and
+  `a2p25.sdc` gave the filter's paths a 3-cycle budget. A top that adds this filter on another
+  GW5A should do likewise, or use `audio_out_dec`.
 - **The MULT12X12 cells are instantiated by name, not inferred** (`m_q_*` in `IIR_filter`,
   `m_r_*` in each `iir_filter_tap`, every register stage bypassed). Inferred `*` products get
   synthesizer-generated names that differ between Gowin versions (`q_h0_0_s0` in 1.9.12; the
@@ -106,8 +125,8 @@ Two things to know about it:
 Where it runs: the Tang Nano tops filter on the 27 MHz pixel clock after the CDC. The a2p25
 filters on **`clk_logic` ahead of the CDC**, so the band-limiting sees the full-rate sources
 (the 1-bit speaker, AY square waves, the DOC's per-oscillator steps) rather than the 48 kHz
-capture, where their aliases are already folded in; the filter's registers are all `ce`-enabled
-and `a2p25.sdc` gives them a 3-cycle multicycle path. The a2mega top still carries
+capture, where their aliases are already folded in; `audio_out_dec` is single-cycle logic with
+no timing exception and no placement pin. The a2mega top still carries
 `ENABLE_FILTER = 0` (unfiltered) until its deferred rebuild picks the same stage up.
 
 ## Clock-domain crossing & sample timing

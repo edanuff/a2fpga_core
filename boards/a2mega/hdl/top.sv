@@ -47,6 +47,12 @@ module top #(
     parameter bit HDD_ENABLE = `A2_FEATURE_HDD,
     parameter bit [7:0] HDD_ID = 6,
 
+    // Microsoft Z80 SoftCard: a DMA bus master (hdl/softcard/z80_softcard.sv)
+    parameter bit Z80_SOFTCARD_ENABLE = `A2_FEATURE_Z80_SOFTCARD,
+    parameter bit [7:0] Z80_SOFTCARD_ID = 8,
+    parameter bit Z80_SOFTCARD_INT_ENABLE = 0,   // SoftCard switch S1-4: /IRQ reaches the Z80's /INT
+    parameter bit Z80_SOFTCARD_NMI_ENABLE = 0,   // SoftCard switch S1-3: /NMI reaches the Z80's /NMI
+
     parameter bit ENSONIQ_ENABLE = `A2_FEATURE_ENSONIQ,
     parameter bit ENSONIQ_MONO_MIX = 0, // If true, mono mix is used instead of stereo
 
@@ -67,7 +73,7 @@ module top #(
     // A2 signals
     output a2_bus_oe,
 
-    input  a2_rw_n,
+    inout  a2_rw_n,     // driven only by the Z80 SoftCard while it holds /DMA
     input  a2_inh_n,
     input  a2_reset_n,
     // 1.0a5: BUS_PWR_ACTIVE (ball V19) — U8 TLV803 on the slot's 5 V rail,
@@ -75,9 +81,9 @@ module top #(
     // a2_bus_oe to the transceivers only then. On 1.0a3 the ball has no net
     // and its .cst pulls it up, so the core behaves as before (always "on").
     input  bus_pwr_active,
-    input  a2_rdy_n,
-    output a2_irq_n,
-    input  a2_dma_n,
+    inout  a2_rdy_n,    // pulled low only by the Z80 SoftCard
+    inout  a2_irq_n,       // open drain; read back so the Z80 SoftCard sees every card's /IRQ
+    inout  a2_dma_n,    // pulled low only by the Z80 SoftCard
     input  a2_nmi_n,
     input  a2_mb20,
     input  a2_sync_n,
@@ -92,7 +98,7 @@ module top #(
     input  a2_7M,
 
     output a2_a_dir,
-    input [15:0] a2_a,
+    inout [15:0] a2_a,  // driven only by the Z80 SoftCard while it holds /DMA
 
     output a2_d_dir,
     inout [7:0] a2_d,
@@ -387,7 +393,60 @@ module top #(
 
     // Address bus is input-only unless performing DMA
     // 0 = from Apple II bus to FPGA, 1 = from FPGA to Apple II bus
-    assign a2_a_dir  = 1'b0;
+    // The one bus master is the Z80 SoftCard: in a cycle it holds /DMA it
+    // turns the address transceivers round and drives address and R/W, and
+    // it holds RDY low for as long as the Z80 has the machine. Without the
+    // card in the profile the four ports are plain inputs, as before.
+    wire        z80_dma_n_w;
+    wire        z80_rdy_n_w;
+    wire        z80_addr_dir_w;
+    wire        z80_addr_oe_w;
+    wire [15:0] z80_addr_w;
+    wire        z80_rw_n_w;
+    wire        z80_data_oe_w;
+    wire [1:0] z80_sw_w;   // SoftCard interrupt switches from the coprocessor: {S1-3 /NMI, S1-4 /IRQ}
+    wire [7:0]  z80_d_w;
+
+    wire [15:0] a2_a_in_w;
+    wire        a2_rw_n_in_w;
+    wire        a2_dma_n_in_w;
+    wire        a2_rdy_n_in_w;
+
+    generate if (Z80_SOFTCARD_ENABLE) begin : g_bus_master
+        assign a2_a_dir = z80_addr_dir_w;
+        IOBUF a2_a_iobuf[15:0] (
+            .O  (a2_a_in_w),
+            .IO (a2_a),
+            .I  (z80_addr_w),
+            .OEN(!z80_addr_oe_w)
+        );
+        // R/W, /DMA and RDY reach the bus through the LSF0108. R/W is driven
+        // both ways while the card has the bus; /DMA and RDY are open drain.
+        IOBUF a2_rw_n_iobuf (
+            .O  (a2_rw_n_in_w),
+            .IO (a2_rw_n),
+            .I  (z80_rw_n_w),
+            .OEN(!z80_addr_oe_w)
+        );
+        IOBUF a2_dma_n_iobuf (
+            .O  (a2_dma_n_in_w),
+            .IO (a2_dma_n),
+            .I  (1'b0),
+            .OEN(z80_dma_n_w)
+        );
+        IOBUF a2_rdy_n_iobuf (
+            .O  (a2_rdy_n_in_w),
+            .IO (a2_rdy_n),
+            .I  (1'b0),
+            .OEN(z80_rdy_n_w)
+        );
+    end else begin : g_no_bus_master
+        assign a2_a_dir = 1'b0;
+        assign a2_a_in_w = a2_a;
+        assign a2_rw_n_in_w = a2_rw_n;
+        assign a2_dma_n_in_w = a2_dma_n;
+        assign a2_rdy_n_in_w = a2_rdy_n;
+    end endgenerate
 
     // data and address latches on input
 
@@ -482,13 +541,13 @@ module top #(
 
         .a2bus_if(a2bus_if),
 
-        .a2_a_i(a2_a),
+        .a2_a_i(a2_a_in_w),
         .a2_d_i(a2_d_buf_w),
-        .a2_rw_n_i(a2_rw_n),
+        .a2_rw_n_i(a2_rw_n_in_w),
         
         .a2_inh_n(a2_inh_n),
-        .a2_rdy_n(a2_rdy_n),
-        .a2_dma_n(a2_dma_n),
+        .a2_rdy_n(a2_rdy_n_in_w),
+        .a2_dma_n(a2_dma_n_in_w),
         .a2_nmi_n(a2_nmi_n),
         .a2_reset_n(a2_reset_n),
         .a2_mb20(a2_mb20),
@@ -635,7 +694,19 @@ module top #(
     localparam SHADOW_READ_PORT  = 1;
     localparam SHADOW_WRITE_PORT = 2;
     localparam GLU_MEM_PORT      = 3;
+    // Line-fetch deadline boost (2026-12-27, the 8-line-stale fragments
+    // under a game's compiled tile routines in FAST mode: column-major
+    // 16-bit stores, which the apple_memory coalescing cannot merge, at one
+    // memory transaction per bus cycle). While the fetch is within this
+    // many lines of the display, framebuffer_1080p raises fetch_urgent_o,
+    // stops standing aside for the pixel-write FIFO, and u_hr_ports picks
+    // the FB read ahead of the FB write. It stays BELOW the shadow and GLU
+    // writes: lifted over the shadow writes as well it cured the rows just
+    // the same but the shadow write FIFO overflowed (a dropped screen byte
+    // is permanent). Bench: boards/a2mega/hdl/memory/sim/run_fb_starve_sim.sh.
+    localparam FB_URGENT_LEAD    = 2;
 `else
+    localparam FB_URGENT_LEAD    = 0;   // DDR3 spine: unchanged
     localparam SHADOW_READ_PORT  = 0;
     localparam SHADOW_WRITE_PORT = 1;
     localparam DOC_MEM_PORT      = 2;
@@ -645,6 +716,7 @@ module top #(
     localparam FB_READ_PORT    = 5;
     localparam DBG_MEM_PORT      = 6;
     localparam NUM_DDR3_PORTS    = 7;
+    wire fb_fetch_urgent_w;     // framebuffer_1080p fetch_urgent_o (FB_URGENT_LEAD)
 
     // DDR3 memory map — word address offsets (32-bit word addressing)
     // Applied per-port inside ddr3_ports via PORT_BASE_ADDR parameter.
@@ -875,9 +947,10 @@ module top #(
         .apple_b_o(apple_fb_b_w),
         .apple_active_o(apple_fb_active_w),
 
-        .ssp_r_i(rgb_r_w),
-        .ssp_g_i(rgb_g_w),
-        .ssp_b_i(rgb_b_w),
+        // the SuperSprite mix, except under the ESP32 menu (Apple plane only)
+        .ssp_r_i(video_control_if.enable ? apple_fb_r_w : rgb_r_w),
+        .ssp_g_i(video_control_if.enable ? apple_fb_g_w : rgb_g_w),
+        .ssp_b_i(video_control_if.enable ? apple_fb_b_w : rgb_b_w),
         .ssp_active_i(1'b1)
     );
 
@@ -1370,11 +1443,41 @@ module top #(
         .dbg_portb_last_wdata()
     );
 
+    // Z80 SoftCard
+
+    z80_softcard #(
+        .ENABLE(Z80_SOFTCARD_ENABLE),
+        .ID(Z80_SOFTCARD_ID),
+        .INT_ENABLE(Z80_SOFTCARD_INT_ENABLE),
+        .NMI_ENABLE(Z80_SOFTCARD_NMI_ENABLE)
+    ) z80_softcard (
+        .a2bus_if(a2bus_if),
+        .slot_if(slot_if),
+        .a2_d_i(a2_d_buf_w),
+        .dma_n_o(z80_dma_n_w),
+        .rdy_n_o(z80_rdy_n_w),
+        .addr_dir_o(z80_addr_dir_w),
+        .addr_oe_o(z80_addr_oe_w),
+        .addr_o(z80_addr_w),
+        .rw_n_o(z80_rw_n_w),
+        .data_oe_o(z80_data_oe_w),
+        .data_o(z80_d_w),
+        // the slot's /IRQ as wired-AND on the bus (physical cards and, with
+        // IRQ_OUT_ENABLE, this FPGA's own), and this FPGA's own directly
+        .irq_n_i(a2_irq_n && irq_n_w),
+        .nmi_n_i(a2_nmi_n),
+        .int_en_i(z80_sw_w[0]),
+        .nmi_en_i(z80_sw_w[1]),
+        .read_tap_i(4'd0),
+        .z80_active_o()
+    );
+
     // Data output
 
-    assign data_out_en_w = ssp_rd || mb_rd || ssc_rd || u2_rd || diskii_rd || hdd_rd;
+    assign data_out_en_w = ssp_rd || mb_rd || ssc_rd || u2_rd || diskii_rd || hdd_rd || z80_data_oe_w;
 
-    assign data_out_w = ssc_rd ? ssc_d_w :
+    assign data_out_w = z80_data_oe_w ? z80_d_w :
+        ssc_rd ? ssc_d_w :
         ssp_rd ? ssp_d_w :
         mb_rd ? mb_d_w :
         u2_rd ? u2_d_w :
@@ -1542,7 +1645,7 @@ module top #(
     wire [17:0] vdp_border_rgb666_w = {vdp_border_r_w, 2'b00,
                                         vdp_border_g_w, 2'b00,
                                         vdp_border_b_w, 2'b00};
-    wire [17:0] border_rgb666_w = vdp_border_active_w ? vdp_border_rgb666_w : apple_border_rgb666_w;
+    wire [17:0] border_rgb666_w = (vdp_border_active_w && !video_control_if.enable) ? vdp_border_rgb666_w : apple_border_rgb666_w;
 
     wire init_calib_complete_w;   // the memory spine is initialised (DDR3 IP calibrated / HyperRAM controller up)
     wire ddr_rst_w;               // the memory spine's reset (from the DDR3 IP / the HyperRAM reset sync)
@@ -1856,11 +1959,16 @@ module top #(
         .NUM_PORTS        (NUM_DDR3_PORTS),
         .PORT_BASE_ADDR   (HR_PORT_BASES_7),
         .PORT_BURST_WORDS (HR_PORT_BURSTS_7),
-        .WIDE_WR_PORT     (FB_WRITE_PORT)
+        .WIDE_WR_PORT     (FB_WRITE_PORT),
+        // up to four queued pixel-write requests (16 words) per transaction:
+        // 34 % of the spine for the pixel writes became 20 % (2026-12-27)
+        .WIDE_MERGE       (4),
+        .BOOST_ABOVE      (FB_WRITE_PORT)
     ) u_hr_ports (
         .clk (clk_logic_w), .rst_n (hr_rst_n_w),
         .ports (ddr3_mem_ports),
         .wide_wr_data_hi (fb_wide_data_hi_w),
+        .boost (7'(fb_fetch_urgent_w) << FB_READ_PORT),
         .hr_ready (hr_ready_w), .hr_init_done (hr_init_done_w),
         .hr_req (hr_req_w), .hr_we (hr_we_w), .hr_addr (hr_addr_w), .hr_len (hr_len_w),
         .hr_wdata (hr_wdata_w), .hr_wbe (hr_wbe_w),
@@ -1923,7 +2031,8 @@ module top #(
     framebuffer_1080p #(
         .COLOR_BITS(18),
         .FB_READ_BURST_WORDS(8),
-        .TEST_PATTERN(0)
+        .TEST_PATTERN(0),
+        .FETCH_URGENT_LEAD(FB_URGENT_LEAD)
     ) u_framebuffer (
         .clk              (clk_logic_w),
         .clk_pixel        (clk_pixel_w),
@@ -1967,6 +2076,7 @@ module top #(
         .dbg_line_lag_max_o      (fb_dbg_line_lag_max_w),
         .dbg_ready_phase_err_o   (fb_dbg_ready_phase_err_w),
         .fetch_active_o          (fb_fetch_active_w),
+        .fetch_urgent_o          (fb_fetch_urgent_w),
         .dbg_vsync_raw_o         (),
         .dbg_frame_start_accept_o(),
         .dbg_frame_start_reject_o(),
@@ -2674,6 +2784,7 @@ module top #(
         .HDD_WIDE(1),             // 24-bit HDD block numbers for the SmartPort card
         .HDD_UNITS(4),
         .HDD_ACK_TAG(1),          // a late acknowledge cannot complete another request
+        .Z80_SOFTCARD(Z80_SOFTCARD_ENABLE),   // CAP0 bit 5: the slot menu offers the card
 `ifdef A2MEGA_OSD_VIDEO_BANK
         .OSD_RD_PIPE(0)
 `else
@@ -2753,6 +2864,8 @@ module top #(
         .dbg_doc_fdrop_i(doc_dbg_fetch_drop_w),
         .dbg_aud_i(aud_cdc_dbg_w),
         .aud_ctl_o(aud_ctl_w),
+        .z80_sw_o(z80_sw_w),
+        .z80_tap_o(),
         .ddr3_reinit_tgl_o(ddr3_reinit_tgl_w),
 
         .gs_ctrl_o(gs_ctrl_w),
@@ -2793,7 +2906,8 @@ module top #(
     // IIgs CPU-socket 65C816 (drop-in iteration) - 138B builds only
     // =========================================================================
 `ifdef GS_SOCKET
-    // Sequencer clock: a ~110 MHz PLL of its own (gowin_gs_pll), so the
+    // Sequencer clock: a PLL of its own (the S6 socket build: gowin_gs_pll,
+    // ~110 MHz; with the accelerator: gowin_acc_pll, below), so the
     // socket adds nothing to clk100, whose AUX ladder sits on the timing
     // knife edge (sharing clk100 cost a roll: AUX at -1.07 ns).  The die's 8
     // PRIMARY clock nets are then all taken and the fabric-routed PHI2 clock
@@ -2803,19 +2917,43 @@ module top #(
 `ifdef A2MEGA_GS_ACCEL
     // =================================================================
     // S7: the in-socket 65C816 accelerator (hdl/twgs/gs_accel.sv), as the
-    // accelerator-only build (hdl/accel_only/accel_only_top.sv) wires it,
+    // accelerator-only build wired it (hdl/accel_only/accel_only_top.sv,
+    // removed 2026-12-06),
     // with the DDR3 as ITS memory: the expansion banks 02-7F and the copy
     // of the Mega II's RAM behind the near memory, through a two-port
     // ddr3_ports of its own on the DDR3 IP (port 1 idle). The slot-side
-    // spine (framebuffer, shadow, DOC) is on the PSRAM. Clock 105 MHz
-    // (gowin_acc_pll): 110 did not hold with the DDR3 (scoping 10.7).
+    // spine (framebuffer, shadow, DOC) is on the PSRAM.
+    //
+    // Clock (gowin_acc_pll): 50 MHz * GS_CLK_MDIV / 10, two clks a step.
+    // The default is 115 MHz (57.5 MHz steps), the rate of the builds from
+    // 2026-12-30; every build from 2026-11-13 to then ran at 105 MHz.  115 is
+    // a rate for the tool's commercial-grade delay data (GowinIDE V1.9.12.02
+    // and later, junction 0-85 C, core >= 0.873 V:
+    // docs/gs_socket_s7_accel_only_build.md, sections 3s, 3t) and not for the
+    // industrial-grade figures the older tools used for this part.
+    // A2MEGA_GS_ACCEL_120 is 120 MHz (60 MHz steps).  It does not close in
+    // every placement, so it is built by tools/build120.sh, which makes the
+    // project's 120 MHz variant (this define and the period in the SDC),
+    // places it until a placement holds 0.5 ns on every clock, and checks
+    // that one; do not set the define by hand for a build that ships.
+    // The lower rates stay as defines for a fall-back: one line in
+    // hdl/a2mega_138b_defines.v and no other edit.  The project's SDC carries
+    // the 115 MHz period, which over-constrains them.
     // =================================================================
     wire clk_gs_w, gs_pll_lock_w;
 `ifdef A2MEGA_GS_ACCEL_100
-    gowin_acc_pll #(.MDIV(20)) i_gs_pll (.lock(gs_pll_lock_w), .clkout(clk_gs_w), .clkin(clk));   // 100 MHz (50 MHz steps)
+    localparam int GS_CLK_MDIV = 20;   // 100 MHz (50 MHz steps)
+`elsif A2MEGA_GS_ACCEL_105
+    localparam int GS_CLK_MDIV = 21;   // 105 MHz (52.5 MHz steps)
+`elsif A2MEGA_GS_ACCEL_110
+    localparam int GS_CLK_MDIV = 22;   // 110 MHz (55 MHz steps)
+`elsif A2MEGA_GS_ACCEL_120
+    localparam int GS_CLK_MDIV = 24;   // 120 MHz (60 MHz steps): tools/build120.sh
 `else
-    gowin_acc_pll i_gs_pll (.lock(gs_pll_lock_w), .clkout(clk_gs_w), .clkin(clk));   // 105 MHz
+    localparam int GS_CLK_MDIV = 23;   // 115 MHz (57.5 MHz steps)
 `endif
+    localparam int GS_CLK_KHZ  = 5000 * GS_CLK_MDIV;
+    gowin_acc_pll #(.MDIV(GS_CLK_MDIV)) i_gs_pll (.lock(gs_pll_lock_w), .clkout(clk_gs_w), .clkin(clk));
 
     // control: connector (clk_logic) -> accelerator domain, quasi-static, two flops
     reg [7:0]  gs_ctrl_s0, gs_ctrl_s1;
@@ -2872,12 +3010,15 @@ module top #(
 `ifdef A2MEGA_GS_ACCEL_FAR_BRAM
     localparam bit ACC_FAR_DDR  = 1'b0;   // both far memories in block RAM (128 blocks): the ROM image and banks 00/01,
     localparam bit ACC_ROM_BRAM = 1'b0;   // as the accelerator-only card; only the expansion banks and E0/E1 on the DDR3
+    localparam bit ACC_ROM_SPLIT = 1'b1;  // ... and a ROM 3's banks FC/FD (at FC0000): its banks FE/FF in the image's 64 blocks
 `elsif A2MEGA_GS_ACCEL_ROM_BRAM
     localparam bit ACC_FAR_DDR  = 1'b1;
     localparam bit ACC_ROM_BRAM = 1'b1;   // the ROM image in block RAM (64 blocks); banks 00/01 on the DDR3
+    localparam bit ACC_ROM_SPLIT = 1'b0;  // (a ROM 3's banks FC/FD are socket cycles in this build)
 `else
     localparam bit ACC_FAR_DDR  = 1'b1;
     localparam bit ACC_ROM_BRAM = 1'b0;   // the ROM image on the DDR3 too (FAR_DDR whole)
+    localparam bit ACC_ROM_SPLIT = 1'b0;
 `endif
     wire        xm_req_w, xm_we_w;
     wire [23:0] xm_addr_w;
@@ -2925,7 +3066,7 @@ module top #(
     // FAR_DDR: banks 00/01 and the ROM image are on the DDR3 too (no block-RAM far
     // memories): the accelerator's 157 blocks become ~30 and it can be placed as one
     // cluster beside its memory (docs/a2mega_psram_accel_placement.md, proposal 1).
-    gs_accel #(.EXP_DDR(1'b1), .EXP_BANKS(126), .NEAR_KW(9), .NEAR_LINE(ACC_LINE), .SLOW_COPY(ACC_LINE), .FAR_DDR(ACC_FAR_DDR), .ROM_BRAM(ACC_ROM_BRAM), .TRACE(1'b0)) u_acc (
+    gs_accel #(.CLK_KHZ(GS_CLK_KHZ), .EXP_DDR(1'b1), .EXP_BANKS(126), .NEAR_KW(9), .NEAR_LINE(ACC_LINE), .SLOW_COPY(ACC_LINE), .FAR_DDR(ACC_FAR_DDR), .ROM_BRAM(ACC_ROM_BRAM), .ROM_SPLIT(ACC_ROM_SPLIT), .TRACE(1'b0)) u_acc (
         .exp_ready_i(calib_g1), .m_req_o(xm_req_w), .m_ready_i(acc_mem_ports[0].available), .m_we_o(xm_we_w),
         .m_addr_o(xm_addr_w), .m_wdata_o(xm_wdata_w), .m_rvalid_i(xm_rv_r), .m_rdata_i(xm_line_r),
         .clk(clk_gs_w), .rst_n(device_reset_n_w & gs_pll_lock_w),
@@ -2985,7 +3126,7 @@ module top #(
     always @(posedge clk_logic_w) begin
         // STATUS bits 1:0 carry the SLOT-side /DMA and /RDY levels, as the S6 block
         gs_tele_s0 <= {acc_last_w, acc_high_w, acc_per_w, {acc_mode_w, 8'h5A}, acc_verify_w, acc_be_w, acc_stall_w,
-                       acc_cycle_w, acc_status_w[7:2], a2_dma_n, a2_rdy_n};
+                       acc_cycle_w, acc_status_w[7:2], a2_dma_n_in_w, a2_rdy_n_in_w};
         gs_tele_s1 <= gs_tele_s0;
         gs_word_s0 <= acc_word_w;     gs_word_s1 <= gs_word_s0;
         gs_flags_s0 <= acc_flags_w;   gs_flags_s1 <= gs_flags_s0;
@@ -3056,7 +3197,7 @@ module top #(
         // STATUS bits 1:0 carry the SLOT-side /DMA and /RDY levels so the FPI's
         // BE/RDY handshake can be matched against what the slots are asserting.
         gs_tele_s0 <= {gs_last_w, gs_high_w, gs_per_w, gs_hsmp_w, gs_hmis_w, gs_be_w, gs_stall_w, gs_cycle_w,
-                       gs_status_w[7:2], a2_dma_n, a2_rdy_n};
+                       gs_status_w[7:2], a2_dma_n_in_w, a2_rdy_n_in_w};
         gs_tele_s1 <= gs_tele_s0;
     end
     assign gs_tele_w = gs_tele_s1;

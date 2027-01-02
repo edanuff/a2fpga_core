@@ -124,5 +124,5 @@ set_multicycle_path 2 -hold  -from [get_pins {g_audio_flt.i_audio_out/IIR_filter
 // slot_sel mux makes it look as if it could: the 60K rolls charged it at
 // +0.41 reported and, before the port, at -0.41 (hdl/slots/slotmaker.sv,
 // the card_enable block in each card).
-set_false_path -from [get_regs {apple_bus/addr_r*}] -to [get_regs {hdd/card_enable* diskii/card_enable* uthernet2/card_enable* mockingboard/card_enable* supersprite/card_enable*}]
+set_false_path -from [get_regs {apple_bus/addr_cap_r*}] -to [get_regs {hdd/card_enable* diskii/card_enable* uthernet2/card_enable* mockingboard/card_enable* supersprite/card_enable*}]
 set_false_path -from [get_regs {apple_bus/gen_gs_detect.gs_detector_inst/gs_detected_o*}] -to [get_regs {hdd/card_enable* diskii/card_enable* uthernet2/card_enable* mockingboard/card_enable* supersprite/card_enable*}]

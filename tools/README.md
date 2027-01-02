@@ -62,6 +62,8 @@ so the directory-vs-filename mismatch (e.g. `a2n20v2-Enhanced` → `a2n20v2_enha
 handled for you; boards with several projects need `GPRJ=`. Use `DRY_RUN=1` to preview
 the command without running it. `build.sh` reports timing violations and fails if the
 build is not clean.
+With more than one a2mega/a2p25 on USB, set `USB_SERIAL=<serial>` (the card's ESP32 MAC as USB
+shows it): without it the loader takes the first ESP32 it finds.
 
 Claude Code users get the same workflows as the `/build` and `/flash` skills
 (`.claude/skills/`). The manual `gw_sh` invocation is documented below for reference.
@@ -116,9 +118,46 @@ project (by cwd, not by name), so a timed-out roll does not take its neighbours 
 The same script runs unchanged on a self-hosted runner or a rented box; the
 constraint there is Gowin's node-locked licence, not cores (see docs/ci.md).
 
+## Bench network tools
+
+### Test-pattern VNC server: `tools/vnc_test_server.py`
+
+A VNC server that shows an animated 320x200 test picture and nothing of the host's desktop
+(no password, standard-library Python). Point a IIgs VNC client at it (VNCview GS over
+Marinetti with the Uthernet II link layer) to exercise a card's Uthernet II and Super Hi-Res
+together: sustained TCP receive while the screen is redrawn.
+
+```bash
+python3 tools/vnc_test_server.py            # port 5900, 5 frames/s
+```
+
+It logs each client's pixel format and requests and a running total. A correct picture is
+eight colour bars, a checkered band, a grey ramp and a moving striped block; the reference
+figures (2026-12-31, ROM 03 IIgs, a2p25) are a full picture in about 4 s and 2-3 updates/s.
+
 ## Command Line Synthesis with gw_sh
 
 The Gowin EDA includes a Tcl-based command line tool called `gw_sh` that can be used to run synthesis and place & route without opening the GUI.
+
+
+### The a2mega's 120 MHz accelerator build: `tools/build120.sh`
+
+The a2mega 138K core's accelerator runs at 115 MHz (57.5 MHz steps) by default, which
+closes timing in every placement. 120 MHz (60 MHz steps) closes in about nine of ten, so
+it is not the default and is built only through this script, which makes the project's
+120 MHz variant, places it in batches of three, and keeps a placement only if it has no
+hold violation, 0.5 ns of setup margin on every clock and a passing
+`tools/gs_accel_netlist_check.py`:
+
+```bash
+tools/build120.sh -o <a directory to keep>     # artifact/a2mega_138B_120.fs + BUILD120.txt
+```
+
+It needs a clean tree (or `ALLOW_DIRTY=1`, and the record then says the build is not
+shippable) and GowinIDE V1.9.12.02 or later. Exit 0 with an artifact, 1 when no placement
+of three batches passed. It touches nothing under `boards/a2mega/impl/` and flashes
+nothing: flash the artifact with `GPRJ=`/`FS=` as for any other image. Fork notes:
+`boards/a2mega/docs/gs_socket_s7_accel_only_build.md`, section 3t.
 
 ### Location
 

@@ -18,7 +18,15 @@
 // rows must have the same left edge.
 `timescale 1ns / 1ps
 
-module tb_mode_switch;
+// Raster: the a2p25's 2080 x 1111 at 135 MHz by default. Others with
+//   -GH_TOT=2088 -GPIX_HALF_PS=3601              (a2p25, 138.857 MHz)
+//   -GH_TOT=2200 -GV_TOT=1125 -GTRK_X=2048 -GPIX_HALF_PS=3367   (a2mega, CEA)
+module tb_mode_switch #(
+    parameter int H_TOT = 2080,
+    parameter int V_TOT = 1111,
+    parameter int TRK_X = 1984,
+    parameter int PIX_HALF_PS = 3704
+);
     localparam NP = 7;
     localparam LINE_CLKS = 3429;    // 63.5 us at 54 MHz
     localparam PH = 4;
@@ -26,7 +34,7 @@ module tb_mode_switch;
     logic clk = 1'b0;
     always #9.259 clk = ~clk;
     logic clk_pixel = 1'b0;
-    always #3.367 clk_pixel = ~clk_pixel;      // 148.5 MHz
+    always #(PIX_HALF_PS / 1000.0) clk_pixel = ~clk_pixel;
     logic rst_n = 1'b0;
 
     mem_port_if #(.PORT_ADDR_WIDTH(21), .DATA_WIDTH(32), .DQM_WIDTH(4), .PORT_OUTPUT_WIDTH(32))
@@ -57,6 +65,7 @@ module tb_mode_switch;
         .clk (clk), .rst_n (rst_n),
         .ports (ports),
         .wide_wr_data_hi (fb_wide_hi),
+        .boost ('0),
         .hr_ready (hr_ready), .hr_init_done (hr_init_done),
         .hr_req (hr_req), .hr_we (hr_we), .hr_addr (hr_addr), .hr_len (hr_len),
         .hr_wdata (hr_wdata), .hr_wbe (hr_wbe),
@@ -102,15 +111,16 @@ module tb_mode_switch;
     logic [11:0] cx = 12'd0;
     logic [10:0] cy = 11'd0;
     always @(posedge clk_pixel) begin
-        if (cx == 12'd2199) begin
+        if (cx == 12'(H_TOT - 1)) begin
             cx <= 12'd0;
-            cy <= (cy == 11'd1124) ? 11'd0 : cy + 11'd1;
+            cy <= (cy == 11'(V_TOT - 1)) ? 11'd0 : cy + 11'd1;
         end else
             cx <= cx + 12'd1;
     end
 
     wire [7:0] r_o, g_o, b_o;
-    framebuffer_1080p #(.COLOR_BITS(18), .FB_READ_BURST_WORDS(8), .LINE_BANKS(4), .TEST_PATTERN(0)) u_fb (
+    framebuffer_1080p #(.COLOR_BITS(18), .FB_READ_BURST_WORDS(8), .LINE_BANKS(4), .TEST_PATTERN(0),
+                        .HDMI_H_TOTAL(H_TOT), .HDMI_V_TOTAL(V_TOT), .TRK_ADVANCE_X(TRK_X)) u_fb (
         .clk (clk), .clk_pixel (clk_pixel), .rst_n (rst_n),
         .fb_vsync (fb_vsync), .fb_we (fb_we), .fb_data (fb_data),
         .fb_width (fb_width), .fb_height (fb_height),

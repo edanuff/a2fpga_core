@@ -65,13 +65,16 @@
 //    speculative memory read; only its address outputs are used.
 //
 module gs_mmu_replica #(
-    parameter bit ROM3 = 1'b0          // 0 = ROM 01 machine, 1 = ROM 3
+    parameter bit ROM3   = 1'b0,       // 1 = a ROM 3 machine whatever rom3_i says (benches)
+    parameter bit ROM_LO = 1'b1        // the card's ROM image holds banks FC/FD of a ROM 3 (gs_mmu_decode rom_lo)
 ) (
     input  logic        clk,
     input  logic        rst_n,
     input  logic        sw_reset_i,          // machine reset: switches to their reset state
 
     // configuration (quasi-static)
+    input  logic        rom3_i,              // the machine is a ROM 3 (gs_accel_romcopy: read from its ROM while the
+                                             // core is held; 0 = ROM 01, and what a card that has not read it assumes)
     input  logic        cxrom_local_i,       // serve internal $C100-$CFFF firmware locally
     input  logic [6:0]  exp_banks_i,         // expansion banks backed by the card
     input  logic        slow_copy_i,         // the card keeps a copy of Mega II RAM below $C000 (gs_mmu_decode)
@@ -139,6 +142,8 @@ module gs_mmu_replica #(
     logic       sel35;               // DISKREG ($C031) bit 6: no part of the map, kept for the speed rules
     logic [7:0] shadow, cyareg, sltromsel;
 
+    wire        rom3 = ROM3 | rom3_i;
+
     // ------------------------------------------------------------------ tracker
     wire [7:0]  cb = cyc_addr_i[23:16];
     wire [15:0] ca = cyc_addr_i[15:0];
@@ -195,7 +200,7 @@ module gs_mmu_replica #(
                     if (!ca[1]) page2 <= ca[0];
                     else        hires <= ca[0];
                 end
-                if (ca[7:0] == 8'h28 && !ROM3)                 // ROMBANK toggle (ROM 01)
+                if (ca[7:0] == 8'h28 && !rom3)                 // ROMBANK toggle (ROM 01)
                     rombank <= ~rombank;
                 if (ca[7:4] == 4'h8) begin                     // $C080-$C08F language card
                     lcram2 <= ~ca[3];
@@ -229,7 +234,7 @@ module gs_mmu_replica #(
     // ------------------------------------------------------------------ decode
     gs_mmu_decode u_decode (
         .bank_log(acc_addr_i[23:16]), .addr_log(acc_addr_i[15:0]),
-        .we(acc_we_i), .vpb_n(acc_vpb_n_i), .rom_select(~ROM3),
+        .we(acc_we_i), .vpb_n(acc_vpb_n_i), .rom_select(~rom3), .rom_lo(ROM_LO),
         .LCRAM2(lcram2), .RDROM(rdrom), .LC_WE(lc_we), .shadow(shadow),
         .ALTZP(altzp), .RAMRD(ramrd), .RAMWRT(ramwrt), .STORE80(store80),
         .PAGE2(page2), .HIRES_MODE(hires), .bank_latch(bank_latch),
@@ -250,7 +255,7 @@ module gs_mmu_replica #(
     // (the cheap view only: everything else of this instance is unconnected)
     gs_mmu_decode u_decode_f (
         .bank_log(acc_faddr_i[23:16]), .addr_log(acc_faddr_i[15:0]),
-        .we(acc_we_i), .vpb_n(acc_vpb_n_i), .rom_select(~ROM3),
+        .we(acc_we_i), .vpb_n(acc_vpb_n_i), .rom_select(~rom3), .rom_lo(ROM_LO),
         .LCRAM2(lcram2), .RDROM(rdrom), .LC_WE(lc_we), .shadow(shadow),
         .ALTZP(altzp), .RAMRD(ramrd), .RAMWRT(ramwrt), .STORE80(store80),
         .PAGE2(page2), .HIRES_MODE(hires), .bank_latch(bank_latch),
@@ -272,7 +277,7 @@ module gs_mmu_replica #(
     // ------------------------------------------------------------------ prefetch translation
     gs_mmu_decode u_decode_pf (
         .bank_log(pf_addr_i[23:16]), .addr_log(pf_addr_i[15:0]),
-        .we(1'b0), .vpb_n(1'b1), .rom_select(~ROM3),
+        .we(1'b0), .vpb_n(1'b1), .rom_select(~rom3), .rom_lo(ROM_LO),
         .LCRAM2(lcram2), .RDROM(rdrom), .LC_WE(lc_we), .shadow(shadow),
         .ALTZP(altzp), .RAMRD(ramrd), .RAMWRT(ramwrt), .STORE80(store80),
         .PAGE2(page2), .HIRES_MODE(hires), .bank_latch(bank_latch),
@@ -291,7 +296,7 @@ module gs_mmu_replica #(
 
     gs_mmu_decode u_decode_pfw (
         .bank_log(pf_addr_i[23:16]), .addr_log(pf_addr_i[15:0]),
-        .we(1'b1), .vpb_n(1'b1), .rom_select(~ROM3),
+        .we(1'b1), .vpb_n(1'b1), .rom_select(~rom3), .rom_lo(ROM_LO),
         .LCRAM2(lcram2), .RDROM(rdrom), .LC_WE(lc_we), .shadow(shadow),
         .ALTZP(altzp), .RAMRD(ramrd), .RAMWRT(ramwrt), .STORE80(store80),
         .PAGE2(page2), .HIRES_MODE(hires), .bank_latch(bank_latch),

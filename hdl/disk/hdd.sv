@@ -65,7 +65,15 @@ module HDD #(
     // 2^ACK_TIMEOUT_BITS cycles of clk_logic (27 = 2.5 s, 31 = 40 s at 54 MHz).
     // It has to outlast the slowest storage: a cheap USB stick was measured
     // holding single block writes for 6-7 s (a2mega, 2026-12-16).
-    parameter int ACK_TIMEOUT_BITS = 27
+    parameter int ACK_TIMEOUT_BITS = 27,
+    // 1: the card has no sector buffer and no copy step. The one 512-byte
+    // buffer lives behind ram_hdd_if (the ESP32 connector's HDD_DIRECT block),
+    // used as a byte port: addr[8:0] = the 6502's buffer pointer, wr = a
+    // NEXTBYTE store, q[7:0] = the NEXTBYTE read data one cycle after the
+    // address. The MCU reads and writes that same buffer while a request is
+    // pending, so READ completes on the acknowledge and WRITE raises its
+    // request at once. 0: own buffer, copied to and from a 32-bit window.
+    parameter bit DIRECT_BUF = 1'b0
 ) (
     a2bus_if.slave a2bus_if,
     slot_if.card slot_if,
@@ -199,9 +207,8 @@ module HDD #(
     //   port A: CPU (NEXTBYTE reads continuously, writes on $C0s8 stores)
     //   port B: FSM (fill on READ, drain on WRITE) -- only while busy
     // -------------------------------------------------------------------
-    reg [7:0] buf_mem[0:511];
-    reg [7:0] buf_cpu_q_r;
-    reg [7:0] buf_fsm_q_r;
+    wire [7:0] buf_cpu_q_r;
+    wire [7:0] buf_fsm_q_r;
 
     wire       cpu_buf_wr_w = card_dev_sel && !a2bus_if.rw_n &&
                               (a2bus_if.addr[3:0] == 4'h8) && !busy_r;
@@ -213,19 +220,30 @@ module HDD #(
     // NORMAL write mode (q holds during a write): Gowin DPB does not support
     // read-before-write (WRITE_MODE 2'b10), and neither port ever needs the
     // read value on a cycle it writes.
-    always @(posedge a2bus_if.clk_logic) begin : buf_port_cpu
-        if (cpu_buf_wr_w)
-            buf_mem[sec_addr_r] <= a2bus_if.data;
-        else
-            buf_cpu_q_r <= buf_mem[sec_addr_r];
-    end
+    generate if (!DIRECT_BUF) begin : g_own_buf
+        reg [7:0] buf_mem[0:511];
+        reg [7:0] cpu_q_r;
+        reg [7:0] fsm_q_r;
+        always @(posedge a2bus_if.clk_logic) begin : buf_port_cpu
+            if (cpu_buf_wr_w)
+                buf_mem[sec_addr_r] <= a2bus_if.data;
+            else
+                cpu_q_r <= buf_mem[sec_addr_r];
+        end
 
-    always @(posedge a2bus_if.clk_logic) begin : buf_port_fsm
-        if (fsm_we_r)
-            buf_mem[fsm_addr_r] <= fsm_wdata_r;
-        else
-            buf_fsm_q_r <= buf_mem[fsm_addr_r];
-    end
+        always @(posedge a2bus_if.clk_logic) begin : buf_port_fsm
+            if (fsm_we_r)
+                buf_mem[fsm_addr_r] <= fsm_wdata_r;
+            else
+                fsm_q_r <= buf_mem[fsm_addr_r];
+        end
+        assign buf_cpu_q_r = cpu_q_r;
+        assign buf_fsm_q_r = fsm_q_r;
+    end else begin : g_direct_buf
+        // the buffer is the far end of ram_hdd_if (same write-else-read port)
+        assign buf_cpu_q_r = ram_hdd_if.q[7:0];
+        assign buf_fsm_q_r = 8'h00;
+    end endgenerate
 
     // -------------------------------------------------------------------
     // CPU register interface
@@ -375,14 +393,15 @@ module HDD #(
     // GS/OS directory blocks came back shifted by 4 bytes after a reboot
     // (field failure 2026-11-13, BENCHMARKv5.2mg; bench sim/disk/). Reads
     // are unaffected: ST_FILL_ISSUE does not advance word_cnt_r.
-    assign ram_hdd_if.addr    = {13'b0, req_unit_r[0], ram_wr_r ? wr_word_r : word_cnt_r};
-    assign ram_hdd_if.data    = word_r;
+    reg ram_rd_r, ram_wr_r;
+    assign ram_hdd_if.addr    = DIRECT_BUF ? {12'b0, sec_addr_r}
+                                           : {13'b0, req_unit_r[0], ram_wr_r ? wr_word_r : word_cnt_r};
+    assign ram_hdd_if.data    = DIRECT_BUF ? {24'b0, a2bus_if.data} : word_r;
     assign ram_hdd_if.byte_en = 4'b1111;
     assign ram_hdd_if.burst   = 1'b0;
 
-    reg ram_rd_r, ram_wr_r;
-    assign ram_hdd_if.rd = ram_rd_r;
-    assign ram_hdd_if.wr = ram_wr_r;
+    assign ram_hdd_if.rd = DIRECT_BUF ? 1'b0         : ram_rd_r;
+    assign ram_hdd_if.wr = DIRECT_BUF ? cpu_buf_wr_w : ram_wr_r;
 
     always @(posedge a2bus_if.clk_logic or negedge a2bus_if.system_reset_n) begin : service
         if (!a2bus_if.system_reset_n) begin
@@ -436,6 +455,11 @@ module HDD #(
                                     err_r <= 1'b1; result_r <= absent_code_w;
                                 end else if (vol_readonly_w) begin
                                     err_r <= 1'b1; result_r <= PRODOS_PROTECT;
+                                end else if (DIRECT_BUF) begin
+                                    // the MCU reads the buffer itself
+                                    busy_r   <= 1'b1;
+                                    vol_wr_r <= 1'b1;
+                                    state_r  <= ST_WR_ACK;
                                 end else begin
                                     busy_r     <= 1'b1;
                                     fsm_addr_r <= 9'd0;
@@ -461,7 +485,14 @@ module HDD #(
                 // ---- READ: wait for the BL616 to load the block ----
                 ST_RD_ACK: begin
                     timeout_r <= timeout_r + 1'b1;
-                    if (req_ack_w) begin
+                    if (req_ack_w && DIRECT_BUF) begin
+                        // the MCU wrote the block into the buffer itself
+                        vol_rd_r <= 1'b0;
+                        busy_r   <= 1'b0;
+                        err_r    <= 1'b0;
+                        result_r <= PRODOS_OK;
+                        state_r  <= ST_IDLE;
+                    end else if (req_ack_w) begin
                         vol_rd_r   <= 1'b0;
                         word_cnt_r <= 7'd0;
                         state_r    <= ST_FILL_ISSUE;

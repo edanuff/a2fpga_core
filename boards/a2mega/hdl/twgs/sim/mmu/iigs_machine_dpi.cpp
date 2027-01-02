@@ -71,7 +71,9 @@ int mach_class(int m, int addr, int we, int vpb_n)
 // 4 local_rom, bits 10:8 region
 // (bit 5: slow_only.  The card's copy of Mega II RAM - mach_slow - is part of the
 // question: whether it is kept, and whether its reads are the card's.)
-static bool g_slow_copy = false, g_slow_local = false;
+static bool g_slow_copy = false, g_slow_local = false, g_rom_hi_only = false;
+// (and whether its ROM image has room for a ROM 3's banks FC/FD: lo = 0, they are the socket's)
+void mach_rom_lo(int lo) { g_rom_hi_only = lo == 0; }
 void mach_slow(int copy, int local)
 {
     g_slow_copy = copy != 0;
@@ -85,6 +87,7 @@ int mach_ext(int m, int addr, int we, int vpb_n, int cxrom_local, int exp_banks)
     s.exp_banks = (uint8_t)exp_banks;
     s.slow_copy = g_slow_copy;
     s.slow_local = g_slow_local;
+    s.rom_hi_only = g_rom_hi_only;
     const Out o = ref_mmu(s);
     const Ext e = ref_ext(s, o);
     return (e.local ? 1 : 0) | (e.forward_write ? 2 : 0) | (e.side_effect ? 4 : 0) |

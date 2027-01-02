@@ -353,6 +353,15 @@ void w5100_poll(void)
     if (!pending) return;
 
     fpga_link_lock();
+    /* Clear the doorbell bits (write-1-to-clear) BEFORE reading Sn_CR, never
+     * after zeroing it. Software issues its next command as soon as it reads
+     * Sn_CR == 0; a clear that lands after that write wipes the new command's
+     * doorbell bit, and the command then sits in Sn_CR unserved until the
+     * software gives up on it (U2TEST "CARD" events, 2026-12-31: a2p25 //e
+     * and ROM 03 IIgs, more often on the faster machine). Cleared first, a
+     * command written at any later moment keeps its bit for the next poll;
+     * the worst case is one extra poll that finds Sn_CR already zero. */
+    fpga_reg_write(A2REG_U2_DOORBELL, pending);
     for (int n = 0; n < W5100_NUM_SOCKETS; n++) {
         if (!(pending & (1 << n))) continue;
         uint8_t cmd = w_rd8(W5100_S_BASE(n) + W5100_Sn_CR);
@@ -361,10 +370,10 @@ void w5100_poll(void)
         /* W5100 auto-clears Sn_CR once accepted */
         w_wr8(W5100_S_BASE(n) + W5100_Sn_CR, 0);
     }
-    /* Clear the serviced doorbell bits (write-1-to-clear) */
-    fpga_reg_write(A2REG_U2_DOORBELL, pending);
     fpga_link_unlock();
 }
+
+uint32_t w5100_rx_drop_full(void) { return g_drop_full; }
 
 bool w5100_macraw_active(void)
 {

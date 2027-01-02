@@ -1,15 +1,19 @@
-// The accelerator-only build's alternative sequencer clock: 105 MHz (52.5 MHz steps),
-// selected by ACC_CLK_105 in accel_only_defines.v; without it the build uses the S6
-// socket PLL (gowin_gs_pll, 110 MHz).
+// The accelerator's clock PLL (a2mega_138B.gprj, A2MEGA_GS_ACCEL): 50 MHz x MDIV / 10,
+// MDIV from top.sv's GS_CLK_MDIV - 23 (115 MHz, 57.5 MHz steps) since 2026-12-30, and
+// 22 / 21 / 20 as fall-backs (A2MEGA_GS_ACCEL_110 / _105 / _100).  It began as the
+// accelerator-only build's 105 MHz alternative to the S6 socket PLL (gowin_gs_pll,
+// 110 MHz).
 //
 // Derived MECHANICALLY from hdl/dp_test_138b/pll/gowin_gs_pll_mod.v (itself the
 // IDE-generated GW5AST-138B PLL MOD with the module name and ratio defparams
 // changed): the ONLY edits are the module name and MDIV_SEL (22 -> the parameter
-// MDIV: 21, or 20 for 100 MHz).
+// MDIV).
 //
 // GW5AST PLL envelope (PnR PA2078): PFD = FCLKIN/IDIV in 19..81.25 MHz,
-// VCO = FCLKIN*MDIV/IDIV in 650..1300 MHz.  Here PFD = 50 MHz, VCO = 50*21 =
-// 1050 MHz, /10 = 105.000 MHz (the management PLL is 50*20, the socket PLL 50*22).
+// VCO = FCLKIN*MDIV/IDIV in 650..1300 MHz.  Here PFD = 50 MHz and VCO = 50*MDIV:
+// 1150 MHz at MDIV 23, /10 = 115.000 MHz (MDIV 13..26 is inside the envelope; the
+// management PLL is 50*20, the socket PLL 50*22).  The module's default MDIV (21) is
+// not used: top.sv always passes it.
 
 module gowin_acc_pll_MOD #(parameter MDIV = 21) (lock, clkout0, clkin, reset, icpsel, lpfres, lpfcap);
 

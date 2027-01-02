@@ -42,6 +42,16 @@ module apple_bus #(
     //       (a2p25 carrier: ALVC164245 + LSF0108; rev-0 value 12, SHR-proven)
     parameter bit M2B0_PHASE_SAMPLE = 0,
     parameter int ADDR_COUNT = 18,                                  // 333ns from Phi1 rising edge
+    // 1 = the latched address, R/W and /M2SEL reach the core through a second
+    // register. The capture registers load from the pads, so place and route
+    // packs them into the I/O cells (PlaceInRegToIob), and the first net from
+    // there into the logic was 5.3-5.7 ns of an 18.5 ns period on the a2p25:
+    // the start of its thinnest clk_logic paths. With the second register that
+    // hop has a clock to itself and the copy sits with its loads. The pads are
+    // sampled at the same instant; a2bus_if.addr / rw_n / m2sel_n change one
+    // clock later (ADDR_COUNT + 2 clocks into PHI1, not + 1), still six clocks
+    // before PHI0. Nothing in this module reads them before the data sample.
+    parameter bit ADDR_FABRIC_STAGE = 0,
     parameter int DATA_COUNT = 15                                   // 419ns from Phi0 rising edge
 ) (
     input clk_logic_i,
@@ -181,10 +191,30 @@ module apple_bus #(
     );
 
     // data and address latches on input
-    reg [15:0] addr_r;
+    reg [15:0] addr_cap_r;             // capture registers (I/O cells)
+    reg rw_n_cap_r;
+    reg m2sel_n_cap_r;
     reg [7:0] data_r;
-    reg rw_n_r;
-    reg m2sel_n_r;
+    wire [15:0] addr_r;                // as the core sees them
+    wire rw_n_r;
+    wire m2sel_n_r;
+    generate if (ADDR_FABRIC_STAGE) begin : g_addr_stage
+        reg [15:0] addr_q_r;
+        reg rw_n_q_r;
+        reg m2sel_n_q_r;
+        always @(posedge clk_logic_i) begin
+            addr_q_r    <= addr_cap_r;
+            rw_n_q_r    <= rw_n_cap_r;
+            m2sel_n_q_r <= m2sel_n_cap_r;
+        end
+        assign addr_r = addr_q_r;
+        assign rw_n_r = rw_n_q_r;
+        assign m2sel_n_r = m2sel_n_q_r;
+    end else begin : g_addr_direct
+        assign addr_r = addr_cap_r;
+        assign rw_n_r = rw_n_cap_r;
+        assign m2sel_n_r = m2sel_n_cap_r;
+    end endgenerate
 
     assign a2bus_if.addr = addr_r;
     assign a2bus_if.data = data_r;
@@ -285,9 +315,9 @@ module apple_bus #(
     always @(posedge a2bus_if.clk_logic) begin
 
         if (a2_addr_in_start_w) begin
-            addr_r <= a2_a_i;
-            rw_n_r <= a2_rw_n_i;
-            m2sel_n_r <= a2_m2sel_n;
+            addr_cap_r <= a2_a_i;
+            rw_n_cap_r <= a2_rw_n_i;
+            m2sel_n_cap_r <= a2_m2sel_n;
         end
 
     end

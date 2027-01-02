@@ -14,6 +14,11 @@
 #             REQUIRED for multi-gprj boards unless FS= is given — flashing the
 #             alphabetically-first project by accident cost a full debug day (2026-08-13)
 #   DRY_RUN=1 print the openFPGALoader command without running it
+#   USB_SERIAL=<serial> pick the card by its USB serial (ESP32 MAC, or a
+#             substring) when more than one is on USB. Without it the loader
+#             takes the first ESP32 it finds: on 2026-12-30 a flash meant for
+#             an a2p25 went to an a2mega plugged in meanwhile (refused only
+#             because the FPGA idcode differed).
 #
 # Per-board programming config (the error-prone knowledge this encapsulates):
 #   a2n20v2 / a2n20v2-Enhanced (and deprecated a2n20v1, a2n20v2-GS) -> -b tangnano20k (Tang Nano 20K)
@@ -77,6 +82,7 @@ case "$board" in
 esac
 
 cmd=("$LOADER" "${tag[@]}")
+[[ -n "${USB_SERIAL:-}" ]] && cmd+=(--usb-serial-num "$USB_SERIAL")
 if [[ "$mode" == "flash" ]]; then
     if [[ "$esp32s3" == "1" ]]; then
         # NOTE: --bulk-erase is a NO-OP when combined with -f (openFPGALoader
@@ -101,6 +107,9 @@ fi
 echo ">> ${cmd[*]}"
 [[ "${DRY_RUN:-}" == "1" ]] && { echo "-- DRY RUN -- not executed."; exit 0; }
 
+# Keep a copy of what goes onto the card (tools/flash_archive.py).
+python3 "$repo_root/tools/flash_archive.py" "$fs" "$board:usb" "flash.sh:$mode" || true
+
 if [[ "$esp32s3" == "1" && "$mode" == "flash" ]]; then
     # Protocol (validated 2026-08-17, test log #10/#11): single attempt;
     # on failure, verify the chain is still healthy (failures are benign
@@ -113,7 +122,7 @@ if [[ "$esp32s3" == "1" && "$mode" == "flash" ]]; then
         fi
         if [[ "$attempt" == "1" ]]; then
             echo "!! attempt 1 failed; probing chain before the single retry..."
-            if ! "$LOADER" -c esp32s3 --detect >/dev/null 2>&1; then
+            if ! "$LOADER" -c esp32s3 ${USB_SERIAL:+--usb-serial-num "$USB_SERIAL"} --detect >/dev/null 2>&1; then
                 echo "!! chain unhealthy — NOT retrying (wedge suspected)."
                 break
             fi
