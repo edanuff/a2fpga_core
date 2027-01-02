@@ -19,6 +19,7 @@
 `define A2_FEATURE_UTHERNET2      1
 `define A2_FEATURE_HDD            1
 `define A2_FEATURE_ENSONIQ        1
+`define A2_FEATURE_Z80_SOFTCARD   0   // Microsoft Z80 SoftCard (T80), a DMA bus master: off until timing closes with it and it is proven on the bench (bring-up list in docs/peripheral-cards.md)
 // SUPERSPRITE / MOCKINGBOARD / SUPERSERIAL: dp_test_die_pkg::FEATURE_* (60B vs 138B)
 // Audio output filter (audio_out ahead of the CDC): set to 1 by a core's
 // defines file (a2mega_60b_defines.v); off elsewhere until it is ported there.

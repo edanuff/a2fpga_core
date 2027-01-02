@@ -65,7 +65,9 @@
 //     Banks FE/FF are unaffected and stay local.
 //   * Expansion banks 02-7F are local only below 02 + exp_banks; the rest go
 //     to the socket (the machine's own memory card, or nothing).
-//   * ROM banks FC/FD exist only on ROM 3 (rom_select = 0).
+//   * ROM banks FC/FD exist only on ROM 3 (rom_select = 0), and are local only
+//     where the card's image holds them (rom_lo); otherwise they are socket
+//     cycles, the machine's own ROM at the machine's pace.
 //   * slow_copy: the card keeps a copy of the Mega II's RAM below $C000 of
 //     banks E0/E1 (where there is no I/O and no language card), at its
 //     physical address (addr_bus).  Every write the machine stores there is
@@ -88,6 +90,9 @@ module gs_mmu_decode #(
     input  wire        we,            // 1 = write cycle
     input  wire        vpb_n,         // 65C816 vector pull, active low
     input  wire        rom_select,    // 1 = ROM 01 machine (no TEXT2 shadow, 128 KB ROM, ROMBANK toggle)
+                                      // (quasi-static: gs_accel_romcopy reads the machine's ROM version
+                                      // while the core is held)
+    input  wire        rom_lo,        // S7: the card's ROM image holds banks FC/FD of a ROM 3 (a constant of the build)
 
     // Soft-switch / register state
     input  wire        LCRAM2,        // LC $Dxxx bank 2 selected
@@ -411,7 +416,7 @@ module gs_mmu_decode #(
   wire bank_main  = (bank_log == 8'h00) || (bank_log == 8'h01);
   wire bank_mega  = (bank_log == 8'he0) || (bank_log == 8'he1);
   wire bank_rom   = (bank_log == 8'hfe) || (bank_log == 8'hff) ||
-                    (~rom_select && ((bank_log == 8'hfc) || (bank_log == 8'hfd)));
+                    (~rom_select && rom_lo && ((bank_log == 8'hfc) || (bank_log == 8'hfd)));
   wire bank_exp   = (bank_log >= 8'h02) && (bank_log <= 8'h7f);
 
   // $C071-$C07F of bank 00: interrupt-dispatch ROM (reads), not I/O
@@ -520,7 +525,7 @@ module gs_mmu_decode #(
   //           (CYAREG[4] clear): plain RAM, all of it, at its own address
   //   never a vector pull; never $Cxxx of banks 00/01; never a Mega II bank
   wire f_main = (bank_log[7:1] == 7'd0);
-  wire f_romb = (bank_log[7:1] == 7'h7F) | (~rom_select & (bank_log[7:1] == 7'h7E));
+  wire f_romb = (bank_log[7:1] == 7'h7F) | (~rom_select & rom_lo & (bank_log[7:1] == 7'h7E));
   wire f_lo   = (addr_log[15:14] != 2'b11);                                  // below $C000
   wire f_lc   = (addr_log[15:14] == 2'b11) & (addr_log[13:12] != 2'b00);     // $D000-$FFFF
   wire f_hgrq = shadow[1] & shadow[2] & shadow[3];

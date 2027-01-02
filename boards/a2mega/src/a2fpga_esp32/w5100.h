@@ -101,6 +101,8 @@ void w5100_poll(void);
 /* True once a MACRAW socket is open (bridge active). Used by the RX path to
  * decide whether to deliver wire frames to the card. */
 bool w5100_macraw_active(void);
+/* frames dropped because the Apple II's socket 0 RX buffer had no room */
+uint32_t w5100_rx_drop_full(void);
 
 /* Deliver one received Ethernet frame (from the WiFi bridge ingress path) to
  * the open MACRAW socket's RX ring. Applies the W5100 MAC filter when enabled.

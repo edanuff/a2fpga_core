@@ -32,12 +32,52 @@ EXPFLG  = $0383                 ; set by T22 if the machine has RAM in bank 02
 TOPFLG  = $0384                 ; set by T24 if the machine has RAM in bank 7F
 HIFLG   = $0385                 ; set by T23 if the machine has RAM in bank 04
 LOOPCNT = $0390
+R3      = $03A0                 ; (ROM3) what T31 read: the bench checks these six
 
 resn    .set 0
 .macro  res
         sta RES + resn
         resn .set resn + 1
 .endmacro
+
+; ---------------------------------------------------------------- banks FC/FD (a ROM 3's lower half)
+.ifdef ROM3
+.segment "FCDATA"
+        .res $1000, $FC
+        .byte $C1, $C2, $C3, $C4
+.segment "FCCODE"
+; FC/2000: the sum of the 64 bytes at FD/9000 (eight-bit code only, so an
+; interrupt can land in it; CPX leaves the carry clear for every ADC)
+fc_sum:
+        ldx #$00
+        lda #$00
+        clc
+fc_s1:  adc $FD9000,x
+        inx
+        cpx #$40
+        bne fc_s1
+        rtl
+; a few instructions and a byte of bank FD, for the steady-state loop (short: where the
+; card's image has no room for these banks every one of its steps is a socket cycle, and
+; a pass of the loop has to fit between the bench's two interrupts)
+fc_short:
+        lda $FD8001
+        eor #$FF
+        rtl
+.segment "FDDATA"
+        .res $8000, $FD
+        .byte $D1, $D2, $D3, $D4
+.segment "FDTAB"
+        .repeat 64, i
+        .byte (i * 3 + 1) & $FF
+        .endrepeat
+.segment "IDV"
+        .byte $03               ; FF/FB59: the ROM version
+.segment "IDA"
+        .byte $06               ; FF/FBB3
+.segment "IDB"
+        .byte $E0               ; FF/FBC0
+.endif
 
 ; ---------------------------------------------------------------- bank FE
 .segment "FEDATA"
@@ -973,6 +1013,25 @@ t29:    sta $012000,x
         lda $E1710B
         res                     ; $9A
 
+.ifdef ROM3
+        ; ---- T31 (ROM 3) the ROM's lower half, banks FC/FD: data in both, the same
+        ;      address in each (a cache in front of the image must tell them apart),
+        ;      code in FC reading a table in FD; and text page 2, shadowed on a ROM 3
+        lda $FC1000
+        sta R3                  ; $C1
+        lda $FC1003
+        sta R3+1                ; $C4
+        lda $FD8000
+        sta R3+2                ; $D1
+        lda $FD1000             ; FC/1000's address in the other bank: fill
+        sta R3+3                ; $FD
+        jsl $FC0000 + fc_sum
+        sta R3+4                ; $E0
+        lda #$6B
+        sta $0900               ; text page 2: forwarded on a ROM 3
+        lda $E00900
+        sta R3+5                ; $6B
+.endif
         lda #$A5
         sta SIG
         cli
@@ -988,6 +1047,9 @@ spin:   dex
         lda $C022               ; I/O
         sta $E10450             ; Mega II
         jsl $E16040             ; a few instructions run from the Mega II bank
+.ifdef ROM3
+        jsl $FC0000 + fc_short  ; ... and from the ROM's lower half
+.endif
         lda EXPFLG
         beq noexp
         lda $6040               ; (its first two bytes out of a cache in front of the card's memory)

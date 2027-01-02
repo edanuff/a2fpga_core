@@ -89,18 +89,35 @@ set_clock_uncertainty 0.5 -setup -from [get_clocks {clk_mem_90}]
 // edge = the fall).  Period = the FAST cycle; sync/slow cycles only add
 // slack.  AB17 is not a dedicated clock ball on 1.0a3 - PnR routes the
 // clock generically, which is expected and harmless at 2.86 MHz.
-// clk_gs = the socket's own ~110 MHz sequencer PLL (kept off clk100,
+// clk_gs = the socket's own sequencer PLL (kept off clk100,
 // whose AUX ladder is on the knife edge).  With it the 8 PRIMARY clock
 // nets are all used and gs_ph2 takes a long-wire net - fine at 2.86 MHz.
 // Both are asynchronous to everything else: the crossings are a two-flop
 // toggle sync, quasi-static control/telemetry, and the core's quasi-static
 // outputs sampled >= 2 clk_gs after the fall by design (gs_socket_phy
 // OUT_DELAY; the core's longest path bounds its output settle at ~27 ns -
-// keep OUT_DELAY >= 2).
+// keep OUT_DELAY >= 2).  (That sentence is the S6 socket build's, whose
+// core runs on PHI2; the accelerator's core runs on clk_gs, its PHY has
+// OUT_DELAY 1 and its paths are constrained in the S7 block below.)
 // ---------------------------------------------------------------------
 create_clock -name gs_ph2 -period 349.0 -waveform {209.4 349.0} [get_ports {gs_ph2}]
-// 105 MHz accelerator clock (gowin_acc_pll): 110 did not hold with the DDR3
-create_clock -name clk_gs -period 9.524 -waveform {0 4.762} [get_pins {i_gs_pll/u_pll/PLL_inst/CLKOUT0}]
+// 115 MHz accelerator clock (top.sv GS_CLK_MDIV 23; 57.5 MHz steps) since
+// 2026-12-30.  This period is also the constraint of the fall-back rates
+// (A2MEGA_GS_ACCEL_110 / _105 / _100), which it over-constrains.  It closes
+// under the tool's commercial-grade delay data (GowinIDE V1.9.12.02 and
+// later: junction 0-85 C, core >= 0.873 V); the industrial-grade figures
+// the older tools used for this part hold about 105 MHz.  To build for
+// those, BOTH change together: the define A2MEGA_GS_ACCEL_105 in
+// hdl/a2mega_138b_defines.v (the PLL), and here period 9.524, waveform
+// {0 4.762} and the max delay below 9.524.  The period alone, with the PLL
+// left at 115 MHz, would sign off a clock the design does not run at.
+// 120 MHz (A2MEGA_GS_ACCEL_120) is built by tools/build120.sh, which writes
+// this file's 120 MHz twin: period 8.333, waveform {0 4.167}, max delay
+// 8.333 and a larger setup uncertainty on this clock.  The three statements
+// it rewrites are the create_clock, the set_clock_uncertainty and the
+// set_max_delay of clk_gs; keep each on one line.
+// (boards/a2mega/docs/gs_socket_s7_accel_only_build.md, sections 3s and 3t)
+create_clock -name clk_gs -period 8.696 -waveform {0 4.348} [get_pins {i_gs_pll/u_pll/PLL_inst/CLKOUT0}]
 set_clock_groups -asynchronous -group [get_clocks {gs_ph2}] -group [get_clocks {clk_gs}] -group [get_clocks {clk}] -group [get_clocks {clk_logic clk_mem clk_mem_90}] -group [get_clocks {refclk135}] -group [get_clocks {clk_pix}] -group [get_clocks {clk_sym}] -group [get_clocks {cm_life}] -group [get_clocks {clk_pixel}] -group [get_clocks {clk4x}] -group [get_clocks {clk1x}]
 set_clock_uncertainty 0.5 -setup -from [get_clocks {clk_gs}]
 
@@ -150,8 +167,8 @@ set_multicycle_path 2 -setup -end -from [get_regs {u_acc/u_brk/irq_h* u_acc/u_br
 set_multicycle_path 1 -hold  -end -from [get_regs {u_acc/u_brk/irq_h* u_acc/u_brk/nmi_h* u_acc/u_brk/abort_h* u_acc/u_brk/irq_e* u_acc/u_brk/nmi_e* u_acc/u_brk/abort_e*}] -to [get_regs {u_acc/u_brk/ea_r* u_acc/u_brk/pl_int* u_acc/u_brk/pl_we* u_acc/u_brk/pl_vp_n* u_acc/u_brk/pl_io_int* u_acc/u_brk/nl_idx* u_acc/u_brk/nl_ok* u_acc/u_brk/nl_tk* u_acc/g_line.nlo*}]
 
 // ---- (stated, not relaxed) the core's clock enable is one gate behind registers,
-// and reaches the core in one clk
-set_max_delay 9.524 -from [get_regs {u_acc/u_brk/ce_c* u_acc/u_brk/ce_r* u_acc/u_brk/fa_c* u_acc/u_brk/fb_c* u_acc/u_brk/fh_c* u_acc/u_brk/fx_c*}] -to [get_regs {u_acc/u_cpu/* u_acc/u_cpu/MCode/* u_acc/u_cpu/AddrGen/*}]
+// and reaches the core in one clk (= the clk_gs period above)
+set_max_delay 8.696 -from [get_regs {u_acc/u_brk/ce_c* u_acc/u_brk/ce_r* u_acc/u_brk/fa_c* u_acc/u_brk/fb_c* u_acc/u_brk/fh_c* u_acc/u_brk/fx_c*}] -to [get_regs {u_acc/u_cpu/* u_acc/u_cpu/MCode/* u_acc/u_cpu/AddrGen/*}]
 
 // ---- the full decode of a step: from the step registers (and the memory-map
 // switches, which change three clks and more before it is used) to its registered
@@ -222,6 +239,13 @@ set_multicycle_path 1 -hold  -end -from [get_regs {u_acc/u_brk/held_r*}] -to [ge
 // ---- the telemetry word's index: quasi-static (the firmware writes it, then reads)
 set_false_path -from [get_regs {gs_ti_s1*}]
 
+// ---- the HyperRAM read-eye calibration readout (top.sv dbg_slotcap_cal_s0 /
+// _s1): quasi-static status from the controller's clk_mem registers into a
+// two-flop synchronizer in clk_logic. The first stage is what the second
+// flop is there for; timed, it missed hold by 0.018 ns in two of three
+// rolls on 2026-12-29 (i_hr_ctrl/arr_cyc_3 -> dbg_slotcap_cal_s0_4).
+set_false_path -to [get_regs {dbg_slotcap_cal_s0*}]
+
 // ---- (report only) one path per endpoint, for a wider view of the step paths
 // than the default table
 
@@ -288,8 +312,53 @@ set_output_delay -clock clk_mem -max -9.259 [get_ports {hr_ck hr_cs_n hr_dq[*] h
 set_output_delay -clock clk_mem -min 0 [get_ports {hr_ck hr_cs_n hr_dq[*] hr_rwds}]
 
 report_timing -setup -max_paths 400 -max_common_paths 1
+// the 200 least hold slacks of the design, one per endpoint (a clock that is
+// not among them is bounded by the last row); without this line the only
+// hold list in the report is the PSRAM pins' below
+report_timing -hold -max_paths 200 -max_common_paths 1
 // the PSRAM output pins, both corners, read by tools/hr_pin_check.py
 // (4 paths per pin: a DQ/RWDS pin's least-delay path is its tristate enable
 // (ODDR Q1 -> buffer OE), not its data; the script keeps the Q0 data paths)
 report_timing -setup -to [get_ports {hr_ck hr_cs_n hr_dq[*] hr_rwds}] -max_paths 80 -max_common_paths 4
 report_timing -hold -to [get_ports {hr_ck hr_cs_n hr_dq[*] hr_rwds}] -max_paths 80 -max_common_paths 4
+
+// ---------------------------------------------------------------------
+// Z80 SoftCard (hdl/softcard/z80_softcard.sv, built only when
+// A2_FEATURE_Z80_SOFTCARD is 1).
+// THE FOUR + TWO set_multicycle_path LINES BELOW ARE COMMENTED OUT because
+// the card is off in this board's profile: the tool treats a constraint
+// whose objects do not exist as an error (TA2003) and the build stops.
+// Remove the leading "//" from all six when the profile flag goes to 1,
+// and put it back when the flag goes to 0. A card-on build without them
+// fails timing by about 1.8 ns in the T80, so forgetting is not silent.
+// The T80 advances only on z80_cen_r, which
+// the card raises at most every third clk_logic (CEN_A_TICK / CEN_B_TICK
+// are 3 apart, then nothing until the next Apple cycle), so every path
+// inside the core has at least two periods. GowinSynthesis also builds
+// part of the opcode decode as a block ROM that is a retimed copy of
+// decode registers: it is addressed by the next instruction-register
+// value, and its outputs are next used at an enable two or more clk
+// after they change, so its DO pins are launch points like the
+// registers. Caveat: Gowin
+// folds the enable into the D logic of most T80 flops (CE tied high), so
+// this exception relies on the enable spacing above, not on CE pins. The
+// card's own registers, and every path between them and the core
+// (z80_cen_r, z80_wait_n_r, z80_di_r in; address, data and strobes out),
+// stay single-cycle.
+// ---------------------------------------------------------------------
+//set_multicycle_path 2 -setup -end -from [get_regs {z80_softcard/g_card.z80/* z80_softcard/g_card.z80/u0/* z80_softcard/g_card.z80/u0/Regs/*}] -to [get_regs {z80_softcard/g_card.z80/* z80_softcard/g_card.z80/u0/* z80_softcard/g_card.z80/u0/Regs/*}]
+//set_multicycle_path 1 -hold  -end -from [get_regs {z80_softcard/g_card.z80/* z80_softcard/g_card.z80/u0/* z80_softcard/g_card.z80/u0/Regs/*}] -to [get_regs {z80_softcard/g_card.z80/* z80_softcard/g_card.z80/u0/* z80_softcard/g_card.z80/u0/Regs/*}]
+//set_multicycle_path 2 -setup -end -from [get_pins {z80_softcard/g_card.z80/u0/*/DO*}] -to [get_regs {z80_softcard/g_card.z80/* z80_softcard/g_card.z80/u0/* z80_softcard/g_card.z80/u0/Regs/*}]
+//set_multicycle_path 1 -hold  -end -from [get_pins {z80_softcard/g_card.z80/u0/*/DO*}] -to [get_regs {z80_softcard/g_card.z80/* z80_softcard/g_card.z80/u0/* z80_softcard/g_card.z80/u0/Regs/*}]
+
+// GowinSynthesis gives the T80 a power-up flag (a flop with D tied high, no
+// reset, no enable: 0 for the first clk after configuration, 1 for ever
+// after) and merges it with the identical flop it made for the
+// Mockingboard's 6522, which places it far from the T80. The flag is
+// constant long before the Z80 leaves reset, so its paths into the core get
+// the same two periods as the core's own. If a later synthesis names the
+// flop differently this line matches nothing and the path is timed
+// single-cycle again (it fails safe); look for a D(VCC) DFFCE among the
+// T80 module's inputs in the .vg and update the name.
+//set_multicycle_path 2 -setup -end -from [get_regs {mockingboard/m6522_left/port_b_c_7_s0}] -to [get_regs {z80_softcard/g_card.z80/* z80_softcard/g_card.z80/u0/* z80_softcard/g_card.z80/u0/Regs/*}]
+//set_multicycle_path 1 -hold  -end -from [get_regs {mockingboard/m6522_left/port_b_c_7_s0}] -to [get_regs {z80_softcard/g_card.z80/* z80_softcard/g_card.z80/u0/* z80_softcard/g_card.z80/u0/Regs/*}]

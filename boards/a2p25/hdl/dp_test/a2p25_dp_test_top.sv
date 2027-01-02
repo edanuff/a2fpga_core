@@ -17,7 +17,11 @@
 // transceiver_bank_dphy). a2p25_dp_test_4l.gprj defines
 // DP_TEST_4LANE_1080P: 1920x1080p60 on RBR x 4 (148.5 MHz pixel clock,
 // 69% of link capacity) — needs a 4-lane sink path (pin assignment C/E
-// AND a 4-lane converter or native DP).
+// AND a 4-lane converter or native DP). a2p25_dp_test_1080p18.gprj
+// defines DP_TEST_2LANE_1080P18: 1920x1080p60 on RBR x 2 at 18 bpp (RGB
+// 6 bpc) with CVT-RB blanking — 135 MHz pixel clock (81 MHz * 5/3),
+// 2080 x 1111 total, 58.42 Hz, 93.75% of link capacity. The 1080p mode
+// for 2-lane sink paths (hub converters, pin assignment D).
 //
 // Bring-up-only pin repurposing (this bitstream only — the production core
 // uses these pins for the ESP32 OPI link):
@@ -40,7 +44,11 @@
 `timescale 1ns / 1ps
 `include "../datetime.svh"   // the a2p25 copy (boards/a2p25/hdl), regenerated per build; a bare include resolved the stale a2mega one
 
-`ifdef DP_TEST_4LANE_1080P
+`ifdef DP_TEST_2LANE_1080P18
+ `define DPT_LANES 2
+ `define DPT_HD 1
+ `define DPT_RB18 1
+`elsif DP_TEST_4LANE_1080P
  `define DPT_LANES 4
  `define DPT_HD 1
 `elsif DP_TEST_4LANE_720P
@@ -49,6 +57,9 @@
 `else
  `define DPT_LANES 2
  `define DPT_HD 0
+`endif
+`ifndef DPT_RB18
+ `define DPT_RB18 0
 `endif
 `ifdef DP_TEST_PROBE
  `define DPT_PROBE 1
@@ -424,6 +435,7 @@ module a2p25_dp_test_top #(
         .clk (clk_hr), .rst_n (rst_n_hr),
         .ports (hr_ports),
         .wide_wr_data_hi (fb_wide_hi),
+        .boost ('0),
         .hr_ready (hr_ready), .hr_init_done (hr_init_done),
         .hr_req (hr_req), .hr_we (hr_we), .hr_addr (hr_addr), .hr_len (hr_len),
         .hr_wdata (hr_wdata), .hr_wbe (hr_wbe),
@@ -477,16 +489,27 @@ module a2p25_dp_test_top #(
     // Colorbars (1280 wide: eight 160-px bars) + 2-px white frame
     // ------------------------------------------------------------------
     localparam bit HD    = `DPT_HD;
+    // RB18: 1080p with CVT-RB blanking at 18 bpp, for RBR x 2: 2080 total
+    // (48 + 32 + 80 blanking), 1111 lines (3 + 5 + 23, V sync negative).
+    // The pixel clock is the 135 MHz the symbol clock gives exactly
+    // (81 MHz * 5/3) rather than CVT's 138.5, so the refresh is 58.42 Hz.
+    // Keep the full 160-pixel horizontal blank: a 2025 total (105-pixel
+    // blank, 60.006 Hz) showed the picture but chirping audio behind the
+    // Anker hub's HDMI converter (bench 2026-12-27); 2080 is clean.
+    localparam bit RB18  = `DPT_RB18;
     localparam int H_VIS = HD ? 1920 : 1280;
-    localparam int H_TOT = HD ? 2200 : 1650;
-    localparam int H_SYN = HD ? 44   : 40;
-    localparam int H_STA = HD ? 192  : 260;
+    localparam int H_TOT = RB18 ? 2080 : HD ? 2200 : 1650;
+    localparam int H_SYN = RB18 ? 32   : HD ? 44   : 40;
+    localparam int H_STA = RB18 ? 112  : HD ? 192  : 260;
     localparam int V_VIS = HD ? 1080 : 720;
-    localparam int V_TOT = HD ? 1125 : 750;
+    localparam int V_TOT = RB18 ? 1111 : HD ? 1125 : 750;
     localparam int V_SYN = 5;
-    localparam int V_STA = HD ? 41   : 25;
-    localparam int PIX_DIV  = HD ? 6 : 12;      // 81 MHz * 11 / DIV
-    localparam int PIX_HZ   = HD ? 148_500_000 : 74_250_000;
+    localparam int V_STA = RB18 ? 28   : HD ? 41   : 25;
+    localparam int PIX_MULT = RB18 ? 5 : 11;              // 81 MHz * MULT / DIV
+    localparam int PIX_DIV  = RB18 ? 3 : HD ? 6 : 12;
+    localparam int PLL_MDIV = RB18 ? 10 : 11;             // VCO 810 / 891
+    localparam int PLL_ODIV = RB18 ? 6 : PIX_DIV;
+    localparam int PIX_HZ   = RB18 ? 135_000_000 : HD ? 148_500_000 : 74_250_000;
     localparam int BAR_W    = H_VIS / 8;
     localparam int CY_MSB   = $clog2(V_TOT) - 1;   // dp_transmitter's cy width - 1
 
@@ -609,11 +632,13 @@ module a2p25_dp_test_top #(
         // pixel = 81 MHz * 11 / PIX_DIV via VCO 891
         .H_VISIBLE (H_VIS), .H_TOTAL (H_TOT), .H_SYNC_WIDTH (H_SYN), .H_START (H_STA),
         .V_VISIBLE (V_VIS), .V_TOTAL (V_TOT), .V_SYNC_WIDTH (V_SYN), .V_START (V_STA),
-        .PIXEL_CLK_MULT   (11),
+        .V_SYNC_ACTIVE_HIGH (!RB18),
+        .WIRE_BPP         (RB18 ? 18 : 24),
+        .PIXEL_CLK_MULT   (PIX_MULT),
         .PIXEL_CLK_DIV    (PIX_DIV),
         .PIXEL_PLL_IDIV   (1),
-        .PIXEL_PLL_MDIV   (11),
-        .PIXEL_PLL_ODIV0  (PIX_DIV),
+        .PIXEL_PLL_MDIV   (PLL_MDIV),
+        .PIXEL_PLL_ODIV0  (PLL_ODIV),
         .PIXEL_PLL_FCLKIN ("81"),
         .AUDIO_RATE       (48000),
         .AUDIO_BIT_WIDTH  (16)

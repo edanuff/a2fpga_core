@@ -45,6 +45,9 @@
 
 /* .ino: releases the ESP32-driven Apple /RES (no-op where the FPGA owns it) */
 void a2_reset_hold_release(const char *why);
+/* .ino: puts the Apple back in /RES after an FPGA reload; false (and nothing
+ * done) where the FPGA owns the line */
+bool a2_reset_hold_begin(const char *why, uint32_t backstop_ms);
 #include "usbstorage.h"   /* USB stick as the image volume (backend switch) */
 #include "usbhost.h"      /* usbhost_settling(): hold /RES while a stick is on its way */
 #include "settings.h"     /* persisted image overrides + slot map */
@@ -177,8 +180,39 @@ static const char *const     *g_list_exts;
 static char                   g_list_path[PATH_MAX_LEN];
 static disk_list_ent_t       *g_list_ents;     /* DISK_LIST_MAX entries, PSRAM (disk_init) */
 static bool                   g_a2_released;
+/* A reload seen by the sentinel poll, for the remount it requests; and when
+ * /RES was asserted again for a reload (0 = not), for a minimum pulse. */
+static bool                   g_fpga_reloaded;
+static int64_t                g_a2_rehold_us;
+/* /RES asserted because the FPGA went unconfigured (disk_fpga_down): no
+ * release until the reload has been seen and remounted. */
+static volatile bool          g_fpga_down_hold;
+#define A2_FPGA_DOWN_BACKSTOP_MS  300000   /* a flash is ~95 s, two attempts ~200 s */
+/* After a reload the fabric must stay up this long before the release. A
+ * JTAG flash from a computer is two reloads: the loader reloads the old
+ * image, erases it 0.5 s later, writes for ~40 s and reloads again. Released
+ * in that 0.5 s (2026-12-30, 0.2 s of running) a IIgs went through a boot
+ * attempt, failed on the erased fabric, and the second reset then landed on
+ * "Check startup device!" as a warm reset. */
+#define A2_REHOLD_MIN_US      2000000
 
 bool disk_a2_released(void) { return g_a2_released; }
+
+void disk_fpga_down(void)
+{
+    if (g_fpga_down_hold)
+        return;
+    /* running, or held for a reload whose fabric has gone away again (a JTAG
+     * flash reloads the old image first, then erases it and writes); not
+     * the boot hold */
+    if (!g_a2_released && !g_a2_rehold_us)
+        return;
+    if (a2_reset_hold_begin("fpga unconfigured", A2_FPGA_DOWN_BACKSTOP_MS)) {
+        g_fpga_down_hold = true;
+        g_a2_rehold_us   = esp_timer_get_time();
+        g_a2_released    = false;
+    }
+}
 static int                    g_list_count;
 
 /* Display form of a resolved path: strip the "/sdcard/" prefix. */
@@ -765,6 +799,30 @@ static void disk_remount(void)
      * wait for it, or the page (and the volume registers) go to a chip that
      * is still configuring. */
     fpga_link_wait_ready(3000);
+    /* A reload under a running machine: back into /RES until this remount
+     * is done (the release below, as at boot, which also reprograms the
+     * slot map the new fabric lost). The sentinel poll set the flag for a
+     * reload from outside; one this firmware started (telnet 'g', CLI
+     * reconfig) still has the marker gone here. A remount with the marker
+     * in place (stick swap, image change) leaves the machine alone, and so
+     * does the first mount at boot, which is still held. */
+    if (fpga_link_reloaded())
+        g_fpga_reloaded = true;
+    if (g_fpga_reloaded) {
+        g_fpga_reloaded = false;
+        if (g_fpga_down_hold) {
+            /* held since the fabric went away: the usual backstop from here */
+            a2_reset_hold_begin("fpga reloaded", 15000);
+            g_a2_rehold_us   = esp_timer_get_time();
+            g_fpga_down_hold = false;
+            DLOGI("A2: HELD IN RESET (FPGA RELOADED)");
+        } else if (g_a2_released && a2_reset_hold_begin("fpga reloaded", 15000)) {
+            g_a2_released  = false;
+            g_a2_rehold_us = esp_timer_get_time();
+            DLOGI("A2: HELD IN RESET (FPGA RELOADED)");
+        }
+    }
+    fpga_link_arm_reload_sentinel();   /* this reload is accounted for */
     fpga_screen_invalidate();
     osd_console_show();
     DLOGI("DISK II: SEARCHING FOR STORAGE...");
@@ -1355,6 +1413,13 @@ static void apply_slot_map(void)
     }
     fpga_reg_write(A2REG_SLOT_RECONFIG, 1);   /* slotmaker reconfig strobe */
 
+    /* Z80 SoftCard interrupt switches (window index 61; a core without the
+     * card has no such register and ignores the write) */
+    fpga_link_lock();
+    fpga_reg_write(A2REG_GS_SEL, A2GS_IDX_Z80_SWITCHES);
+    fpga_reg_write(A2REG_GS_DATA, settings()->z80_switches & (A2Z80_SW_IRQ | A2Z80_SW_NMI));
+    fpga_link_unlock();
+
     uint8_t eff[8];
     for (int i = 0; i < 8; i++)
         eff[i] = settings_slot_effective(i);
@@ -1393,6 +1458,23 @@ void disk_poll(void)
             g_remount_req = true;
         }
     }
+    /* A reload this firmware did not start (a bitstream loaded over JTAG from
+     * a computer) ends in no remount request, and left the OSD page at its
+     * power-up zeros (inverse '@' in every cell not redrawn since, 2026-12-27)
+     * and the volume registers cleared. The reload sentinel catches it;
+     * treat it as any other reload. Twice a second: disk_poll must not block. */
+    if (!g_remount_req) {
+        static int64_t s_next_check_us;
+        int64_t now_us = esp_timer_get_time();
+        if (now_us >= s_next_check_us) {
+            s_next_check_us = now_us + 500000;
+            if (fpga_link_reloaded()) {
+                DLOGI("FPGA: RELOADED FROM OUTSIDE - REMOUNT");
+                g_fpga_reloaded = true;
+                g_remount_req = true;
+            }
+        }
+    }
     if (g_remount_req) {
         g_remount_req = false;
         g_remounting  = true;
@@ -1426,8 +1508,20 @@ void disk_poll(void)
              * devices mounts 11-12 s in, after the Apple had scanned its
              * slots. Capped at 14 s, inside the FPGA's 15 s backstop. */
             int64_t up = esp_timer_get_time();
-            if ((any && !g_remount_req && gs_socket_ready()) ||
-                (up > 10000000 && !(usbhost_settling() && up < 14000000))) {
+            bool pulse_ok = true;
+            if (g_a2_rehold_us) {
+                /* after a reload: the minimum hold, and the fabric reporting
+                 * itself and its memory ready */
+                uint8_t st = 0;
+                pulse_ok = !g_fpga_down_hold &&
+                           up - g_a2_rehold_us >= A2_REHOLD_MIN_US &&
+                           fpga_reg_read_checked(A2REG_STATUS, &st) &&
+                           (st & (A2STAT_READY | A2STAT_DDR3_READY)) ==
+                               (A2STAT_READY | A2STAT_DDR3_READY);
+            }
+            if (pulse_ok &&
+                ((any && !g_remount_req && gs_socket_ready()) ||
+                 (up > 10000000 && !(usbhost_settling() && up < 14000000)))) {
                 /* Program the slot map JUST before the release — this late in
                  * boot the link is proven good (the mounts above ran over it),
                  * and the Apple II is still held in reset so the reconfig is
@@ -1439,6 +1533,7 @@ void disk_poll(void)
                 /* boards where the ESP32 owns the /RES pin (a2p25 IO33) */
                 a2_reset_hold_release(any ? "media mounted" : "no media");
                 g_a2_released = true;
+                g_a2_rehold_us = 0;
                 DLOGI("A2: RESET RELEASED%s", any ? "" : " (NO MEDIA)");
             }
         }

@@ -1239,6 +1239,9 @@ int main(void)
             }
             ok &= good;
         }
+        /* Z80 SoftCard interrupt switches, before the Apple II is released
+         * (a core without the card ignores the write) */
+        fpga_spi_reg_write(REG_Z80_SWITCHES, settings()->z80_switches & 0x03);
         if (ok) {
             fpga_spi_reg_write(0x6B, 1);   /* reconfig strobe -> /RES may release */
             g_slots_applied_early = true;

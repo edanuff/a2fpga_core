@@ -80,3 +80,19 @@ __pycache__/
 /releases/*.zip
 /releases/staging/
 /releases/*-EXPERIMENTAL-*/
+
+# Gate-level SoftCard bench (sim/softcard/run_gate.sh)
+sim/**/gate_build/
+sim/**/obj_dir_forced/
+sim/**/obj_dir_trace/
+sim/**/obj_dir_bridge*/
+sim/**/obj_dir_dec/
+sim/**/obj_dir_fc_*/
+sim/doc5503/gsr_stub.v
+
+# tools/build120.sh writes the a2mega 138K project's 120 MHz variant here while it runs
+boards/a2mega/a2mega_138B_120.gprj
+boards/a2mega/a2mega_138B_120.gprj.user
+boards/a2mega/hdl/a2mega_138b_120_defines.v
+boards/a2mega/hdl/a2mega_138b_120.sdc
+boards/a2mega/impl/a2mega_138B_120_process_config.json

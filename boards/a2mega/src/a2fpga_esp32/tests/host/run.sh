@@ -6,6 +6,7 @@
 #   - the USB-Ethernet protocol helpers (usbeth_proto.c: CDC descriptors,
 #     ECM MAC string, NCM NTB16)
 #   - the hub-port enumeration retry ladder (usbhub_retry.c)
+#   - the WiFi radio policy (wifi_policy.c): ON / OFF / AUTO with holds
 #   - the OSD text page writer (fpga_screen.c): Apple II text page 1 layout
 set -e
 cd "$(dirname "$0")"
@@ -30,3 +31,7 @@ cc -std=c11 -Wall -Wextra -I../.. -I. \
    -o "$OUT/test_fpga_screen" \
    test_fpga_screen.c ../../fpga_screen.c
 "$OUT/test_fpga_screen"
+cc -std=c11 -Wall -Wextra -I../.. -I. \
+   -o "$OUT/test_wifi_policy" \
+   test_wifi_policy.c ../../wifi_policy.c
+"$OUT/test_wifi_policy"

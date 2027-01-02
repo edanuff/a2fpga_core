@@ -2,6 +2,7 @@
 # framebuffer_1080p write-side format change in the middle of an output frame.
 # Usage: sim/framebuffer_1080p/run.sh [+START_SL=<apple lines before the first frame>]
 #   DUT=<path>  alternative framebuffer_1080p.sv (e.g. an older revision)
+#   VFLAGS="-GH_TOT=2200 ..."  raster overrides (see tb_mode_switch.sv)
 # Requires Verilator >= 5.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -9,7 +10,7 @@ REPO="$(cd "$HERE/../.." && pwd)"
 OUT="${OUT:-${TMPDIR:-/tmp}/fb1080p_mode_switch}"
 DUT="${DUT:-$REPO/hdl/video/framebuffer_1080p.sv}"
 mkdir -p "$OUT"
-verilator --binary --timing -Wno-fatal -Wno-lint -Wno-style -Wno-MULTIDRIVEN -O3 \
+verilator --binary --timing -Wno-fatal -Wno-lint -Wno-style -Wno-MULTIDRIVEN -O3 ${VFLAGS:-} \
     --top-module tb_mode_switch --Mdir "$OUT" -o Vtb_mode_switch \
     "$REPO/hdl/memory/mem_port_if.sv" "$DUT" \
     "$REPO/hdl/hyperram/hyperram_ports.sv" "$REPO/hdl/hyperram/hyperram_ports_if.sv" \

@@ -56,6 +56,15 @@ module dp_transmitter #(
     // only pixels composed after the framebuffer (OSD text, scanline dim)
     // lose their low bits.
     parameter int PIXEL_BITS    = 24,
+    // Bits per pixel on the main link: 24 (RGB 8 bpc, the default) or 18
+    // (RGB 6 bpc, DP 1.2 section 2.2.1.3.2). 18 carries 3/4 of the bytes, which
+    // is what lets 1080p with reduced blanking fit RBR x 2 (135 MHz pixel
+    // clock = 93.75 % of the link; 138.857 MHz = 96.4 %). The 6 bpc bit-packing is a 4-word to
+    // 3-word gearbox on the pixel-clock side of the CDC FIFO, so the FIFO
+    // and the symbol-clock packer carry ready-made link bytes and are
+    // unchanged: the packer is simply given a 3/4-width line. Needs
+    // PIXEL_BITS = 24 and (H_VISIBLE / LANE_COUNT) a multiple of 4.
+    parameter int WIRE_BPP      = 24,
     parameter bit AUDIO_ENABLE = 1,  // 0: bypass SDP engine entirely (no
                                      // secondary packets on the wire) —
                                      // video-restart-bug discriminator
@@ -148,6 +157,9 @@ module dp_transmitter #(
     // have no absolute timers on this clock, only toggle/level handshakes
     // to drp_clk (the bank scales its two boot timers itself).
     parameter        MGMT_DIV_LOG2 = 0,
+    // 1 = the AUX byte FIFOs in one block RAM (auxch/aux_interface.v)
+    parameter        AUX_FIFO_BSRAM = 0,
+    parameter        SDP_PARITY_DB_DIRECT = 0,   // sdp_engine PARITY_DB_DIRECT (256 flops)
     parameter int BIT_WIDTH  = $clog2(H_TOTAL),
     parameter int BIT_HEIGHT = $clog2(V_TOTAL)
 )(
@@ -260,15 +272,29 @@ module dp_transmitter #(
     // ------------------------------------------------------------------
     // Elaboration-time bandwidth check: visible payload must fit in the
     // link's data capacity with margin for blanking overhead + SDPs.
-    // Payload bytes/s = Fpix * 3; capacity = LANE_COUNT * rate/10 bytes/s.
-    // Using the 0.9 factor from the plan.
+    // Payload bytes/s = Fpix * WIRE_BPP/8; capacity = LANE_COUNT * rate/10
+    // bytes/s. Using the 0.9 factor from the plan at 24 bpp. The 18 bpp
+    // mode exists to run closer to the limit: up to 62/64, i.e. at most
+    // TU_SIZE - 2 data symbols per 64-symbol transfer unit, which still
+    // leaves the FS and FE fill symbols in every TU. (Whether the line
+    // also leaves room for audio packets depends on the blanking: see the
+    // packer's GAP_START/GAP_END.)
     // ------------------------------------------------------------------
     localparam longint F_SYMBOL_HZ = longint'(LINK_RATE_MBPS) * 1_000_000 / 20; // 73-bit word clock
     localparam longint F_PIXEL_HZ  = F_SYMBOL_HZ * PIXEL_CLK_MULT / PIXEL_CLK_DIV;
     initial begin
-        if (F_PIXEL_HZ * 3 * 10 > longint'(LANE_COUNT) * LINK_RATE_MBPS * 100_000 * 9)
+        if (WIRE_BPP == 24 &&
+            F_PIXEL_HZ * 3 * 10 > longint'(LANE_COUNT) * LINK_RATE_MBPS * 100_000 * 9)
             $error("dp_transmitter: video bandwidth (%0d B/s) exceeds 90%% of %0dx RBR/HBR lane capacity",
                    F_PIXEL_HZ * 3, LANE_COUNT);
+        if (WIRE_BPP == 18 &&
+            F_PIXEL_HZ * 9 * 64 > longint'(LANE_COUNT) * LINK_RATE_MBPS * 100_000 * 4 * 62)
+            $error("dp_transmitter: 18 bpp video bandwidth (%0d B/s) exceeds 62/64 of %0dx RBR/HBR lane capacity",
+                   F_PIXEL_HZ * 9 / 4, LANE_COUNT);
+        if (WIRE_BPP != 24 && WIRE_BPP != 18)
+            $error("dp_transmitter: WIRE_BPP must be 24 or 18");
+        if (WIRE_BPP == 18 && (PIXEL_BITS != 24 || (H_VISIBLE / LANE_COUNT) % 4 != 0))
+            $error("dp_transmitter: WIRE_BPP=18 needs PIXEL_BITS=24 and H_VISIBLE/LANE_COUNT a multiple of 4");
     end
 
     // ------------------------------------------------------------------
@@ -307,9 +333,15 @@ module dp_transmitter #(
 
     // Link symbols per lane per video line; must divide out exactly
     localparam int SYMS_PER_LINE = H_TOTAL * 2 * PIXEL_CLK_DIV / PIXEL_CLK_MULT;
-    localparam int VALID_NUM     = TU_SIZE * 3 * PIXEL_CLK_MULT;
-    localparam int VALID_DEN     = 2 * PIXEL_CLK_DIV * LANE_COUNT;
-    localparam int WORDS_PER_LINE = H_VISIBLE / LANE_COUNT;
+    // Valid symbols per TU = TU_SIZE * (bytes per pixel) * Fpix / (lane
+    // symbol rate * lanes): 3 bytes per pixel at 24 bpp, 9/4 at 18 bpp.
+    localparam int VALID_NUM     = TU_SIZE * ((WIRE_BPP == 18) ? 9 : 3) * PIXEL_CLK_MULT;
+    localparam int VALID_DEN     = ((WIRE_BPP == 18) ? 8 : 2) * PIXEL_CLK_DIV * LANE_COUNT;
+    // The line as the FIFO and the packer see it, in 24-bit link words per
+    // lane group: the real width at 24 bpp, 3/4 of it at 18 bpp.
+    localparam int PACK_H_VISIBLE = H_VISIBLE * WIRE_BPP / 24;
+    localparam int WORDS_PER_LINE = PACK_H_VISIBLE / LANE_COUNT;
+    localparam [4:0] MSA_BPC      = (WIRE_BPP == 18) ? 5'b00110 : 5'b01000;
     // Pixel CDC FIFO depth in video lines and the prefill before a frame
     // starts (defaults = the shipped sizing: 3 lines, prime at 1 line).
     // The GW5A-25 build uses 1 line / half a line: the level only swings
@@ -380,6 +412,8 @@ module dp_transmitter #(
     end
 
     logic [24*LANE_COUNT-1:0] fifo_wdata, fifo_rpix;
+    logic [24*LANE_COUNT-1:0] vt_wdata;                            // from the timing generator
+    logic                     vt_wsof, vt_wen;
     logic [PIXEL_BITS*LANE_COUNT-1:0] fifo_wdata_q, fifo_rpix_q;   // as stored
     logic fifo_wsof, fifo_wen, fifo_rsof, fifo_rvalid, fifo_rd;
     logic [FIFO_ADDR_BITS:0] fifo_rlevel;
@@ -400,10 +434,65 @@ module dp_transmitter #(
         .rgb         (rgb),
         .cx          (cx),
         .cy          (cy),
-        .fifo_wdata  (fifo_wdata),
-        .fifo_wsof   (fifo_wsof),
-        .fifo_wen    (fifo_wen)
+        .fifo_wdata  (vt_wdata),
+        .fifo_wsof   (vt_wsof),
+        .fifo_wen    (vt_wen)
     );
+
+    // ------------------------------------------------------------------
+    // 18 bpp gearbox (WIRE_BPP == 18), pixel-clock domain. Per lane the
+    // link carries the pixels as one MSB-first bit stream, R G B six bits
+    // each (DP 1.2 Tables 2-8..2-10): four pixels = 72 bits = nine link
+    // bytes. Four timing-generator words A B C D (one pixel per lane each)
+    // therefore become three FIFO words of three link bytes per lane:
+    //   {A[17:0], B[17:12]}  {B[11:0], C[17:6]}  {C[5:0], D[17:0]}
+    // written as B, C and D arrive. The packer sends each FIFO word's
+    // lane field high byte first, which is exactly the wire order. The
+    // group phase restarts on the start-of-frame word and a line is a
+    // whole number of groups, so lines never share a link byte.
+    // ------------------------------------------------------------------
+    generate
+        if (WIRE_BPP == 18) begin : g_gear18
+            logic [18*LANE_COUNT-1:0] g_now, g_prev;
+            logic [1:0]               g_phase = 2'd0;
+            logic                     g_sof   = 1'b0;
+            for (genvar gl = 0; gl < LANE_COUNT; gl++) begin : g_lane
+                wire [23:0] v888 = vt_wdata[gl*24 +: 24];
+                assign g_now[gl*18 +: 18] = {v888[23:18], v888[15:10], v888[7:2]};
+            end
+            always_ff @(posedge clk_pixel) begin
+                fifo_wen  <= 1'b0;
+                fifo_wsof <= 1'b0;
+                if (reset) begin
+                    g_phase <= 2'd0;
+                    g_sof   <= 1'b0;
+                end else if (vt_wen) begin
+                    g_prev <= g_now;
+                    if (vt_wsof || g_phase == 2'd0) begin
+                        // word A: nothing to send yet
+                        g_phase <= 2'd1;
+                        g_sof   <= vt_wsof;
+                    end else begin
+                        g_phase   <= g_phase + 2'd1;      // 3 wraps to 0
+                        fifo_wen  <= 1'b1;
+                        fifo_wsof <= g_sof;
+                        g_sof     <= 1'b0;
+                        for (int l = 0; l < LANE_COUNT; l++) begin
+                            case (g_phase)
+                                2'd1:    fifo_wdata[l*24 +: 24] <= {g_prev[l*18 +: 18], g_now[l*18+12 +: 6]};
+                                2'd2:    fifo_wdata[l*24 +: 24] <= {g_prev[l*18 +: 12], g_now[l*18+6 +: 12]};
+                                default: fifo_wdata[l*24 +: 24] <= {g_prev[l*18 +: 6],  g_now[l*18 +: 18]};
+                            endcase
+                        end
+                    end
+                end
+            end
+        end else begin : g_gear24
+            assign fifo_wdata = vt_wdata;
+            assign fifo_wsof  = vt_wsof;
+            assign fifo_wen   = vt_wen;
+        end
+    endgenerate
 
     // Pixel width conversion at the FIFO boundary (PIXEL_BITS): pure
     // wiring on both sides — bit selects into the BSRAM data input on the
@@ -470,7 +559,7 @@ module dp_transmitter #(
 
     video_stream_packer #(
         .LANE_COUNT    (LANE_COUNT),
-        .H_VISIBLE     (H_VISIBLE),
+        .H_VISIBLE     (PACK_H_VISIBLE),
         .V_VISIBLE     (V_VISIBLE),
         .V_TOTAL       (V_TOTAL),
         .TU_SIZE       (TU_SIZE),
@@ -532,7 +621,8 @@ module dp_transmitter #(
     sdp_engine #(
         .LANE_COUNT      (LANE_COUNT),
         .AUDIO_BIT_WIDTH (AUDIO_BIT_WIDTH),
-        .AUDIO_RATE      (AUDIO_RATE)
+        .AUDIO_RATE      (AUDIO_RATE),
+        .PARITY_DB_DIRECT(SDP_PARITY_DB_DIRECT)
     ) i_sdp_engine (
         .clk          (tx_symbol_clk),
         .reset        (reset),
@@ -574,7 +664,7 @@ module dp_transmitter #(
             .flag_interlaced_even(1'b0),
             .flag_YCC_colour_709 (1'b0),
             .flags_3d_Indicators (2'b00),
-            .bits_per_colour     (5'b01000),
+            .bits_per_colour     (MSA_BPC),
             .in_data             (sdp_merged_data),
             .out_data            (msa_merged_data)
         );
@@ -601,7 +691,7 @@ module dp_transmitter #(
             .flag_interlaced_even(1'b0),
             .flag_YCC_colour_709 (1'b0),
             .flags_3d_Indicators (2'b00),
-            .bits_per_colour     (5'b01000),
+            .bits_per_colour     (MSA_BPC),
             .in_data             (sdp_merged_data),
             .out_data            (msa_merged_data)
         );
@@ -628,7 +718,7 @@ module dp_transmitter #(
             .flag_interlaced_even(1'b0),
             .flag_YCC_colour_709 (1'b0),
             .flags_3d_Indicators (2'b00),
-            .bits_per_colour     (5'b01000),
+            .bits_per_colour     (MSA_BPC),
             .in_data             (sdp_merged_data),
             .out_data            (msa_merged_data)
         );
@@ -736,7 +826,7 @@ module dp_transmitter #(
     assign afe_phy_reinit = ~serdes_status[5] | ~serdes_status[2] | wdog_replay_req;
 
 
-    channel_management #(.MGMT_DIV_LOG2(MGMT_DIV_LOG2), .LINK_RATE_MBPS(LINK_RATE_MBPS),
+    channel_management #(.MGMT_DIV_LOG2(MGMT_DIV_LOG2), .AUX_FIFO_BSRAM(AUX_FIFO_BSRAM), .LINK_RATE_MBPS(LINK_RATE_MBPS),
                          .BLIND_SINK(BLIND_SINK),
                          .HPD_DISCONNECT_RESETS(HPD_DISCONNECT_RESETS),
                          .AFE_ADJUST(ENABLE_AFE_ADJUST),

@@ -323,6 +323,7 @@ static const char *card_name(uint8_t id)
     case A2CARD_UTHERNET2:    return "UTHERNET II";
     case A2CARD_HDD:          return "PRODOS HDD";
     case A2CARD_VIDEX:        return "VIDEX 80-COL";
+    case A2CARD_Z80_SOFTCARD: return "Z80 SOFTCARD";
     case 0xFF:                return "DEFAULT";
     default:                  return "?";
     }
@@ -331,19 +332,30 @@ static const char *card_name(uint8_t id)
 /* cycle order for the per-slot choice. VIDEX is offered only in slot 3:
  * a Videx VideoTerm only ever works in slot 3 of an Apple ][+ (the
  * gateware refuses to enable it anywhere else, and settings_slot_resolve
- * maps a stray one to EMPTY). Like every other card here it is offered
- * whether or not the running core was built with it: only the a2p25
- * Apple II variant (a2p25_ii) has a Videx, and a card id no core module
- * answers to leaves the slot empty. */
-static const uint8_t k_slot_choices[] = { 0xFF, 0, 1, 2, 3, 4, 5, 6, A2CARD_VIDEX };
+ * maps a stray one to EMPTY). Like every other card but the Z80 SoftCard
+ * it is offered whether or not the running core was built with it: only
+ * the a2p25 Apple II variant (a2p25_ii) has a Videx, and a card id no core
+ * module answers to leaves the slot empty.
+ * The Z80 SOFTCARD is offered only when the core says it has one
+ * (A2CAP_Z80_SOFTCARD, read when the screen is entered): it is off in
+ * every stock build. A saved map that names it on a core without it is
+ * left alone: the slot is empty there, and the choice can be stepped away
+ * from but not back to. */
+static const uint8_t k_slot_choices[] = { 0xFF, 0, 1, 2, 3, 4, 5, 6, A2CARD_VIDEX,
+                                          A2CARD_Z80_SOFTCARD };
 #define N_SLOT_CHOICES ((int)sizeof(k_slot_choices))
+
+static bool s_core_has_z80;            /* A2CAP_Z80_SOFTCARD, at slots_enter */
 
 static bool slot_choice_allowed(int slot, uint8_t card)
 {
+    if (card == A2CARD_Z80_SOFTCARD)
+        return s_core_has_z80;
     return card != A2CARD_VIDEX || slot == A2CARD_VIDEX_SLOT;
 }
 
 static uint8_t s_slot_draft[8];        /* edited map; 0xFF = hw default */
+static uint8_t s_z80_sw_draft;         /* edited Z80 SoftCard switches (A2Z80_SW_*) */
 static bool    s_slot_back_warned;     /* B pressed once with unsaved edits */
 
 /* Effective card for slot i given a map entry: DEFAULT resolves to the
@@ -357,7 +369,8 @@ static uint8_t slot_resolve(uint8_t c, int i)
 static bool slots_dirty(void)
 {
     return memcmp(s_slot_draft, settings()->slot_cards,
-                  sizeof(s_slot_draft)) != 0;
+                  sizeof(s_slot_draft)) != 0 ||
+           s_z80_sw_draft != settings()->z80_switches;
 }
 
 /* Conflict scan of a map: returns a bitmask of the slots whose effective
@@ -426,6 +439,17 @@ static void slots_change(int id, int dir)
     screen_refresh();
 }
 
+/* One of the SoftCard's two interrupt switches (id 0 = S1-4 /IRQ, 1 = S1-3
+ * /NMI): step the draft only, like the slot rows. */
+static void z80_sw_change(int id, int dir)
+{
+    (void)dir;
+    s_z80_sw_draft ^= (uint8_t)(1u << id);
+    s_slot_back_warned = false;
+    set_status(slots_dirty() ? " UNSAVED - SAVE TO KEEP" : "");
+    screen_refresh();
+}
+
 /* Validate the draft and persist it. Returns -1 on a card-in-two-slots
  * conflict (nothing written), 0 when copied but the flash save failed,
  * 1 when saved. Sets the status line in every case. */
@@ -440,6 +464,7 @@ static int slots_commit(void)
         return -1;
     }
     memcpy(settings()->slot_cards, s_slot_draft, sizeof(s_slot_draft));
+    settings()->z80_switches = s_z80_sw_draft;
     s_slot_back_warned = false;
     if (!settings_save()) {
         set_status(" SAVE FAILED (RAM ONLY)");
@@ -465,6 +490,10 @@ static void slots_program_hw(void)
         fpga_reg_write(A2REG_SLOT_CARD, slot_resolve(settings()->slot_cards[i], i));
     }
     fpga_reg_write(A2REG_SLOT_RECONFIG, 1);
+    /* the SoftCard's interrupt switches (no such register in a core without
+     * the card: the write does nothing there) */
+    fpga_reg_write(A2REG_GS_SEL, A2GS_IDX_Z80_SWITCHES);
+    fpga_reg_write(A2REG_GS_DATA, settings()->z80_switches & (A2Z80_SW_IRQ | A2Z80_SW_NMI));
     fpga_link_unlock();
     ESP_LOGI(TAG, "slot map applied (reconfig strobe)");
 }
@@ -485,6 +514,7 @@ static void slots_load_defaults(int id)
 {
     (void)id;
     memset(s_slot_draft, 0xFF, sizeof(s_slot_draft));
+    s_z80_sw_draft = 0;                /* both switches off, as the card ships */
     s_slot_back_warned = false;
     set_status(slots_dirty() ? " DEFAULTS LOADED - SAVE TO KEEP"
                              : " ALREADY AT HW DEFAULTS");
@@ -521,6 +551,20 @@ static void slots_build(void)
         m->on_change = slots_change;
         m->id = i;
     }
+    /* The SoftCard's two interrupt switches, part of the same draft; only
+     * on a core that has the card. */
+    if (s_core_has_z80) {
+        static const char *const sw_name[2] = { "Z80 /IRQ SWITCH S1-4", "Z80 /NMI SWITCH S1-3" };
+        for (int b = 0; b < 2; b++) {
+            char label[MENU_LABEL_LEN + 1];
+            uint8_t bit = (uint8_t)(1u << b);
+            char mark = ((s_z80_sw_draft ^ settings()->z80_switches) & bit) ? '*' : ' ';
+            snprintf(label, sizeof(label), "%c%s", mark, sw_name[b]);
+            menu_item_t *t = mi_add(MI_TOGGLE, label, (s_z80_sw_draft & bit) ? "ON" : "OFF");
+            t->on_change = z80_sw_change;
+            t->id = b;
+        }
+    }
     mi_add(MI_INFO, "", "");
     menu_item_t *m = mi_add(MI_ACTION, "SAVE (APPLIES AT NEXT BOOT)", "");
     m->action = slots_save;
@@ -538,7 +582,11 @@ static const menu_screen_t SCR_SLOTS = { "SLOT ASSIGNMENTS", slots_build,
 static void slots_enter(void)
 {
     memcpy(s_slot_draft, settings()->slot_cards, sizeof(s_slot_draft));
+    s_z80_sw_draft = settings()->z80_switches;
     s_slot_back_warned = false;
+    uint8_t caps = 0;                  /* a failed read: do not offer it */
+    s_core_has_z80 = fpga_reg_read_checked(A2REG_CAPABILITIES, &caps) &&
+                     (caps & A2CAP_Z80_SOFTCARD) != 0;
     screen_push(&SCR_SLOTS);
 }
 
@@ -796,6 +844,33 @@ static void net_change(int id, int dir)
     screen_refresh();
 }
 
+static void net_radio_change(int id, int dir)
+{
+    (void)id;
+    int m = settings()->wifi_mode < 3 ? settings()->wifi_mode : 0;
+    m = (m + (dir < 0 ? 2 : 1)) % 3;
+    settings()->wifi_mode = (uint8_t)m;     /* net_uplink_poll() enacts it */
+    save_settings_status();
+    screen_refresh();
+}
+
+/* value column for the WIFI status rows. "OFF" is WiFi only: the 2.4 GHz
+ * radio is shared with Bluetooth, see radio_status_str(). */
+static const char *wifi_status_str(void)
+{
+    if (net_connected()) return "CONNECTED";
+    if (!net_uplink_wifi_wanted() || (wifi_bridge_started() && !wifi_bridge_radio_on()))
+        return "OFF";
+    return "OFFLINE";
+}
+
+/* The shared radio itself (SYSTEM STATUS only): on while WiFi is started
+ * or the Bluetooth controller is up, off only when both are down. */
+static const char *radio_status_str(void)
+{
+    return (wifi_bridge_radio_on() || ble_hid_radio_on()) ? "ON" : "OFF";
+}
+
 static void net_edit(int id)
 {
     switch (id) {
@@ -857,8 +932,17 @@ static void net_build(void)
     r->action = status_refresh;
     mi_add(MI_INFO, "", "");
 
-    /* WiFi STA status (read-only; SSID/password come from wifi.txt / CLI) */
-    mi_add(MI_INFO, "WIFI", net_connected() ? "CONNECTED" : "OFFLINE");
+    /* WiFi STA status (SSID/password come from wifi.txt / CLI) */
+    {
+        menu_item_t *w = mi_add(MI_CHOICE, "WIFI RADIO", net_uplink_wifi_mode_name());
+        w->on_change = net_radio_change;
+        switch (settings()->wifi_mode) {
+        case A2_WIFI_ON:  mi_add(MI_INFO, "ALWAYS ON", ""); break;
+        case A2_WIFI_OFF: mi_add(MI_INFO, "ALWAYS OFF (USB ETHERNET ONLY)", ""); break;
+        default:          mi_add(MI_INFO, "OFF WHILE USB ETHERNET IS CONNECTED", ""); break;
+        }
+    }
+    mi_add(MI_INFO, "WIFI", wifi_status_str());
     {
         const char *ssid = net_ssid();
         char l[MENU_LABEL_LEN + 1];
@@ -942,7 +1026,8 @@ static void status_build(void)
         mi_add(MI_INFO, "USB PORT", usbhost_status_str());
         mi_add(MI_INFO, "BLUETOOTH", ble_hid_state_str());
     }
-    mi_add(MI_INFO, "WIFI", net_connected() ? "CONNECTED" : "OFFLINE");
+    mi_add(MI_INFO, "WIFI", wifi_status_str());
+    mi_add(MI_INFO, "RADIO (WIFI + BLUETOOTH)", radio_status_str());
     mi_add(MI_INFO, "", "");
 
     disk_info_t di;
@@ -1348,11 +1433,12 @@ static void ble_radio_change(int id, int dir)
     (void)id; (void)dir;
     settings()->ble_off = !settings()->ble_off;
     save_settings_status();
-    if (!settings()->ble_off && !ble_hid_available()) {
-        ble_hid_start();                  /* late start is fine */
+    if (!settings()->ble_off) {
+        ble_hid_start();                  /* late start is fine; no-op while up */
         set_status(" BLUETOOTH STARTING");
-    } else if (settings()->ble_off) {
-        set_status(" RADIO STAYS UP UNTIL THE NEXT BOOT");
+    } else {
+        /* a BLE remote that pressed this goes dead here: by design */
+        set_status(ble_hid_stop() ? " BLUETOOTH RADIO OFF" : " BLUETOOTH DID NOT STOP");
     }
     screen_refresh();
 }

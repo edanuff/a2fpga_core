@@ -34,8 +34,8 @@ module tb_slotcap;
     logic m2b0_mode = 1'b0; logic [5:0] m2b0_count = 6'd0;   // window 60
     wire [15:0] stamp;
     wire [23:0] rw_late_cnt, addr_moved_cnt;
-    // the check: its socket side is driven by the bench (clk_gs 105 MHz)
-    logic clk_gs = 0; always #(4.76) clk_gs = ~clk_gs;
+    // the check: its socket side is driven by the bench (clk_gs 115 MHz)
+    logic clk_gs = 0; always #(4.348) clk_gs = ~clk_gs;
     logic sw_evt = 0, sw_pw = 0; logic [23:0] sw_addr = '0; logic [7:0] sw_data = '0; logic [2:0] sw_prev = 3'b110; wire [63:0] chk_ok_prev;
     wire cyc_evt, cyc_wr, cyc_m2sel_n_a, cyc_m2sel_n_d, cyc_m2b0_q, cyc_m2b0_d; wire [15:0] cyc_addr; wire [7:0] cyc_data;
     wire [23:0] chk_ok, chk_m2sel_missed, chk_m2sel_late, chk_m2b0_wrong, chk_data_wrong, chk_not_seen, chk_echo;

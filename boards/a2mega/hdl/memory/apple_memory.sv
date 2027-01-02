@@ -29,7 +29,26 @@ module apple_memory #(
     // wait up to SHADOW_WR_HOLD clk cycles without a write before they are queued.
     // 0 = every byte write is its own memory transaction, as before.
     parameter SHADOW_WR_COALESCE = 1,
-    parameter SHADOW_WR_HOLD = 128   // clk cycles (2.4 us at 54 MHz), 1..255
+    parameter SHADOW_WR_HOLD = 128,  // clk cycles (2.4 us at 54 MHz), 1..255
+    // 1 = the shadow write FIFO's free slot is loaded on every clock it is free,
+    // and a push only sets its valid bit and advances the pointer. Same
+    // behaviour (a slot without its valid bit is never read), but the push
+    // decision, which ends a long path from the bus registers through the
+    // address decode and the coalescing compare, then enables about 20 flops
+    // and not the whole 16 x 57 array. The a2p25 passes 1: that path put one
+    // place-and-route roll in three under its +0.5 ns bar (2026-12-29).
+    parameter SHADOW_WR_PRESTORE = 0,
+    // 1 = the shadow write's memory address, byte enables and "this cycle is
+    // a shadow write" decode are registered every clock, and the data strobe
+    // uses the registered copies. The bus address, R/W, /M2SEL, M2B0 and the
+    // soft switches behind them are all settled many clocks before the data
+    // strobe (the address is sampled in PHI1, the strobe is late in PHI0), so
+    // the copies hold the same values the strobe clock would compute. It cuts
+    // the bus registers, the address decode and the unified-address adder off
+    // the front of the coalescing compare (ten LUT levels to the slot enables
+    // on the a2p25 II variant, 2026-12-31: +0.126 / +0.175 ns in two rolls of
+    // six). Bus data is not registered. The a2p25 passes 1.
+    parameter SHADOW_WR_ADDR_REG = 0
 ) (
     a2bus_if.slave a2bus_if,
     a2mem_if.master a2mem_if,
@@ -302,13 +321,27 @@ module apple_memory #(
     // osd_text_bank_mux in top.sv and never reach this module. A board that
     // routes bank-1 reads here must add bank encoding first, or they hit
     // unwritten memory.
-    wire [20:0] write_addr = is_text_write ?
+    wire [20:0] write_addr_c = is_text_write ?
         {6'b0, a2bus_if.addr[15:1]} : unified_write_addr;
-    wire [3:0]  write_byte_en = is_text_write ?
+    wire [3:0]  write_byte_en_c = is_text_write ?
         4'(1 << {a2bus_if.addr[0], aux_mem_r || a2bus_if.m2b0}) : unified_byte_en;
-
-    wire write_en = write_strobe && !a2bus_if.m2sel_n &&
+    wire        write_sel_c = !a2bus_if.rw_n && !a2bus_if.m2sel_n &&
         (is_text_write || is_unified_write);
+
+    // SHADOW_WR_ADDR_REG: copies taken every clock (see the parameter)
+    reg [20:0] write_addr_q;
+    reg [3:0]  write_byte_en_q;
+    reg        write_sel_q = 1'b0;
+    always @(posedge a2bus_if.clk_logic) begin
+        write_addr_q    <= write_addr_c;
+        write_byte_en_q <= write_byte_en_c;
+        write_sel_q     <= write_sel_c;
+    end
+    wire [20:0] write_addr    = (SHADOW_WR_ADDR_REG != 0) ? write_addr_q    : write_addr_c;
+    wire [3:0]  write_byte_en = (SHADOW_WR_ADDR_REG != 0) ? write_byte_en_q : write_byte_en_c;
+
+    wire write_en = (SHADOW_WR_ADDR_REG != 0) ? (a2bus_if.data_in_strobe && write_sel_q)
+                                              : (a2bus_if.data_in_strobe && write_sel_c);
 
     // Shadow write FIFO — replaces the single-slot deferral, which LOST
     // writes in two collision cases (the cause of permanently wrong/dropped
@@ -414,8 +447,11 @@ module apple_memory #(
                 fa_r <= fb_r; fa_valid_r <= fb_valid_r; fb_valid_r <= 1'b0;
             end
 
-            if (sw_push_w) begin
+            // SHADOW_WR_PRESTORE: the slot at the write pointer is free unless
+            // the FIFO is full (then it is the head), so it may be loaded early
+            if ((SHADOW_WR_PRESTORE != 0) ? !sw_full_w : sw_push_w)
                 sw_fifo[sw_wr_ptr_r[SW_FIFO_ADDR_BITS-1:0]] <= sw_push_data_w;
+            if (sw_push_w) begin
                 sw_valid_r[sw_wr_ptr_r[SW_FIFO_ADDR_BITS-1:0]] <= 1'b1;
                 sw_wr_ptr_r <= sw_wr_ptr_r + 1'd1;
             end
@@ -618,6 +654,13 @@ module apple_memory #(
             if (fb_valid_r && fb_r[48] && (fb_r[45:34] == tag)) shadow_pending_matches = 1'b1;
         end
     endfunction
+
+    // One scan serves both deferred checks: RD_BURST_WAIT and RD_PF_WAIT are
+    // different states, so the tag is muxed ahead of a single set of
+    // comparators instead of building the 18-entry scan twice.
+    wire [11:0] stale_scan_tag_w = (rd_state_r == RD_PF_WAIT) ? pf_want_tag_r
+                                                              : inflight_burst_tag_w;
+    wire        stale_scan_hit_w = shadow_pending_matches(stale_scan_tag_w);
 
     // During SHR the legacy renderer's output is not displayed, but its
     // fetches must still COMPLETE — a swallowed pulse wedges the generator
@@ -822,7 +865,7 @@ module apple_memory #(
                     RD_BURST_WAIT: begin
                         // Deferred shadow-FIFO scan (see issue site)
                         if (stale_scan_todo_r) begin
-                            if (shadow_pending_matches(inflight_burst_tag_w))
+                            if (stale_scan_hit_w)
                                 burst_data_stale_r <= 1'b1;
                             stale_scan_todo_r <= 1'b0;
                         end
@@ -872,7 +915,7 @@ module apple_memory #(
                     RD_PF_WAIT: begin
                         // Deferred shadow-FIFO scan (see issue site)
                         if (stale_scan_todo_r) begin
-                            if (shadow_pending_matches(pf_want_tag_r))
+                            if (stale_scan_hit_w)
                                 pf_stale_r <= 1'b1;
                             stale_scan_todo_r <= 1'b0;
                         end

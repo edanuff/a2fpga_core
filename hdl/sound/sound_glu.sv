@@ -40,6 +40,11 @@ module sound_glu #(
     // (hardware control build), 1 = per-word invalidation.
     parameter bit DOC_CACHE_PER_WORD_INVALIDATE = 1'b1,
     parameter bit DOC_CACHE_HIT_DISABLE = 1'b0,   // diagnostic, see doc_fetch_cache
+    // 1 = doc_fetch_cache_ram: the cache's tags share its block RAM (no extra
+    // block). For devices with no distributed RAM, where the default cache's
+    // tag array is 512 flops (the a2p25 passes 1). A miss is issued to memory
+    // one clock later; hits are delivered on the same clock.
+    parameter bit DOC_CACHE_TAGS_IN_BSRAM = 1'b0,
     // Output stage gain: audio = sat16(mix <<< OUTPUT_BOOST_SHIFT).
     // Default 1 preserves the field-validated GS x2 loudness — but now
     // CLAMPED instead of wrapping (tracker-class music with 8-14 voices
@@ -407,24 +412,45 @@ module sound_glu #(
             wire [7:0]  cache_data_w;
             assign doc_mem_if.rd   = ENABLE && cache_rd_w;
             assign doc_mem_if.addr = {7'b0, cache_waddr_w};
-            doc_fetch_cache #(.PER_WORD_INVALIDATE(DOC_CACHE_PER_WORD_INVALIDATE),
-                              .HIT_DISABLE(DOC_CACHE_HIT_DISABLE)) u_fetch_cache (
-                .clk_i(a2bus_if.clk_logic),
-                .rst_n_i(a2bus_if.system_reset_n),
-                .req_i(ENABLE && doc_mem_rd_w),
-                .addr_i(wave_addr_w),
-                .flush_i(glu_mem_wr_r | glu_wq_pop_w),
-                .flush_waddr_i(glu_mem_wr_r ? glu_mem_addr_r[13:0] : glu_wq_pop_waddr_w),
-                .valid_o(cache_valid_w),
-                .data_o(cache_data_w),
-                .mem_rd_o(cache_rd_w),
-                .mem_addr_o(cache_waddr_w),
-                .mem_available_i(doc_mem_if.available),
-                .mem_ready_i(doc_mem_if.ready),
-                .mem_q_i(doc_mem_if.q),
-                .dbg_hits_o(doc_cache_hits_w),
-                .dbg_misses_o(doc_cache_miss_w),
-                .dbg_late_o(doc_filter_late_w));
+            if (DOC_CACHE_TAGS_IN_BSRAM) begin : g_cache_ram
+                doc_fetch_cache_ram #(.PER_WORD_INVALIDATE(DOC_CACHE_PER_WORD_INVALIDATE),
+                                      .HIT_DISABLE(DOC_CACHE_HIT_DISABLE)) u_fetch_cache (
+                    .clk_i(a2bus_if.clk_logic),
+                    .rst_n_i(a2bus_if.system_reset_n),
+                    .req_i(ENABLE && doc_mem_rd_w),
+                    .addr_i(wave_addr_w),
+                    .flush_i(glu_mem_wr_r | glu_wq_pop_w),
+                    .flush_waddr_i(glu_mem_wr_r ? glu_mem_addr_r[13:0] : glu_wq_pop_waddr_w),
+                    .valid_o(cache_valid_w),
+                    .data_o(cache_data_w),
+                    .mem_rd_o(cache_rd_w),
+                    .mem_addr_o(cache_waddr_w),
+                    .mem_available_i(doc_mem_if.available),
+                    .mem_ready_i(doc_mem_if.ready),
+                    .mem_q_i(doc_mem_if.q),
+                    .dbg_hits_o(doc_cache_hits_w),
+                    .dbg_misses_o(doc_cache_miss_w),
+                    .dbg_late_o(doc_filter_late_w));
+            end else begin : g_cache_ff
+                doc_fetch_cache #(.PER_WORD_INVALIDATE(DOC_CACHE_PER_WORD_INVALIDATE),
+                                  .HIT_DISABLE(DOC_CACHE_HIT_DISABLE)) u_fetch_cache (
+                    .clk_i(a2bus_if.clk_logic),
+                    .rst_n_i(a2bus_if.system_reset_n),
+                    .req_i(ENABLE && doc_mem_rd_w),
+                    .addr_i(wave_addr_w),
+                    .flush_i(glu_mem_wr_r | glu_wq_pop_w),
+                    .flush_waddr_i(glu_mem_wr_r ? glu_mem_addr_r[13:0] : glu_wq_pop_waddr_w),
+                    .valid_o(cache_valid_w),
+                    .data_o(cache_data_w),
+                    .mem_rd_o(cache_rd_w),
+                    .mem_addr_o(cache_waddr_w),
+                    .mem_available_i(doc_mem_if.available),
+                    .mem_ready_i(doc_mem_if.ready),
+                    .mem_q_i(doc_mem_if.q),
+                    .dbg_hits_o(doc_cache_hits_w),
+                    .dbg_misses_o(doc_cache_miss_w),
+                    .dbg_late_o(doc_filter_late_w));
+            end
             always_ff @(posedge a2bus_if.clk_logic) begin
                 wave_data_ready_r <= cache_valid_w;
                 if (cache_valid_w) wave_data_r <= cache_data_w;

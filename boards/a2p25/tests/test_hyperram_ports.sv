@@ -94,7 +94,7 @@ module test_hyperram_ports;
     ) u_dut (
         .clk (clk), .rst_n (rst_n),
         .c_rd (c_rd), .c_wr (c_wr), .c_burst (c_burst), .c_addr (c_addr),
-        .c_data (c_data), .c_be (c_be), .wide_wr_data_hi (wide_hi),
+        .c_data (c_data), .c_be (c_be), .wide_wr_data_hi (wide_hi), .c_boost ({NUM_PORTS{1'b0}}),
         .c_available (c_available), .c_ready (c_ready), .c_q (c_q),
         .hr_ready (hr_ready), .hr_init_done (hr_init_done),
         .hr_req (hr_req), .hr_we (hr_we), .hr_addr (hr_addr), .hr_len (hr_len),

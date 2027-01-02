@@ -217,6 +217,9 @@ static void set_state(st_t st, const char *why)
 #define ACC_MODE_FAST    0x10
 #define ACC_MODE_CARDMEM 0x08
 #define ACC_MODE_SLOW    0x02
+#define ACC_MODE_ROM3    0x01      /* the ROM copy read the machine's ROM as a ROM 3's (FF/FB59 = 03 between
+                                      FF/FBB3 = 06 and FF/FBC0 = E0); 0 = a ROM 01 machine's map, also what
+                                      gateware before 2026-12-26 reports */
 #define ACC_W13_BUILT    0x08      /* word 13: built with the copy of E0/E1 */
 #define ACC_GS_RES_N     0x08      /* window register 1: socket /RES high */
 
@@ -225,7 +228,7 @@ static void set_state(st_t st, const char *why)
 #define ACC_DELAY_MS_DEFAULT 2000  /* /RES high this long before the ladder: past the ROM's
                                       cold/warm test, which must read the machine's own RAM */
 #define ACC_VERIFY_MS_DEFAULT 1000
-#define ACC_COPY_TIMEOUT_US 1000000 /* a copy holds the core about 46 ms */
+#define ACC_COPY_TIMEOUT_US 1000000 /* a copy holds the core about 46 ms (a ROM 3's 256 KB: about 92 ms) */
 #define ACC_GRANT_TIMEOUT_US 300000
 #define ACC_COPY_TRIES         3
 
@@ -376,7 +379,8 @@ static void acc_poll(int64_t now)
     case ACC_COPY:
         if ((mode & ACC_MODE_VALID) && !(mode & ACC_MODE_BUSY)) {
             uint32_t w8 = gs_accel_word(8);
-            GLOG("ACCEL: ROM IMAGE VALID, SUM %04X", (unsigned)(w8 & 0xFFFF));
+            GLOG("ACCEL: ROM IMAGE VALID, SUM %04X, %s (VERSION BYTE %02X)", (unsigned)(w8 & 0xFFFF),
+                 (mode & ACC_MODE_ROM3) ? "ROM 3" : "ROM 01 MAP", (unsigned)((w8 >> 16) & 0xFF));
             s_acc_base = acc_verify_count();
             acc_req(ACC_REQ_COPY | ACC_REQ_CARDMEM);
             acc_set(ACC_VERIFY, now, "CARD MEMORY AT THE MACHINE'S PACE, VERIFY %u ms", s_acc_verify_ms);

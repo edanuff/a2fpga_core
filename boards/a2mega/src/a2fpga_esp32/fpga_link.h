@@ -19,6 +19,14 @@ bool fpga_link_init(void);
 bool fpga_link_ok(void);
 /* Wait until the FPGA answers with its device ID (after a reload). */
 bool fpga_link_wait_ready(uint32_t timeout_ms);
+/* Reload sentinel. SCRATCH0 powers up 0 in every core and nothing else uses
+ * it: fpga_link_arm_reload_sentinel() writes a marker there, and
+ * fpga_link_reloaded() is true once when a configured FPGA answers with the
+ * marker gone, i.e. the fabric was reloaded by something this firmware did
+ * not start (a JTAG load from a computer). It re-arms itself. Cheap enough
+ * to poll: one register read while nothing has happened. */
+void fpga_link_arm_reload_sentinel(void);
+bool fpga_link_reloaded(void);
 
 // Locked register access (returns 0 / 0xFF-safe defaults on link errors)
 uint8_t fpga_reg_read(uint8_t reg);

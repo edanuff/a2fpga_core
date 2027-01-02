@@ -81,7 +81,8 @@ module channel_management #(
     parameter [26:0] LINK_CHECK_CLKS = 27'd99999999,
     parameter WEDGE_BIT = 30,
     parameter [31:0] WEDGE_PRELOAD = 32'h1000_0000,
-    parameter MGMT_DIV_LOG2 = 0     // clk100 is really 100 MHz >> this (aux_channel.v)
+    parameter MGMT_DIV_LOG2 = 0,    // clk100 is really 100 MHz >> this (aux_channel.v)
+    parameter AUX_FIFO_BSRAM = 0    // aux_channel.v
 )(
         input  clk100,
         // M5 runtime AFE adjust: applied-level declaration in, one pulse
@@ -338,7 +339,7 @@ hotplug_decode #(.CLK_HZ(100000000 >> MGMT_DIV_LOG2)) i_hotplug_decode(
     end
     assign debug_sink_caps = {sink_rate_r, sink_lanes_r};
 
-aux_channel #(.MGMT_DIV_LOG2(MGMT_DIV_LOG2), .LINK_RATE_MBPS(LINK_RATE_MBPS),
+aux_channel #(.MGMT_DIV_LOG2(MGMT_DIV_LOG2), .AUX_FIFO_BSRAM(AUX_FIFO_BSRAM), .LINK_RATE_MBPS(LINK_RATE_MBPS),
               .BLIND_SINK(BLIND_SINK),
               .HPD_DISCONNECT_RESETS(HPD_DISCONNECT_RESETS),
               .AFE_ADJUST(AFE_ADJUST), .GATE_GRACE(GATE_GRACE),

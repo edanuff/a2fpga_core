@@ -27,6 +27,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include "wifi_bridge.h"
 #include <string.h>
 
 #include "freertos/FreeRTOS.h"
@@ -176,13 +177,26 @@ static void gs_dump(int fd)
               r[0], r[1], (r[1] >> 7) & 1, (r[1] >> 6) & 1, (r[1] >> 5) & 1, (r[1] >> 4) & 1,
               (r[1] >> 3) & 1, (r[1] >> 2) & 1, (r[1] >> 1) & 1, r[1] & 1);
     if (per) {
-        /* sequencer clock 110 MHz: 9.091 ns per clk; counters are per 256 cycles */
-        unsigned per_ns10 = (unsigned)((uint64_t)per * 9091 / 256 / 100);   /* 0.1 ns units */
-        unsigned hi_ns10  = (unsigned)((uint64_t)hi  * 9091 / 256 / 100);
-        unsigned khz = (unsigned)(256000000ULL * 1000 / ((uint64_t)per * 9091));
-        tn_printf(fd, "PHI2: %u.%u ns/cycle (%u.%03u MHz), high %u.%u ns (%u%%)\r\n",
+        /* The counters are clks of the sequencer clock per 256 cycles.  Its rate, in 10 kHz:
+         * accelerator gateware (signature byte at 14) reports it in telemetry word 12 [31:16]
+         * since 2026-12-30 (115 MHz); in the builds of 2026-11-13 to 12-29 the upper half
+         * reads 0 and the clock was 105 MHz, which is what is assumed for a 0 (the few
+         * accelerator builds before 11-13 ran at 110).  The S6 socket gateware has no such
+         * word and ran at 110 MHz. */
+        bool     acc = (r[14] == 0x5A);
+        unsigned rate = acc ? 10500 : 11000;
+        bool     told = false;
+        if (acc) {
+            unsigned w = (unsigned)(gs_accel_word(12) >> 16);
+            if (w >= 9000 && w <= 13000) { rate = w; told = true; }
+        }
+        unsigned per_ns10 = (unsigned)((uint64_t)per * 1000000 / 256 / rate);   /* 0.1 ns units */
+        unsigned hi_ns10  = (unsigned)((uint64_t)hi  * 1000000 / 256 / rate);
+        unsigned khz = (unsigned)((uint64_t)rate * 2560 / per);
+        tn_printf(fd, "PHI2: %u.%u ns/cycle (%u.%03u MHz), high %u.%u ns (%u%%) | card clock %u.%02u MHz%s\r\n",
                   per_ns10 / 10, per_ns10 % 10, khz / 1000, khz % 1000,
-                  hi_ns10 / 10, hi_ns10 % 10, per ? hi * 100 / per : 0);
+                  hi_ns10 / 10, hi_ns10 % 10, per ? hi * 100 / per : 0,
+                  rate / 100, rate % 100, told ? "" : " (assumed: not reported by this gateware)");
     }
     tn_printf(fd, "cycles=%lu stalls=%u be_low_clks=%u hold_mismatch=%u hold_samples=%u out_extra=%u hold_tap=%u\r\n",
               (unsigned long)cyc, U16(8), U16(10), U16(12), U16(14), r[2], r[3]);
@@ -217,12 +231,12 @@ static void gs_accel_dump(int fd)
     uint32_t w10 = gs_accel_word(10), w12 = gs_accel_word(12), w13 = gs_accel_word(13), w14 = gs_accel_word(14);
     tn_printf(fd, "%s | setting %s | delay %u ms, verify %u ms\r\n", gs_accel_state_str(),
               settings()->gs_accel_off ? "OFF" : "ON", gs_accel_get_delay_ms(), gs_accel_get_verify_ms());
-    tn_printf(fd, "mode %02X:%s%s%s%s%s%s%s\r\n", mode,
+    tn_printf(fd, "mode %02X:%s%s%s%s%s%s%s%s\r\n", mode,
               (mode & 0x80) ? " rom-image" : " no-rom-image", (mode & 0x40) ? " copying" : "", (mode & 0x20) ? " held" : "",
               (mode & 0x10) ? " FAST" : "", (mode & 0x08) ? " card-memory" : " socket-bytes",
-              (mode & 0x04) ? " cxrom" : "", (mode & 0x02) ? " e0e1-copy" : "");
-    tn_printf(fd, "rom copies %u sum %04X | verify %u (last %02X:%04X) | e0/e1 copy: %s%s verify %u (last %02X:%04X)\r\n",
-              (unsigned)(w8 >> 24), (unsigned)(w8 & 0xFFFF),
+              (mode & 0x04) ? " cxrom" : "", (mode & 0x02) ? " e0e1-copy" : "", (mode & 0x01) ? " ROM3" : "");
+    tn_printf(fd, "rom copies %u sum %04X version byte %02X | verify %u (last %02X:%04X) | e0/e1 copy: %s%s verify %u (last %02X:%04X)\r\n",
+              (unsigned)(w8 >> 24), (unsigned)(w8 & 0xFFFF), (unsigned)((w8 >> 16) & 0xFF),
               (unsigned)(w6 >> 16), (unsigned)((w7 >> 16) & 0xFF), (unsigned)(w7 & 0xFFFF),
               (w13 & 0x08) ? "built" : "not built", (w13 & 0x04) ? ", whole" : "",
               (unsigned)(w13 >> 16), (unsigned)((w14 >> 16) & 0xFF), (unsigned)(w14 & 0xFFFF));
@@ -567,7 +581,7 @@ static void tn_exec_line(int fd, char *line)
     if (nt == 0)
         return;
     if (!strcmp(tok[0], "help") || !strcmp(tok[0], "?")) {
-        tn_puts(fd, "spireg <reg> [val] | screen | slotcap [clear | m2b0 q3|<n> | rec posted|any|notseen|anyns] | gs | gs set <idx> <val> | gs arm|listen|off|auto|mode <0-3>|hold <ms>|autotrig on|off|clear|freeze|run|trig|untrig | gs trace | gs events|evclear | gs type [-p <ms>] <text> | gs kbd [flush] | ble [pair|cancel|list|connect <n>|forget|radio on|off] | usb [retry on|off | port auto|usb1|video | probe <lba> [read]] | restart | hdd [trace] | net | meminfo | crash | tasks | fusb [reg [val]]\r\n");
+        tn_puts(fd, "spireg <reg> [val] | screen | slotcap [clear | m2b0 q3|<n> | rec posted|any|notseen|anyns] | gs | gs set <idx> <val> | gs arm|listen|off|auto|mode <0-3>|hold <ms>|autotrig on|off|clear|freeze|run|trig|untrig | gs trace | gs events|evclear | gs type [-p <ms>] <text> | gs kbd [flush] | ble [pair|cancel|list|connect <n>|forget|radio on|off] | usb [retry on|off | port auto|usb1|video | probe <lba> [read]] | restart | hdd [trace] | net | wifi radio [auto|on|off] | meminfo | crash | tasks | fusb [reg [val]]\r\n");
         return;
     }
     if (!strcmp(tok[0], "fusb")) {     /* raw FUSB302B register access (bench) */
@@ -639,6 +653,15 @@ static void tn_exec_line(int fd, char *line)
         tn_console_line(&fd, b);
         return;
     }
+    if (!strcmp(tok[0], "wifi")) {
+        /* only the radio switch: credentials stay on the serial CLI. Over
+         * WiFi, `wifi radio off` ends this session. */
+        if (nt >= 2 && !strcmp(tok[1], "radio"))
+            net_uplink_wifi_radio_console(nt >= 3 ? tok[2] : "", tn_console_line, &fd);
+        else
+            tn_puts(fd, "wifi radio [auto|on|off]\r\n");
+        return;
+    }
     if (!strcmp(tok[0], "net")) {
         /* The serial CLI's `net`, reachable while USB1 is the host port. */
         static char b[480];             /* not on the 6 KB telnetd stack */
@@ -648,6 +671,8 @@ static void tn_exec_line(int fd, char *line)
         tn_console_line(&fd, b);
         usbeth_diag(b, sizeof(b));
         if (b[0]) tn_console_line(&fd, b);
+        wifi_bridge_diag(b, sizeof(b));
+        tn_console_line(&fd, b);
         return;
     }
     if (!strcmp(tok[0], "meminfo")) {

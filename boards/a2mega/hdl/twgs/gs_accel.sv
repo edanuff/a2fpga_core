@@ -75,7 +75,16 @@
 // since then (scoping 2.6).
 //
 module gs_accel #(
-    parameter bit ROM3 = 1'b0,
+    parameter int CLK_KHZ = 105000,      // clk's rate.  It sizes the one time here that is counted in clks and must stay
+                                         // a time - the speed rules' keyboard-micro window (gs_accel_rules ADB_CLKS,
+                                         // 19.5 us) - and is reported in telemetry word 12 for the firmware's PHI2
+                                         // readout.  The socket PHY's counts (gs_socket_phy) are clks at every rate.
+    parameter bit ROM3 = 1'b0,           // the ROM image's block RAM holds a ROM 3's 256 KB (sixteen blocks a word, not
+                                         // eight).  Which ROM the machine has is read from it at every ROM copy
+                                         // (gs_accel_romcopy rom3_o): a ROM 3's text page 2 shadow and its lack of the
+                                         // $C028 toggle follow that in every build; its banks FC/FD are the card's where
+                                         // the image has room for them - this parameter, or the image in the memory at
+                                         // the m_* port (FAR_DDR without ROM_BRAM) - and socket cycles otherwise
     parameter int NEAR_KW = 4,           // address bits above A13 in a near-memory tag: 4 = banks 00/01 and the ROM
                                          // image, which is all this module has (the bench also runs it with 10)
     parameter int EXP_BANKS = 0,         // expansion banks held in block RAM: 0, or 2 (banks 02/03)
@@ -92,6 +101,12 @@ module gs_accel #(
                                          // word, written by the ROM copy as without FAR_DDR); banks 00/01 alone are in the
                                          // memory at the m_* port.  A ROM line miss then costs the block memories' two clks,
                                          // not the port's round trip (the benchmark's SANE tests, 2026-11-29)
+    parameter bit ROM_SPLIT  = 1'b0,     // EXP_DDR, NEAR_LINE, not FAR_DDR: a ROM 3's banks FC/FD are in the memory at the m_*
+                                         // port, at FC0000 (above the 8 MB the expansion banks and the Mega II copy have of
+                                         // it), and its banks FE/FF in the image's block RAM as a ROM 01's are: the ROM copy
+                                         // writes each half where it lives, a far read of FC/FD is an expansion read and
+                                         // waits for the port, a far read of FE/FF is the block memories'.  The image holds
+                                         // a ROM 3 whole with a ROM 01's block RAM.
     parameter bit SLOW_COPY  = 1'b0,     // EXP_DDR: a copy of the Mega II's RAM below $C000 (banks E0/E1) in the expansion
                                          // memory, in the 128K below its bank 02 that nothing else uses; cfg_slow_i then
                                          // has reads of that RAM served from the copy (gs_accel_broker SLOW_COPY)
@@ -159,7 +174,7 @@ module gs_accel #(
 
     // telemetry (clk domain)
     output logic [7:0]  status_o,        // {ph2_alive, running, enabled, be_ok, res_n, rdy, 0, 0} (as gs_socket_ctl)
-    output logic [7:0]  mode_o,          // {rom_valid, copy_busy, held, fast, cardmem, cxrom, slow, 0}: what is in effect
+    output logic [7:0]  mode_o,          // {rom_valid, copy_busy, held, fast, cardmem, cxrom, slow, ROM 3 machine}: what is in effect
     output logic [31:0] cycle_count_o,   // PHY: bus cycles
     output logic [15:0] stall_count_o,
     output logic [15:0] be_count_o,
@@ -186,8 +201,8 @@ module gs_accel #(
     output logic [31:0] tele_word_o      // 0 steps, 1 socket cycles for the core, 2 posted writes, 3 clks waited for
                                          // the write buffer, 4 local reads in place, 5 local reads that waited,
                                          // 6 {verify_count, 8'h00, mode}, 7 {8'h00, verify_addr},
-                                         // 8 {copies, 8'h00, ROM image sum}, 9 {shadow, cyareg, sltromsel, statereg},
-                                         // 10 {16'h0, motor latches of slots 7-4, 2'b0, speed rules asked, slow by them, switch misc}, 11 PHY bus cycles, 12 {.., EXP_DDR, its queue overflowed, its memory ready, EXP_BANKS},
+                                         // 8 {copies, the byte read at FF/FB59 (the ROM's version), ROM image sum}, 9 {shadow, cyareg, sltromsel, statereg},
+                                         // 10 {16'h0, motor latches of slots 7-4, 2'b0, speed rules asked, slow by them, switch misc}, 11 PHY bus cycles, 12 {clk rate in 10 kHz [31:16], .., EXP_DDR, its queue overflowed, its memory ready, EXP_BANKS},
                                          // 13 {E0/E1 verify count, 8'h00, 4'h0, SLOW_COPY, the copy is whole, asked for, in effect},
                                          // 14 {8'h00, address of the last E0/E1 verify mismatch};
                                          // (TRACE) 15 to 17 the trace's state, 32 to 63 its entries; others 0
@@ -195,6 +210,7 @@ module gs_accel #(
     localparam int STEP_CLKS = 2, ADDR_CLKS = 2, SLOW_CLKS = 3;
     localparam int NEAR_AW = 14, NTW = NEAR_KW + 2;
     localparam int ROM_BLKS = ROM3 ? 16 : 8;
+    localparam bit ROM_LO   = ROM3 | (FAR_DDR & ~ROM_BRAM) | ROM_SPLIT;     // the image holds banks FC/FD
     localparam int ROM_SELW = $clog2(ROM_BLKS);
     localparam int RAM_BLKS = (EXP_BANKS == 2 && !EXP_DDR) ? 16 : 8;      // 16K x 1 blocks per data bit: banks 00/01 (and 02/03)
     localparam int RAM_SELW = $clog2(RAM_BLKS);
@@ -222,7 +238,9 @@ module gs_accel #(
     // for the FPI's latch, not because the slot samples early - held on the board, A/B/A/B
     // (NOT_SEEN 345 / 476 with dashes at 1, 0 and a clean desktop at 0).  The FPI decides
     // FAST or SYNC at a 14M tick (~70 ns) in PH2's 140 ns low phase, less PH2's own delay; the
-    // PHY's tADS at the socket is ~66 ns at 1 by the Sim 1 bench (G65SC816 4 MHz grade: 75 ns,
+    // PHY's tADS at the socket is ~66 ns at 1 by the Sim 1 bench at 108 MHz - 62.2 ns at 1 and
+    // 53.5 ns at 0 by the board-configuration bench at 115 MHz, 60.0 and 51.7 ns at 120 MHz -
+    // (G65SC816 4 MHz grade: 75 ns,
     // which this FPI does not grant).  A native step needs ADDR_CLKS (2) clks to present its
     // request, so 0 is clamped to 1 there.
     wire [3:0]   phy_oe_w;
@@ -245,6 +263,8 @@ module gs_accel #(
 
     // ---- what the control inputs are granted
     logic        rom_valid, rom_ok, copy_busy, copy_start, cfg_copy_q;
+    logic        rom3, rom_id_ok;          // the machine's ROM, as the ROM copy read it
+    logic [7:0]  rom_ver;
     logic        x_ovf, x_rwait, x_rsel, x_wbusy;
     logic [7:0]  x_rdata;
     wire         cardmem = cfg_cardmem_i & rom_ok & (~EXP_DDR | (exp_ready_i & ~x_ovf));
@@ -262,12 +282,22 @@ module gs_accel #(
     // was given while the card was being loaded again without a power cycle.)
     // Reads come from the copy when asked, where card memory is in effect - in fast
     // mode, and in paced mode, where each is compared with the socket's byte.
-    logic        slow_whole;
+    // (A ROM 3 shadows text page 2, and which ROM the machine has is known from its
+    // first ROM copy on: a write in $0800-$0BFF of banks 00/01 before that was taken
+    // as a ROM 01's and not stored in the copy.  If the machine then turns out to be a
+    // ROM 3 the copy is not whole, as after a write lost from the queue: until the
+    // machine's next reset, which finds the card knowing its ROM.  Found in the bench
+    // with a ROM 3 machine, 2026-12-27.)
+    logic        slow_whole, tp2_unk;
     wire         slow    = SLOW_COPY & cfg_slow_i & slow_whole & ~x_ovf & cardmem;
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n)          slow_whole <= 1'b0;
         else if (x_ovf)      slow_whole <= 1'b0;
         else if (!cpu_rst_n) slow_whole <= SLOW_COPY & exp_ready_i;
+        else if (rom3 & tp2_unk) slow_whole <= 1'b0;
+        if (!rst_n)          tp2_unk <= 1'b0;
+        else if (!cpu_rst_n) tp2_unk <= 1'b0;
+        else if (SLOW_COPY & lm_wen[0] & ~rom3 & (lm_waddr[23:17] == 7'd0) & (lm_waddr[15:10] == 6'b000010)) tp2_unk <= 1'b1;
     end
     // (cxrom goes straight into the decode of the step in progress: it is taken only
     // while no step is, with the core in reset or held - so at /RES and at a ROM copy)
@@ -282,7 +312,7 @@ module gs_accel #(
 
     // ---- broker
     logic        cpu_rst_n, cpu_ce, cpu_irq_n, cpu_nmi_n, cpu_abort_n;
-    logic [7:0]  cpu_ce_c;          // copies of cpu_ce: [6:0] the core's CE_X, [7] the near memory's read enable
+    logic [8:0]  cpu_ce_c;          // copies of cpu_ce: [7:0] the core's CE_X, [8] (the last) the near memory's read enable
     logic [7:0]  cpu_d_in, cpu_d_out;
     logic [23:0] cpu_a, cpu_na;
     logic [13:0] cpu_na_b;
@@ -296,7 +326,7 @@ module gs_accel #(
     logic [17:0] lm_rom_ra;
     logic [7:0]  lm_wdata, lm_ram_rdata, lm_rom_rdata;
     logic               nm_ren, nm_wen;
-    logic [NEAR_AW-1:0] nm_ra, nm_wa;
+    logic [NEAR_AW-1:0] nm_ra, nm_wa, nm_dwa;
     logic [7:0]         nm_rdata, nm_wdata;
     logic [NTW-1:0]     nm_rtag, nm_wtag;
     logic        nm_ren_hi, lm_rexp;
@@ -355,12 +385,12 @@ module gs_accel #(
         end
     end
 
-    gs_accel_broker #(.STEP_CLKS(STEP_CLKS), .ADDR_CLKS(ADDR_CLKS), .SLOW_CLKS(SLOW_CLKS), .DATA_LATE(1'b1), .RA_COPIES(8), .CE_COPIES(8),
-                      .NEAR(1'b1), .NEAR_AW(NEAR_AW), .NEAR_KW(NEAR_KW), .ROM3(ROM3), .FAR_CLKS(2), .WEN_ONE(1'b1),
-                      .EXP_WAIT(EXP_DDR), .FAR_DDR(FAR_DDR), .ROM_BRAM(ROM_BRAM), .NEAR_SPLIT(NEAR_SPLIT), .NEAR_LINE(NEAR_LINE), .SLOW_COPY(SLOW_COPY)) u_brk (
+    gs_accel_broker #(.STEP_CLKS(STEP_CLKS), .ADDR_CLKS(ADDR_CLKS), .SLOW_CLKS(SLOW_CLKS), .DATA_LATE(1'b1), .RA_COPIES(8), .CE_COPIES(9),
+                      .NEAR(1'b1), .NEAR_AW(NEAR_AW), .NEAR_KW(NEAR_KW), .ROM_LO(ROM_LO), .FAR_CLKS(2), .WEN_ONE(1'b1),
+                      .EXP_WAIT(EXP_DDR), .FAR_DDR(FAR_DDR), .ROM_BRAM(ROM_BRAM), .ROM_SPLIT(ROM_SPLIT), .NEAR_SPLIT(NEAR_SPLIT), .NEAR_LINE(NEAR_LINE), .SLOW_COPY(SLOW_COPY)) u_brk (
         .clk(clk), .rst_n(rst_n),
         .native_i(~fast), .mem_bypass_i(~cardmem),
-        .cxrom_local_i(cxrom), .exp_banks_i(7'(EXP_BANKS)), .slow_local_i(slow),
+        .rom3_i(rom3), .cxrom_local_i(cxrom), .exp_banks_i(7'(EXP_BANKS)), .slow_local_i(slow),
         .hold_i(hold), .idle_a_i(idle_a), .held_o(held), .idle_stb_o(idle_stb), .idle_d_o(idle_d),
         .nm_flush_i(nm_flush), .nm_flush_idx_i(nm_flush_idx),
         .phy_enabled_i(enabled), .phy_running_i(running),
@@ -377,7 +407,7 @@ module gs_accel #(
         .lm_ram_rdata_i(lm_ram_rdata), .lm_rom_rdata_i(lm_rom_rdata),
         .lm_wen_o(lm_wen), .lm_waddr_o(lm_waddr), .lm_wdata_o(lm_wdata), .lm_wfwd_o(lm_wfwd),
         .nm_ren_o(nm_ren), .nm_ra_o(nm_ra), .nm_rdata_i(nm_rdata), .nm_rtag_i(nm_rtag),
-        .nm_wen_o(nm_wen), .nm_wa_o(nm_wa), .nm_wdata_o(nm_wdata), .nm_wtag_o(nm_wtag),
+        .nm_wen_o(nm_wen), .nm_wa_o(nm_wa), .nm_dwa_o(nm_dwa), .nm_wdata_o(nm_wdata), .nm_wtag_o(nm_wtag),
         .nm_ren_hi_o(nm_ren_hi), .nm_ra_hi_o(nm_ra_hi),
         .nm_dwen_o(nm_dwen), .nm_lfill_o(nm_lfill), .lm_risrom_o(lm_risrom),
         .lm_rexp_o(lm_rexp), .lm_rwait_i(x_rwait), .lm_wbusy_i(x_wbusy),
@@ -400,7 +430,10 @@ module gs_accel #(
         if (!rst_n) issue_q <= 1'b0;
         else        issue_q <= issue_evt;
     end
-    gs_accel_rules u_rules (
+    // (the keyboard micro's window: 19.5 us in clks, rounded up - 2048 at 105 MHz, the count the
+    // warm-reset fix was verified with on the board, 2145 at 110, 2243 at 115, 2340 at 120)
+    localparam int ADB_CLKS = (CLK_KHZ * 195 + 9999) / 10000;
+    gs_accel_rules #(.ADB_CLKS(ADB_CLKS)) u_rules (
         .clk(clk), .rst_n(rst_n), .cpu_rst_n_i(cpu_rst_n), .en_i(cfg_rules_i),
         .bus_evt_i(issue_q), .bus_a_i(last_addr_o), .cyareg_i(r_cyareg), .sel35_i(r_misc[7]), .shadow6_i(r_shadow[6]),
         .motor_o(rules_motor), .slow_o(rules_slow)
@@ -445,8 +478,8 @@ module gs_accel #(
     end
 
     // ---- core
-    F65C816 #(.CEX(7)) u_cpu (
-        .CLK(clk), .RST_N(cpu_rst_n), .CE(cpu_ce), .CE_X(cpu_ce_c[6:0]), .RDY_IN(1'b1),
+    F65C816 #(.CEX(8)) u_cpu (
+        .CLK(clk), .RST_N(cpu_rst_n), .CE(cpu_ce), .CE_X(cpu_ce_c[7:0]), .RDY_IN(1'b1),
         .NMI_N(cpu_nmi_n), .IRQ_N(cpu_irq_n), .ABORT_N(cpu_abort_n),
         .D_IN(cpu_d_in), .D_OUT(cpu_d_out), .A_OUT(cpu_a), .WE(cpu_we_n), .RDY_OUT(cpu_rdyo),
         .VPA(cpu_vpa), .VDA(cpu_vda), .MLB(cpu_mlb), .VPB(cpu_vp_n), .I_FLAG(cpu_iflag),
@@ -456,18 +489,21 @@ module gs_accel #(
     // ---- the ROM image, through the socket
     // the ROM image is in the memory at the m_* port (FAR_DDR, unless ROM_BRAM keeps it in block RAM)
     localparam bit ROM_DDR = FAR_DDR & ~ROM_BRAM;
+    // ... or its banks FC/FD alone are (ROM_SPLIT): a byte of the copy goes there if its address is theirs
+    localparam bit ROM_X   = ROM_DDR | ROM_SPLIT;
     logic        rom_we;
     logic [17:0] rom_wa;
     logic [7:0]  rom_wd;
     logic [15:0] rom_sum;
     logic [7:0]  rom_copies;
-    gs_accel_romcopy #(.ROM3(ROM3), .NEAR_AW(NEAR_AW), .SIM_PRESET(SIM_ROM_VALID)) u_copy (
+    gs_accel_romcopy #(.ROM_LO(ROM_LO), .NEAR_AW(NEAR_AW), .SIM_PRESET(SIM_ROM_VALID)) u_copy (
         .clk(clk), .rst_n(rst_n),
         .start_i(copy_start), .ready_i(enabled & running),
         .hold_o(hold), .idle_a_o(idle_a), .held_i(held), .idle_stb_i(idle_stb), .idle_d_i(idle_d),
         .nm_flush_o(nm_flush), .nm_flush_idx_o(nm_flush_idx),
-        .rom_we_o(rom_we), .rom_wa_o(rom_wa), .rom_wd_o(rom_wd), .wbusy_i(ROM_DDR & x_wbusy),
-        .busy_o(copy_busy), .valid_o(rom_valid), .usable_o(rom_ok), .sum_o(rom_sum), .copies_o(rom_copies)
+        .rom_we_o(rom_we), .rom_wa_o(rom_wa), .rom_wd_o(rom_wd), .wbusy_i(ROM_X & x_wbusy),
+        .busy_o(copy_busy), .valid_o(rom_valid), .usable_o(rom_ok), .sum_o(rom_sum), .copies_o(rom_copies),
+        .rom3_o(rom3), .ver_o(rom_ver), .id_ok_o(rom_id_ok)
     );
 
     // ---- the card's memories of record: for every data bit eight blocks of
@@ -558,7 +594,7 @@ module gs_accel #(
                                   .re_i(lm_ren[w]), .ra_i({lm_ram_ra[13:4], 1'b0}), .q_o(ram_q[k]));
             end
             for (genvar k = 0; k < (ROM_DDR ? 0 : ROM_BLKS); k++) begin : g_rblk
-                wire we = rom_we && rom_wa[14 +: ROM_SELW] == ROM_SELW'(k) && rom_wa[3:1] == 3'(w);
+                wire we = rom_we && rom_wa[14 +: ROM_SELW] == ROM_SELW'(k) && rom_wa[3:1] == 3'(w) && (!ROM_SPLIT || rom_wa[17]);
                 gs_bram16be mrom (.clk(clk), .wa_i(rom_wa[13:4]), .we_i({we & rom_wa[0], we & ~rom_wa[0]}), .wd_i({2{rom_wd}}),
                                   .re_i(lm_ren[w]), .ra_i({lm_rom_ra[13:4], 1'b0}), .q_o(rom_q[k]));
             end
@@ -568,14 +604,14 @@ module gs_accel #(
         // (FAR_DDR: every far byte and line is the expansion memory's - ROM_BRAM: the ROM's
         // are its block memories' still)
         assign lm_ram_rdata = x_rsel ? x_rdata : (ram_line[8*far_lo +: 8] ^ {8{far_bad}});
-        assign lm_rom_rdata = (ROM_DDR & x_rsel) ? x_rdata : (rom_line[8*far_lo +: 8] ^ {8{far_bad}});
+        assign lm_rom_rdata = (ROM_X & x_rsel) ? x_rdata : (rom_line[8*far_lo +: 8] ^ {8{far_bad}});
         // The line a miss is filled with, through a register: the far memories' two
         // thousand outputs are muxed wherever they are, and what reaches the near
         // memory's blocks, beside the core, is 128 registers' worth.  The far data has
         // its two clks to this register as it has to the broker's alt_q, and the fill is
         // a clk and more after that (it is made the clk before the step ends).
         logic [127:0] fline_q;
-        always_ff @(posedge clk) fline_q <= ((ROM_DDR & x_rsel) ? x_rline : lm_risrom ? rom_line : x_rsel ? x_rline : ram_line) ^ {128{far_bad}};
+        always_ff @(posedge clk) fline_q <= ((ROM_X & x_rsel) ? x_rline : lm_risrom ? rom_line : x_rsel ? x_rline : ram_line) ^ {128{far_bad}};
         assign far_line = fline_q;
     end else begin : g_far8
         assign far_line = '0;
@@ -627,12 +663,14 @@ module gs_accel #(
         initial if (NEAR_AW != 14) $fatal(1, "gs_accel: NEAR_LINE is 1K lines of sixteen bytes (NEAR_AW = 14)");
         initial if (FAR_DDR && !(EXP_DDR && NEAR_LINE)) $fatal(1, "gs_accel: FAR_DDR needs EXP_DDR and NEAR_LINE");
         initial if (ROM_BRAM && !FAR_DDR) $fatal(1, "gs_accel: ROM_BRAM is a variant of FAR_DDR");
+        initial if (ROM_SPLIT && (FAR_DDR || ROM3 || !(EXP_DDR && NEAR_LINE))) $fatal(1, "gs_accel: ROM_SPLIT needs EXP_DDR and NEAR_LINE, without FAR_DDR or ROM3");
         for (genvar w = 0; w < 8; w++) begin : g_nb
             wire [NEAR_AW-1:0] ra = (w % 2) ? cpu_na_b[NEAR_AW-1:0] : nm_ra;
-            wire         wsel = nm_lfill | (nm_dwen & (nm_wa[3:1] == 3'(w)));
+            // (nm_dwa: nm_wa without the ROM copy's flush index, which only the tags take)
+            wire         wsel = nm_lfill | (nm_dwen & (nm_dwa[3:1] == 3'(w)));
             wire [15:0]  wd   = nm_lfill ? far_line[16*w +: 16] : {2{nm_wdata}};
-            wire [1:0]   be   = nm_lfill ? 2'b11 : nm_wa[0] ? 2'b10 : 2'b01;
-            gs_bram16be #(.RD8(1'b1)) nmem (.clk(clk), .wa_i(nm_wa[13:4]), .we_i({2{wsel}} & be), .wd_i(wd),
+            wire [1:0]   be   = nm_lfill ? 2'b11 : nm_dwa[0] ? 2'b10 : 2'b01;
+            gs_bram16be #(.RD8(1'b1)) nmem (.clk(clk), .wa_i(nm_dwa[13:4]), .we_i({2{wsel}} & be), .wd_i(wd),
                                             .re_i(nm_ren), .ra_i({ra[13:4], ra[0]}), .q_o(nq[w]));
         end
         assign nm_rdata = nq[nlo][7:0];
@@ -700,15 +738,17 @@ module gs_accel #(
         // memories' sake): at the image's physical address, while the core is held
         logic        rom_we_q;
         always_ff @(posedge clk) rom_we_q <= rom_we;
-        wire        rc_wr    = ROM_DDR & rom_we & ~rom_we_q;
+        wire        rc_wr    = (ROM_DDR | (ROM_SPLIT & ~rom_wa[17])) & rom_we & ~rom_we_q;
         wire        x_wr     = lm_wen[0] & (FAR_DDR | (|lm_waddr[23:17]));
         // Without FAR_DDR the memory is 8 MB with the Mega II copy in its first 128K; with it
         // the address is the physical one (the ROM image at FC0000 + the ROM address, which
         // puts ROM 01 at FE0000)
         wire [23:0] x_ra     = FAR_DDR ? (lm_risrom ? {6'b111111, lm_rom_ra[17:0]} : lm_raddr[23:0]) :
+                               (ROM_SPLIT & lm_risrom) ? {7'b1111110, lm_rom_ra[16:0]} :
                                x_slow_r ? {7'd0, lm_raddr[16:0]} : {1'b0, lm_raddr[22:0]};
         wire [23:0] x_wa     = FAR_DDR ? (mir_q ? {7'h70, mir_a} : rc_wr ? {6'b111111, rom_wa[17:0]} : lm_waddr[23:0]) :
-                               mir_q ? {7'd0, mir_a} : x_slow_w ? {7'd0, lm_waddr[16:0]} : {1'b0, lm_waddr[22:0]};
+                               mir_q ? {7'd0, mir_a} : rc_wr ? {7'b1111110, rom_wa[16:0]} :
+                               x_slow_w ? {7'd0, lm_waddr[16:0]} : {1'b0, lm_waddr[22:0]};
 `ifdef VERILATOR
         always @(posedge clk) if (rst_n && mir_q && (x_wr || rc_wr || (lm_ren[0] & lm_rexp))) begin
             $display("ERROR: gs_accel: the Mega II copy's forwarded write met another request of the expansion memory @%0t", $time); $finish;
@@ -948,7 +988,7 @@ module gs_accel #(
     end
 
     assign status_o = {ph2_alive, running, enabled, be_ok, gs_res_n_i, gs_rdy_i, 2'b00};
-    assign mode_o   = {rom_valid, copy_busy, held, brk_fast, cardmem, cxrom, brk_slow, 1'b0};
+    assign mode_o   = {rom_valid, copy_busy, held, brk_fast, cardmem, cxrom, brk_slow, rom3};
     always_ff @(posedge clk) begin
         unique case (tele_idx_i)
             6'd0:    tele_word_o <= stat_steps;
@@ -959,11 +999,11 @@ module gs_accel #(
             6'd5:    tele_word_o <= stat_rd_miss;
             6'd6:    tele_word_o <= {verify_count_o, 8'h00, mode_o};
             6'd7:    tele_word_o <= {8'h00, verify_addr};
-            6'd8:    tele_word_o <= {rom_copies, 8'h00, rom_sum};
+            6'd8:    tele_word_o <= {rom_copies, rom_ver, rom_sum};
             6'd9:    tele_word_o <= {r_shadow, r_cyareg, r_sltromsel, r_statereg};
             6'd10:   tele_word_o <= {16'h0, rules_motor, 2'b00, cfg_rules_i, rules_slow, r_misc};
             6'd11:   tele_word_o <= cycle_count_o;
-            6'd12:   tele_word_o <= {21'h0, EXP_DDR, x_ovf, exp_ready_i, 8'(EXP_BANKS)};
+            6'd12:   tele_word_o <= {16'(CLK_KHZ / 10), 5'h0, EXP_DDR, x_ovf, exp_ready_i, 8'(EXP_BANKS)};   // [31:16] clk rate, 10 kHz units (0 in builds before 2026-12-30: 105 MHz)
             6'd13:   tele_word_o <= {verify_scount, 8'h00, 4'h0, SLOW_COPY, slow_whole, cfg_slow_i, brk_slow};
             6'd14:   tele_word_o <= {8'h00, verify_saddr};
             6'd15:   tele_word_o <= tr_s0;        // (TRACE: gs_accel_trace's stat0 to stat2; else 0)

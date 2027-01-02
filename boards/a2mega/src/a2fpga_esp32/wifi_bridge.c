@@ -17,6 +17,7 @@
 #include "w5100.h"
 
 #include <string.h>
+#include <stdio.h>
 
 #include "esp_log.h"
 #include "esp_wifi.h"
@@ -29,7 +30,8 @@
 static const char *TAG = "wifi_br";
 
 /* ---- bridge state ---- */
-static bool         s_started;          /* esp_wifi_start succeeded */
+static bool         s_started;          /* driver initialised (wifi_bridge_init succeeded) */
+static volatile bool s_radio_on;        /* esp_wifi_start in effect (wifi_bridge_set_radio) */
 static volatile bool s_link_up;         /* associated (L2 usable for raw TX) */
 static volatile bool s_got_ip;          /* ESP32's own DHCP lease obtained */
 static volatile bool s_bridging = true; /* copy frames towards the Apple II (net_uplink.c) */
@@ -50,15 +52,20 @@ static uint8_t      s_cfg_ip[4], s_cfg_mask[4], s_cfg_gw[4];
 static volatile uint32_t s_rx_drop_ring;   /* ingress dropped: SPSC ring full */
 static volatile uint32_t s_tx_err;         /* esp_wifi_internal_tx failures */
 static volatile uint32_t s_rx_apple, s_tx_apple;   /* frames bridged for the Apple II */
+/* ring: frames offered and dropped by kind, deepest fill (the `net` command) */
+static volatile uint32_t s_rx_uni, s_rx_mc, s_rx_drop_uni, s_rx_drop_mc, s_rx_ring_max;
 
 /* ---- ingress SPSC ring (producer: WiFi task, consumer: main loop) ---- */
-#define BR_RX_SLOTS 8               /* power of two */
+/* 32 slots since 2026-12-31 (was 8), and multicast is refused once the ring
+ * is half full: see ER_SLOTS in usbeth.c, same reason. */
+#define BR_RX_SLOTS 32              /* power of two */
+#define BR_RX_MCAST_MAX (BR_RX_SLOTS / 2)
 #define BR_RX_MASK  (BR_RX_SLOTS - 1)
 typedef struct {
     uint16_t len;
     uint8_t  buf[W5100_MAX_FRAME];
 } rx_slot_t;
-/* 12 KB ring: filled by memcpy in the WiFi RX callback, drained by the main
+/* 48 KB ring: filled by memcpy in the WiFi RX callback, drained by the main
  * loop into the FPGA over SPI (the SPI master bounces non-DMA sources through
  * a temporary internal buffer), so it lives in PSRAM (heap diet 11-19). */
 static rx_slot_t *s_rx;
@@ -191,13 +198,17 @@ static esp_err_t bridge_rxcb(void *buffer, uint16_t len, void *eb)
         if (mcast || tous) {
             uint32_t head = __atomic_load_n(&s_rx_head, __ATOMIC_RELAXED);
             uint32_t tail = __atomic_load_n(&s_rx_tail, __ATOMIC_ACQUIRE);
-            if (head - tail < BR_RX_SLOTS) {
+            uint32_t depth = head - tail;
+            if (mcast) s_rx_mc++; else s_rx_uni++;
+            if (depth < (mcast ? BR_RX_MCAST_MAX : BR_RX_SLOTS)) {
                 rx_slot_t *slot = &s_rx[head & BR_RX_MASK];
                 memcpy(slot->buf, f, len);
                 slot->len = len;
                 __atomic_store_n(&s_rx_head, head + 1, __ATOMIC_RELEASE);
+                if (depth + 1 > s_rx_ring_max) s_rx_ring_max = depth + 1;
             } else {
                 s_rx_drop_ring++;
+                if (mcast) s_rx_drop_mc++; else s_rx_drop_uni++;
             }
         }
     }
@@ -207,6 +218,14 @@ static esp_err_t bridge_rxcb(void *buffer, uint16_t len, void *eb)
         return esp_netif_receive(s_netif, buffer, len, eb);
     esp_wifi_internal_free_rx_buffer(eb);
     return ESP_OK;
+}
+
+void wifi_bridge_diag(char *buf, size_t cap)
+{
+    snprintf(buf, cap, "WIFI bridge: a2 rx %lu tx %lu (err %lu); ring %u slots, deepest %lu; unicast %lu (drop %lu) multicast %lu (drop %lu)",
+             (unsigned long)s_rx_apple, (unsigned long)s_tx_apple, (unsigned long)s_tx_err,
+             (unsigned)BR_RX_SLOTS, (unsigned long)s_rx_ring_max,
+             (unsigned long)s_rx_uni, (unsigned long)s_rx_drop_uni, (unsigned long)s_rx_mc, (unsigned long)s_rx_drop_mc);
 }
 
 void wifi_bridge_poll(void)
@@ -284,6 +303,7 @@ void wifi_bridge_set_apple_mac(const uint8_t mac[6])
 }
 
 bool wifi_bridge_started(void) { return s_started; }
+bool wifi_bridge_radio_on(void) { return s_started && s_radio_on; }
 void wifi_bridge_set_bridging(bool on) { s_bridging = on; }
 
 /* =========================================================================
@@ -313,7 +333,8 @@ static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *da
         s_link_up = false;
         s_got_ip = false;
         s_ip = 0;
-        esp_wifi_connect();   /* keep retrying */
+        if (s_radio_on)
+            esp_wifi_connect();   /* keep retrying; not after a deliberate stop */
         break;
     }
     default:
@@ -461,10 +482,41 @@ bool wifi_bridge_init(const char *ssid, const char *psk)
     }
     esp_wifi_get_mac(WIFI_IF_STA, s_sta_mac);
     s_started = true;
+    s_radio_on = true;
 
     ESP_LOGI(TAG, "STA started, mac %02x:%02x:%02x:%02x:%02x:%02x, ssid '%s'",
              s_sta_mac[0], s_sta_mac[1], s_sta_mac[2],
              s_sta_mac[3], s_sta_mac[4], s_sta_mac[5], s_ssid);
+    return true;
+}
+
+/* Radio off = esp_wifi_stop(): the driver, netif and settings stay, the
+ * RF and PHY power down (the PHY fully only when BLE is stopped as well).
+ * Radio on = esp_wifi_start(): WIFI_EVENT_STA_START reconnects as at boot. */
+bool wifi_bridge_set_radio(bool on)
+{
+    if (!s_started) return false;
+    if (on == s_radio_on) return true;
+    esp_err_t err;
+    if (on) {
+        s_radio_on = true;
+        err = esp_wifi_start();
+        esp_wifi_set_ps(WIFI_PS_NONE);     /* see wifi_bridge_init */
+        if (err != ESP_OK) s_radio_on = false;
+        else apply_ip_config();            /* static address back in s_ip / DHCP client running */
+    } else {
+        s_radio_on = false;                /* before the stop: gates the reconnect */
+        err = esp_wifi_stop();
+        s_link_up = false;
+        s_got_ip = false;
+        s_ip = 0;
+        if (err != ESP_OK) s_radio_on = true;
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "esp_wifi_%s: %s", on ? "start" : "stop", esp_err_to_name(err));
+        return false;
+    }
+    ESP_LOGI(TAG, "radio %s", on ? "on" : "off");
     return true;
 }
 

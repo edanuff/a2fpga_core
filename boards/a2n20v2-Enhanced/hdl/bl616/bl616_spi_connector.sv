@@ -10,6 +10,13 @@ module bl616_spi_connector #(
     // within STANDALONE_TIMEOUT cycles after reset, release the Apple bus
     // anyway so the card works without the MCU firmware running.
     parameter bit STANDALONE_FALLBACK_ENABLE = 1,
+    // 1: the core was built with the Z80 SoftCard (card ID 8). CAP0 bit 5
+    // (reg 0x05, the same bit as esp32_ospi_connector) advertises it, so the
+    // BL616 slot menu offers the card only on a core that has it, and reg
+    // 0x6F (RW) holds the card's two interrupt switches: bit 0 = S1-4 (/IRQ
+    // to the Z80), bit 1 = S1-3 (/NMI). Power-up 0 = both off; not cleared
+    // by the Apple II's reset.
+    parameter Z80_SOFTCARD = 0,
     // 14-char build timestamp (YYYYMMDDHHMMSS), readable via reg 0x3F:
     // write 0x3F = digit index (0-13), read 0x3F = ASCII digit.
     // (0x7F is OFF-LIMITS: it is the XFER opcode in the SPI protocol.)
@@ -54,6 +61,9 @@ module bl616_spi_connector #(
     // CardROM
     input  wire        cardrom_active_i,
     output wire        cardrom_release_o,
+
+    // Z80 SoftCard interrupt switches (reg 0x6F; 0 without Z80_SOFTCARD): {S1-3 /NMI, S1-4 /IRQ}
+    output wire [1:0]  z80_sw_o,
 
     // GPIO
     input  wire        button_i,
@@ -248,7 +258,13 @@ module bl616_spi_connector #(
     localparam [7:0] DEVICE_ID2 = "F";
     localparam [7:0] DEVICE_ID3 = "P";
     localparam [7:0] PROTO_VER  = 8'h01;
-    wire [7:0] CAP0 = {6'b0, USE_CRC[0], 1'b1};
+    wire [7:0] CAP0 = {2'b0, Z80_SOFTCARD[0], 3'b0, USE_CRC[0], 1'b1};
+
+    // Z80 SoftCard interrupt switches (reg 0x6F), outside the reset block on
+    // purpose: the Apple II's reset must not turn them off.
+    reg [1:0] z80_sw_r = 2'b00;
+    always @(posedge clk) if (reg_wr_req && reg_idx == 7'h6F) z80_sw_r <= reg_wdata[1:0];
+    assign z80_sw_o = Z80_SOFTCARD ? z80_sw_r : 2'b00;
 
     // -------------------------------------------------------
     // System timer
@@ -966,6 +982,7 @@ module bl616_spi_connector #(
 
             // SD card registers
             7'h6C: reg_rdata = {6'b0, sd_slow_clk_r, sd_cs_n_r};
+            7'h6F: reg_rdata = {6'b0, z80_sw_o};   // Z80 SoftCard switches
             7'h6D: reg_rdata = sd_rx_data_w;
             7'h6E: reg_rdata = {7'b0, sd_busy_w};
 
