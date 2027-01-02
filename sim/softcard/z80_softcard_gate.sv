@@ -64,6 +64,7 @@ module z80_softcard_gate #(
         .nmi_n_i(nmi_n_i),
         .int_en_i(int_en_i),
         .nmi_en_i(nmi_en_i),
+        .read_tap_i(4'd0),
         .dma_n_o(dma_n_o),
         .rdy_n_o(rdy_n_o),
         .addr_dir_o(addr_dir_o),

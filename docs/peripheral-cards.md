@@ -1,6 +1,6 @@
 # Peripheral Card Emulation
 
-> Status (2027-01-01): Z80 SoftCard trial-built on the a2p25 Apple II variant (fits at 98% of slices, timing clean, one build). 2026-12-30: the a2mega's card-on timing figures marked as the 105 MHz constraint's (the accelerator's clock is 115 MHz since). 2026-12-29: Z80 SoftCard added (off in every profile; simulated at RTL and gate level, timing closed on the a2mega 138K and the a2n20v2, not yet run on hardware). Wired on the a2mega, a2p25, a2n20v2 and a2n20v2-Enhanced (fits its dualrate project, not its framebuffer one).
+> Status (2027-01-01): Z80 SoftCard runs CP/M 2.23 60K on a real ][+ (a2p25, Apple II variant) after its read-data sample point was moved; open: a garbled `DIR` with a 1980 Microsoft RAMCard, no //e test yet, and the a2n20v2 boards' read sample looks marginal on a ][+. Still off in every profile. 2026-12-30: the a2mega's card-on timing figures marked as the 105 MHz constraint's (the accelerator's clock is 115 MHz since). 2026-12-29: Z80 SoftCard added (off in every profile; simulated at RTL and gate level, timing closed on the a2mega 138K and the a2n20v2, not run on hardware by then). Wired on the a2mega, a2p25, a2n20v2 and a2n20v2-Enhanced (fits its dualrate project, not its framebuffer one).
 > 2026-10-25: catalog re-read from the board tops and `hdl/slots/slots.hex`. Disk II,
 > the ProDOS hard disk and Uthernet II ship on the coprocessor boards; CardROM is excised.
 
@@ -254,6 +254,9 @@ sequence. What differs from the level-shifter boards:
   address is complete by 400 ns and R/W by 435 ns (PHI1 is
   489 ns), against about 210 ns on the a2mega. A real 6502 is allowed 300 ns plus its
   clock delay.
+- **The read sample looks marginal on a ][+ (open, 2027-01-01).** 445 to 465 ns into PHI0 is
+  24 to 44 ns before its fall; the ][+ measured below was clean at 28 ns and unreliable at 46.
+  `run_bridge.sh` still gives read data from 300 ns into PHI0, so it does not test this.
 - **Read data comes from the bus capture** (`a2bus_if.data`, `READ_TAP` 0). In a card cycle
   `apple_bus` reads the data register three ticks earlier than usual (`MASTER_READ_COUNT`),
   445 to 465 ns into PHI0; its ordinary read lands just after PHI0 has fallen, which suits a
@@ -313,6 +316,44 @@ card-on build used 11,656 of 20,736 logic cells (57%, against 8,715 and 43% with
 off), 5,244 registers (34%, against 4,410) and 41 of 46 BSRAM (against 40). That is about
 2,940 logic cells and 830 registers on this family, the bridge bus-master path included.
 
+**Read-data sample point** (`READ_TAP`, level-shifter boards). The card keeps the last eight
+samples of the data pads and takes one of them at the `phi1_posedge` strobe; tap *k* is *k*+1
+`clk_logic` ticks before it. On a ][+ RAM data reaches the bus through latches clocked by `/RAS`
+rising, one 14M period (70 ns) before PHI0 falls, and until then they hold the **video** byte.
+The first hardware core sampled at tap 4 and the Z80 often ran on video data. Parked 6502 reads
+of `$0303` on that ][+ (2027-01-01, a2p25, times nominal from PHI0 falling):
+
+| tap | time | correct of 119 |
+|---|---|---|
+| 0 | +28 ns | 119 |
+| **1 (default)** | +9 ns | 119 |
+| 2 | -9 ns | 119 |
+| 3 | -28 ns | 119 |
+| 4 | -46 ns | 82 |
+| 5 to 7 | -65 ns and earlier | 0 |
+
+These are 6502 reads of motherboard RAM on one machine. Nothing has been measured later than
++28 ns, and a slot card that lets go of the bus as PHI0 falls would show up on that side first.
+
+**Bus trace** (`hdl/softcard/z80_bus_trace.sv`, a2p25 only, off by default:
+`A2_INSTR_Z80_TRACE`, 3 BSRAM). Records 256 Apple cycles, 16 of them before the trigger (a
+write to `$C4xx` or any access to `$C400`), with address, data, R/W, `/DMA`, RDY, the Z80's own
+strobes and the data pads at all eight taps. It assumes the card is in slot 4. It survives the
+Apple's RESET, not a power cycle. `tools/z80_trace_read.py` reads it over the ESP32's telnet
+console and can move the sample point at run time (`--tap 0..7`).
+
+**Hardware status (2027-01-01)**, one ][+ with an a2p25 in slot 7 and the virtual card in slot 4,
+both interrupt switches off, core with the trace, one build:
+
+- A Z80 test program took the machine and handed it back five times out of five.
+- CP/M 2.23 60K boots and runs, with the virtual Videx in 80 columns, using a modern (JD Micro)
+  language card in slot 0.
+- **Known issue, cause unknown:** with a 1980 Microsoft RAMCard in slot 0 instead, CP/M boots and
+  `STAT` works but `DIR` is garbled and sometimes hangs. That RAMCard has not been cleared or
+  blamed. 6502 reads of it were right at all eight taps; the Z80's own accesses to it have not
+  been traced.
+- Not tested: a //e, the interrupt switches, long Z80 sessions, any other board.
+
 **Bring-up list** (before `A2_FEATURE_Z80_SOFTCARD` goes to 1 on a board):
 
 1. Build with the card on and close timing. **a2mega 138K: done (2026-12-29)**, three rolls
@@ -351,8 +392,10 @@ off), 5,244 registers (34%, against 4,410) and 41 of 46 BSRAM (against 40). That
      nanosecond on this board with or without the card (the accelerator's `u_brk`
      `ea_r → fx_c` cone is the `clk_gs` floor; an earlier card-on roll missed it by 0.15 ns),
      so a card-on build needs its own three rolls. (These figures are from the 105 MHz
-     `clk_gs` constraint. The accelerator's clock is 115 MHz since 2026-12-30, and no
-     card-on build has been rolled at it.)
+     `clk_gs` constraint. The accelerator's clock is 115 MHz since 2026-12-30.
+     Three card-on rolls at it with `READ_TAP` 1 and the interrupt switches at run time
+     (2027-01-01) are also 0 setup / 0 hold; worst slack `clk_gs` +0.05, `clk_sym` +0.02,
+     `clk_logic` at least +1.94.)
    - **One board path outside the card**: the HyperRAM calibration readout's two-flop
      synchronizer (`dbg_slotcap_cal_s0`) missed hold by 0.018 ns in two card-on rolls. Its
      first stage is now a false path in `a2mega_138b.sdc`, like the SDC's other quasi-static
@@ -364,8 +407,8 @@ off), 5,244 registers (34%, against 4,410) and 41 of 46 BSRAM (against 40). That
    else fails. One build is not the three rolls a release wants.
    **a2p25, Apple II variant: one clean build each way (2027-01-01)**, `a2p25_ii.gprj` card on
    and card off, 0 setup / 0 hold (`clk_hr` 62.6 MHz against 54 with the card on). `a2p25.sdc`
-   carries the same six lines, commented out. At 98% of slices one build proves little: roll
-   it three times before relying on it. The IIgs variant (`a2p25.gprj`, same SDC) has not been
+   carries the same six lines, commented out. With the card and the trace: 88% of logic, 50 of
+   56 BSRAM, also clean. Each is a single build: roll it three times before relying on it. The IIgs variant (`a2p25.gprj`, same SDC) has not been
    built with the card on.
    The a2mega 60K SDC (`a2mega.sdc`) has no exception yet and has not been built with the
    card on. With the card off the four bus ports synthesize as plain `IBUF`s
@@ -378,7 +421,8 @@ off), 5,244 registers (34%, against 4,410) and 41 of 46 BSRAM (against 40). That
    the Z80 running for minutes and hand back; the 6502 must carry on. The tick positions are parameters of the card
    (`CEN_A_TICK`, `CEN_B_TICK`, `BUS_TICK`, `READ_TAP`).
 3. Check the LSF0108 path for R/W: it is driven push-pull from the FPGA while the card has the
-   bus and released otherwise. **On the a2n20v2, check R/W in a card read cycle first**: it
+   bus and released otherwise (nothing on a ][+ motherboard drives R/W while `/DMA` is low).
+   **a2p25: R/W read back right at the FPGA pin in every traced cycle (2027-01-01).** **On the a2n20v2, check R/W in a card read cycle first**: it
    is undriven there (see **Boards**), and a low or slow R/W turns Z80 reads into writes.
 4. Assign the card to a slot (the coprocessor's SLOT ASSIGNMENTS screen, which lists
    Z80 SOFTCARD on a core built with it; `Z80_SOFTCARD_SLOT` on the a2n20v2; CP/M expects slot 4, which displaces the Mockingboard) and boot a SoftCard CP/M
@@ -393,6 +437,10 @@ Benches, in `sim/softcard/` (Verilator):
   cycles with RDY low and never advancing (a second run forces the refresh path). Verilator
   does not read VHDL, so the Z80 here is `t80s_pin_model.sv`, a stand-in that reproduces the
   T80s pin timing for a handful of opcodes.
+  Read data is on the bus only from about 14 ns before PHI0 falls (the ][+ worst case) until
+  30 ns after; the old sample point fails with it. `+tap=N` overrides the tap.
+- `run_trace.sh`: `run.sh` with `z80_bus_trace.sv` beside the card, every recorded cycle compared
+  with the bench's own record; a second run dips R/W and the trace must show it.
 - `run_gate.sh`: the same testbench on the **synthesized netlist** of the card and the real T80
   (GowinSynthesis, then Verilator with small cell models; needs a Gowin install, about two
   minutes). This is the only check that the T80 itself runs on the card, and it is not

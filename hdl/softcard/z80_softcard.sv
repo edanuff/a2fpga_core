@@ -123,7 +123,10 @@ module z80_softcard #(
     parameter int CEN_A_TICK = 2,               // >= 2
     parameter int CEN_B_TICK = 5,               // >= CEN_A_TICK + 2
     parameter int BUS_TICK = 7,                 // >= CEN_B_TICK + 2
-    parameter int READ_TAP = 4,                 // read data = pads READ_TAP+1 ticks before the strobe
+    parameter int READ_TAP = 1,                 // read data = pads READ_TAP+1 ticks before the strobe (0..7)
+                                                // 1 = just after PHI0 falls. A ][+ puts RAM data on the bus only
+                                                // in the last 20-40 ns of PHI0 (4, 46 ns before the fall, read the
+                                                // video byte there, 2027-01-01) and holds it until the address moves
     parameter int REFRESH_MAX = 4,              // most card cycles in a row before a 6502 cycle is forced (2..64)
     parameter bit INT_ENABLE = 1'b0,            // SoftCard S1-4: slot /IRQ -> Z80 /INT
     parameter bit NMI_ENABLE = 1'b0             // SoftCard S1-3: slot /NMI -> Z80 /NMI
@@ -143,6 +146,9 @@ module z80_softcard #(
     // to 0 on a board with no coprocessor setting.
     input         int_en_i,     // S1-4: slot /IRQ -> Z80 /INT
     input         nmi_en_i,     // S1-3: slot /NMI -> Z80 /NMI
+    // Diagnostic override of READ_TAP (clk_logic, quasi-static): {use, tap}.
+    // Tie to 0 on a board without it.
+    input  [3:0]  read_tap_i,
 
     // Bus mastering. All registered, glitch-free.
     output        dma_n_o,      // 0 = pull /DMA low (open drain at the pad)
@@ -154,7 +160,11 @@ module z80_softcard #(
     output        data_oe_o,    // 1 = FPGA drives the data bus (Z80 write)
     output [7:0]  data_o,
 
-    output        z80_active_o  // the Z80 owns the bus (status / debug)
+    output        z80_active_o, // the Z80 owns the bus (status / debug)
+    // For z80_bus_trace.sv, sampled on phi1_posedge ([7:0] one clock later):
+    // {toggle seen, Z80 active, /M1, /WR, access carried, card cycle, read data}
+    output [13:0] dbg_o,
+    output [63:0] dbg_taps_o    // the pads at tap 7..0, for the cycle ending at phi1_posedge
 );
 
     generate if (ENABLE) begin : g_card
@@ -194,18 +204,22 @@ module z80_softcard #(
         end
 
         // The strobe trails the pad edge, so the read data is taken from a
-        // short history of the pads: a sample from just before PHI0 fell.
-        reg [7:0] d_pipe_r [0:READ_TAP];
+        // short history of the pads: READ_TAP picks the sample.
+        reg [7:0] d_pipe_r [0:7];
+        reg [2:0] tap_r;
         integer i;
         always @(posedge clk) begin
             d_pipe_r[0] <= a2_d_i;
-            for (i = 1; i <= READ_TAP; i = i + 1) d_pipe_r[i] <= d_pipe_r[i-1];
+            tap_r <= read_tap_i[3] ? read_tap_i[2:0] : 3'(READ_TAP);
+            for (i = 1; i <= 7; i = i + 1) d_pipe_r[i] <= d_pipe_r[i-1];
         end
 
         reg [7:0] z80_di_r;
         always @(posedge clk) begin
-            if (a2bus_if.phi1_posedge) z80_di_r <= d_pipe_r[READ_TAP];
+            if (a2bus_if.phi1_posedge) z80_di_r <= d_pipe_r[tap_r];
         end
+        assign dbg_taps_o = {d_pipe_r[7], d_pipe_r[6], d_pipe_r[5], d_pipe_r[4],
+                             d_pipe_r[3], d_pipe_r[2], d_pipe_r[1], d_pipe_r[0]};
 
         // ------------------------------------------------------------
         // CPU select flip-flop and who gets each Apple cycle
@@ -408,6 +422,7 @@ module z80_softcard #(
         assign data_oe_o = data_oe_r;
         assign data_o = bus_data_r;
         assign z80_active_o = zsel_r;
+        assign dbg_o = {toggle_pend_r, zsel_r, z80_m1_n, z80_wr_n, bus_acc_r, mine_r, z80_di_r};
 
     end else begin : g_no_card
 
@@ -420,6 +435,8 @@ module z80_softcard #(
         assign data_oe_o = 1'b0;
         assign data_o = 8'h00;
         assign z80_active_o = 1'b0;
+        assign dbg_o = 14'd0;
+        assign dbg_taps_o = 64'd0;
 
     end endgenerate
 
